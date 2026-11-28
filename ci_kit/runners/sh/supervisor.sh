@@ -153,6 +153,15 @@ REG_MIRROR="http://${REG_ADDR}"
 metrics=()
 ok=1
 emit() { metrics+=("$1"); }
+# A RUN THAT DID NOT FINISH LOOKING SAYS WHY (2026-11-28). collect_ok 0 and exit 2 are the verdict;
+# the journal line is its reason, and a verdict with no reason sends whoever reads it to guess.
+# A live socket instance exited 2 seven times in 36h; two of those runs printed no supervisor
+# line at all -- a pool booked blind because a runs list timed out, and a run's jobs read that did,
+# both `ok=0` with nothing said. So every miss goes through fail_note (the ONLY writer of ok=0; a
+# test holds that), which prints it as it happens and keeps it for the closing line. Never called
+# in a $( ): a subshell's FAILS dies with it.
+FAILS=()
+fail_note() { ok=0; FAILS+=("$*"); echo "ci-runner-supervisor: $*" >&2; }
 # THE CREDENTIAL: github-auth.sh, the ONE helper every supervisor sources -- the GitHub App's
 # installation token (its own rate bucket), else the PAT at ${CONF}/github.token, loudly. Not
 # sourceable (an install that lost it) = the PAT exactly as before, and the auth gauges say pat.
@@ -235,11 +244,28 @@ guest() {
 # reply was lost may already have registered a runner.
 CURL_CONNECT=(--connect-timeout 5)
 CURL_RETRY=(--retry 2 --retry-delay 1 --retry-max-time 30)
-gh_api() { # method path [json]
-  gh_auth_fresh  # a degraded run can outlive a token re-used with 10 min left
-  curl -fsS "${CURL_CONNECT[@]}" --max-time 20 -X "$1" -H @<(printf 'Authorization: Bearer %s\n' "${TOKEN}") \
-    -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
-    ${3:+-d "$3"} "${API}$2"
+# A WRITE RETRIES ONLY WHAT WAS NEVER SENT (2026-11-28). The lost SYN above also hits the runner
+# mint (POST generate-jitconfig): 5 of those 7 exit-2 runs were `jitconfig mint failed` on
+# `Connection timed out`, and a failed start leaves that pool alone for the rest of the run, so its
+# queued jobs waited for the next tick (2.5-5.5 min). The request goes out only after the TLS
+# handshake, so %{time_appconnect} 0 means curl sent nothing (connect or TLS failed): that call is
+# retried, twice, 1s apart -- the GETs' CURL_RETRY budget. Anything that got as far as a TLS session
+# (a lost reply, an HTTP error) is not: it may already have registered a runner.
+gh_api() { # method path [json] -> body on stdout; curl's exit status
+  local out rc try=0
+  while :; do
+    gh_auth_fresh  # a degraded run can outlive a token re-used with 10 min left
+    out="$(curl -fsS "${CURL_CONNECT[@]}" --max-time 20 -w '\n%{time_appconnect}' -X "$1" \
+      -H @<(printf 'Authorization: Bearer %s\n' "${TOKEN}") \
+      -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+      ${3:+-d "$3"} "${API}$2")"; rc=$?
+    [ "${rc}" != 0 ] && [ "${out##*$'\n'}" = 0.000000 ] && [ "${try}" -lt 2 ] || break
+    try=$((try + 1))
+    echo "ci-runner-supervisor: $1 $2: no TLS session (curl ${rc}), nothing sent; retry ${try} of 2" >&2
+    sleep 1
+  done
+  printf '%s' "${out%$'\n'*}"
+  return "${rc}"
 }
 
 # THE RATE LIMIT IS THE SCALING LIMIT. The PAT gets 5,000 requests/h, and each pool
@@ -258,10 +284,10 @@ API_LOG="${ETAG_DIR}/tick.log"
 # the ETag cache and API_LOG and double-start runners for the same slots. A held lock exits 0 (the
 # holder is looking); a holder that hangs stops the file's mtime, which the staleness alert reads.
 if ! mkdir -p "${ETAG_DIR}" || ! (umask 077 && mkdir -p "${STATE}"); then
-  echo "ci-runner-supervisor: cannot create ${ETAG_DIR} or ${STATE}" >&2; ok=0; publish; exit 2
+  fail_note "cannot create ${ETAG_DIR} or ${STATE}"; publish; exit 2
 fi
 if ! exec 9>"${RUN}/supervisor.lock"; then
-  echo "ci-runner-supervisor: cannot open ${RUN}/supervisor.lock" >&2; ok=0; publish; exit 2
+  fail_note "cannot open ${RUN}/supervisor.lock"; publish; exit 2
 fi
 flock -n 9 || { echo "ci-runner-supervisor: another run holds the lock; leaving it be" >&2; exit 0; }
 : > "${API_LOG}"
@@ -293,7 +319,9 @@ gh_get() { # path -> body on stdout; nonzero = could not read
     304) touch "${d}.body" "${d}.etag"; cat "${d}.body" ;;
     200) tr -d '\r' < "${d}.hdr" | awk -F': ' '/^HTTP\// { v = "" } tolower($1) == "etag" { v = $2 } END { print v }' > "${d}.etag"
          mv -f "${d}.new" "${d}.body" && cat "${d}.body" ;;
-    *)   rm -f "${d}.etag"; return 1 ;;
+    # named here, once per failed URL: curl's own `curl: (28) ...` line says what broke, never which
+    # read, and the caller's note says what the tick did about it (000 = no HTTP answer at all)
+    *)   rm -f "${d}.etag"; echo "ci-runner-supervisor: GET $1: ${code} after ${tries} retries" >&2; return 1 ;;
   esac
 }
 
@@ -302,7 +330,7 @@ gh_get() { # path -> body on stdout; nonzero = could not read
 # job_demand. Installed beside this script by the installer.
 # shellcheck source=SCRIPTDIR/runs.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/runs.sh" \
-  || { echo "ci-runner-supervisor: cannot source runs.sh beside $(readlink -f "${BASH_SOURCE[0]}")" >&2; ok=0; publish; exit 2; }
+  || { fail_note "cannot source runs.sh beside $(readlink -f "${BASH_SOURCE[0]}")"; publish; exit 2; }
 
 # docker_bytes "3.671GB" -> 3671000000. `docker ... prune` prints go-units HumanSize: DECIMAL
 # (kB = 1000), one unit of B kB MB GB TB PB. Unknown text counts 0, never a crash of the tick.
@@ -382,7 +410,7 @@ VMID="$(jq -er '.runner_vm.vmid' "${CONFIG}" 2>/dev/null)" \
   && ISOLATION="$(jq -er '.isolation' "${CONFIG}" 2>/dev/null)" \
   && [ "$(jq -r '.instance' "${CONFIG}" 2>/dev/null)" = "${INSTANCE}" ] \
   && [ -r "${ALLOC}" ] \
-  || { echo "ci-runner-supervisor: cannot read ${CONFIG} (for instance ${INSTANCE}) or ${ALLOC} (the installer places them)" >&2; ok=0; publish; exit 2; }
+  || { fail_note "cannot read ${CONFIG} (for instance ${INSTANCE}) or ${ALLOC} (the installer places them)"; publish; exit 2; }
 
 # FULL-TICK SAMPLER. The refill loop samples every 3s, but only for its 45s; the full
 # tick before it (reaper, GitHub reads, allocation: ~45s) listed ONCE. A 30s image build
@@ -430,14 +458,14 @@ stop_sampler() {
 declare -A GHREPO SWITCH
 while read -r k g v; do
   [[ "${k}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "${g}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "${v}" =~ ^[A-Z][A-Z0-9_]*$ ]] \
-    || { echo "ci-runner-supervisor: ${CONFIG}: bad pool/repo/variable name ${k}/${g}/${v}" >&2; ok=0; publish; exit 2; }
+    || { fail_note "${CONFIG}: bad pool/repo/variable name ${k}/${g}/${v}"; publish; exit 2; }
   GHREPO[${k}]="${g}"; SWITCH[${k}]="${v}"
 done < <(jq -r '.pools[] | "\(.repo) \(.gh_repo // .repo) \(.variable // "")"' "${CONFIG}")
 # jq filter over a /runners item: true when it is THIS pool's runner (--arg p "<prefix><pool>-")
 MINE='(.name | startswith($p) and (ltrimstr($p) | test("^[0-9]+-[0-9]+$")))'
-case "${ISOLATION}" in socket|secure) ;; *) echo "ci-runner-supervisor: ${CONFIG}: unknown isolation ${ISOLATION}" >&2; ok=0; publish; exit 2 ;; esac
+case "${ISOLATION}" in socket|secure) ;; *) fail_note "${CONFIG}: unknown isolation ${ISOLATION}"; publish; exit 2 ;; esac
 if [ "${ISOLATION}:${PREFIX}" != "${EXPECT}" ]; then
-  echo "ci-runner-supervisor: ${CONFIG} says ${ISOLATION}/${PREFIX}; the unit for instance ${INSTANCE} expects ${EXPECT}" >&2; ok=0; publish; exit 2
+  fail_note "${CONFIG} says ${ISOLATION}/${PREFIX}; the unit for instance ${INSTANCE} expects ${EXPECT}"; publish; exit 2
 fi
 # ...and the secure instance never drives the socket VM: a secure render with the socket VM's id
 # would start token-holding runners in the VM whose jobs own the docker socket. secure_checks'
@@ -445,7 +473,7 @@ fi
 # foreign_vmids = every OTHER runner block's VM, from the same capacity file: fails CLOSED (a render
 # without the list is refused, never read as "no other VM").
 if ! jq -e --argjson v "${VMID}" '(.supervisor.foreign_vmids | type) == "array" and (.supervisor.foreign_vmids | index($v)) == null' "${CONFIG}" >/dev/null 2>&1; then
-  echo "ci-runner-supervisor: ${CONFIG} names VM ${VMID}, another runner block's VM (or has no foreign_vmids)" >&2; ok=0; publish; exit 2
+  fail_note "${CONFIG} names VM ${VMID}, another runner block's VM (or has no foreign_vmids)"; publish; exit 2
 fi
 emit "${MP}runner_config_info{source_sha256=\"${CONFIG_SHA}\"} 1"
 # THE IMPLEMENTATION IT RUNS, beside the config it loaded: scripts_sha256 (ci_kit.runners.scripts)
@@ -486,13 +514,13 @@ if kr="$(guest 10 uname -r)" && [[ "${kr}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
 fi
 
 if [ -z "${TOKEN}" ]; then
-  echo "ci-runner-supervisor: no credential -- no GitHub App token and no PAT at ${CONF}/github.token" >&2
-  ok=0; publish; exit 2
+  fail_note "no credential -- no GitHub App token and no PAT at ${CONF}/github.token"
+  publish; exit 2
 fi
 
 if ! guest 30 docker info --format '{{.ServerVersion}}' >/dev/null; then
-  echo "ci-runner-supervisor: VM ${VMID} guest agent or docker not answering" >&2
-  ok=0; publish; exit 2
+  fail_note "VM ${VMID} guest agent or docker not answering"
+  publish; exit 2
 fi
 
 # THE IMAGE IS PINNED BY ID, recorded HERE. A job is root in the VM (the socket), so anything it
@@ -508,8 +536,8 @@ if [ -z "${image_id}" ] || ! guest 10 docker image inspect "${image_id}" >/dev/n
         docker build --pull --no-cache --label "${L_KEEP}=1" -q -t "${IMAGE}" - < "${DOCKERFILE}" 2>/dev/null)"
   image_id="$(jq -r '."out-data" // ""' <<<"${js}" | grep -oE 'sha256:[0-9a-f]{64}' | tail -1)"
   if [ "$(jq -r '.exitcode // 1' <<<"${js}")" != 0 ] || [[ "${image_id}" != sha256:* ]]; then
-    echo "ci-runner-supervisor: image build failed: $(jq -r '."err-data" // ""' <<<"${js}" | tail -3)" >&2
-    ok=0; publish; exit 2
+    fail_note "image build failed: $(jq -r '."err-data" // ""' <<<"${js}" | tail -3)"
+    publish; exit 2
   fi
   printf '%s' "${image_id}" > "${STATE}/image.id"
 fi
@@ -549,7 +577,7 @@ done
 if [ "${ISOLATION}" = secure ]; then
   # shellcheck disable=SC2016  # expands in the guest's bash, not here
   fl="$(guest 10 bash -c 'set -o pipefail; docker ps -a --format "{{.Names}} x{{.Label \"'"${L_REPO}"'\"}}{{.Label \"'"${L_CANARY}"'\"}}" | awk "\$2 == \"x\" { print \$1 }"')" \
-    || { echo "ci-runner-supervisor: cannot list containers for the foreign check" >&2; ok=0; publish; exit 2; }
+    || { fail_note "cannot list containers for the foreign check"; publish; exit 2; }
   foreign=$(grep -c . <<<"${fl}" || true)
   [ "${foreign}" -gt 0 ] && echo "ci-runner-supervisor: FOREIGN container(s) in VM ${VMID}: ${fl//$'\n'/ } (reaping)" >&2
   emit "${MP}runner_vm_foreign_containers ${foreign}"
@@ -965,7 +993,8 @@ registry_tick() {
 
 if [ "${ISOLATION}" = socket ]; then
   if [ "${#CACHE_DIRS[@]}" -gt 0 ]; then
-    guest 10 install -d -o 1001 -g 1001 "${CACHE_DIRS[@]}" >/dev/null || { ok=0; publish; exit 2; }
+    guest 10 install -d -o 1001 -g 1001 "${CACHE_DIRS[@]}" >/dev/null \
+      || { fail_note "VM ${VMID}: cannot create the cache dirs ${CACHE_DIRS[*]}"; publish; exit 2; }
   fi
   [ -z "${REG_IMAGE}" ] || registry_tick
   # bound_cache <dir> <max_b> <metric> <label>: publish its size; wipe it past max, only between
@@ -984,9 +1013,10 @@ if [ "${ISOLATION}" = socket ]; then
     read -r d m n <<<"${row}"
     bound_cache "${d}" "${m}" "${MP}runner_${n//-/_}_cache_bytes" "${n}"
   done
-  sock_gid="$(guest 10 stat -c %g /var/run/docker.sock)" || { ok=0; publish; exit 2; }
+  sock_gid="$(guest 10 stat -c %g /var/run/docker.sock)" \
+    || { fail_note "VM ${VMID}: cannot read the docker socket's group"; publish; exit 2; }
 else
-  secure_checks || { ok=0; publish; exit 2; }
+  secure_checks || { fail_note "VM ${VMID}: the secure isolation check could not look or found a violation (above); nothing starts"; publish; exit 2; }
 fi
 free_b="$(guest 10 df --output=avail -B1 / | tail -1 | tr -d ' ')" || free_b=""
 isnum "${free_b}" && emit "${MP}runner_vm_disk_free_bytes ${free_b}"
@@ -1081,7 +1111,7 @@ since_start() {
 # they take a job or the reaper recycles them: they go in as one FULL pool nobody acts on, so the
 # budget never lends their slots out. Can't count them = can't keep the budget: stop looking.
 raw="$(list_runners)" \
-  || { echo "ci-runner-supervisor: cannot list runner containers" >&2; ok=0; publish; exit 2; }
+  || { fail_note "cannot list runner containers"; publish; exit 2; }
 note_sib "${raw}"
 live="$(runners_of "${raw}")"
 note_peaks "${live}"
@@ -1096,7 +1126,7 @@ for repo in ${REPOS}; do
   min="$(jq -er --arg r "${repo}" '.pools[] | select(.repo == $r) | .min' "${CONFIG}")" \
     && max="$(jq -er --arg r "${repo}" '.pools[] | select(.repo == $r) | .max' "${CONFIG}")" \
     && LABELS[${repo}]="$(jq -ec --arg r "${repo}" '.pools[] | select(.repo == $r) | .labels' "${CONFIG}")" \
-    || { echo "ci-runner-supervisor: ${CONFIG} lost ${repo} mid-tick" >&2; ok=0; publish; exit 2; }
+    || { fail_note "${CONFIG} lost ${repo} mid-tick"; publish; exit 2; }
   # A pool this tick could not see books exactly the runners it HAS (its live containers, all
   # counted busy, nothing to give, no demand): nothing is started or reclaimed in it, and it takes
   # no slot it is not using. Booking its MAX was safe with two pools; with a dozen
@@ -1110,7 +1140,9 @@ for repo in ${REPOS}; do
   # conditional GET, so a quiet repo -- most of them -- costs no rate limit at all.
   [ -n "${RUNNERS_ALL[${repo}]+set}" ] && runners="${RUNNERS_ALL[${repo}]}" \
     && open_runs "${GHREPO[${repo}]}" \
-    || { ok=0; state="$(jq -c --argjson p "${blind}" '. + [$p]' <<<"${state}")"; continue; }
+    || { if [ -n "${RUNNERS_ALL[${repo}]+set}" ]; then why="an open-runs list"; else why="its runners list"; fi
+         fail_note "${repo}: blind this tick -- ${why} could not be read; booked at its ${nlive} live runner(s), nothing started or reclaimed"
+         state="$(jq -c --argjson p "${blind}" '. + [$p]' <<<"${state}")"; continue; }
   UNREADN[${repo}]="${UNREAD}"; LAGN[${repo}]="${LAG}"
   running=${nlive}
 
@@ -1137,10 +1169,10 @@ for repo in ${REPOS}; do
   qjobs=0; job_wait=0; hot=""; jobs_ok=1; jnames=""
   for rid in $(jq -rs '[.[].workflow_runs[]] | unique_by(.id) | sort_by(.created_at) | .[] | .id' <<<"${queued_runs}${active_runs}"); do
     jpath="/repos/${OWNER}/${GHREPO[${repo}]}/actions/runs/${rid}/jobs?filter=latest&per_page=100"
-    memo_get "${jpath}" || { ok=0; jobs_ok=0; continue; }
+    memo_get "${jpath}" || { fail_note "${repo}: run ${rid}'s jobs could not be read; its demand is not counted"; jobs_ok=0; continue; }
     read -r n w < <(job_demand "${MEMO[${jpath}]}" "${LABELS[${repo}]}" self-hosted "${now}") \
-      || { ok=0; jobs_ok=0; continue; }
-    [ -n "${n}" ] || { ok=0; jobs_ok=0; continue; }
+      || { fail_note "${repo}: run ${rid}'s jobs did not parse; its demand is not counted"; jobs_ok=0; continue; }
+    [ -n "${n}" ] || { fail_note "${repo}: run ${rid}'s jobs read empty; its demand is not counted"; jobs_ok=0; continue; }
     # every runner a job of these runs names (the YOUNG WAIVER never waives one: it has a job)
     jnames="${jnames} $(jq -r '[.jobs[]? | .runner_name // empty] | join(" ")' <<<"${MEMO[${jpath}]}" 2>/dev/null)" \
       || jobs_ok=0
@@ -1268,7 +1300,7 @@ decide() { # state prev_head live_free -> the allocator's plan on stdout; nonzer
      <<<"$1" | jq -c -f "${ALLOC}"
 }
 plan="$(decide "${state}" "${prev_head}" "${live_free}")" \
-  || { echo "ci-runner-supervisor: allocator failed on ${state}" >&2; ok=0; publish; exit 2; }
+  || { fail_note "allocator failed on ${state}"; publish; exit 2; }
 # THE TRACE: every run's allocator input and answer, one JSON line, last 600 lines (ticks plus re-decides that started something; ~4h of ticks alone,
 # ~1.5h when up to ~15 re-decides a run start something; at the
 # timer) in ${RUN}. A start nobody logged could not be traced to the pass that granted it (a heavy pool
@@ -1348,7 +1380,7 @@ for repo in ${REPOS}; do
   before=${running}
   [ "${start}" -gt 0 ] && echo "ci-runner-supervisor: start ${repo}: ${running} +${start} (desired ${desired}, cap ${cap}, head ${new_head:-none})" >&2
   [ "${start}" -gt 0 ] && { fill "${repo}" "$((running + start))" "${LABELS[${repo}]}" \
-    || { ok=0; refill_failed="${refill_failed}${repo} "; }; }
+    || { fail_note "${repo}: start failed (above); the pool is left alone for the rest of this run"; refill_failed="${refill_failed}${repo} "; }; }
   STARTED[${repo}]=$(( running - before ))
   [ "${running}" -gt "${before}" ] && mark_start "${repo}"
 
@@ -1511,8 +1543,8 @@ redecide() { # live listing (PASSN = this pass's top-up starts) -> starts what t
   done
   rstate="$(jq -c --argjson ov "${over}" 'map(. + ($ov[.repo] // {}))' <<<"${state}")" || return 0
   rplan="$(decide "${rstate}" "${new_head}" "${lf}")" \
-    || { echo "ci-runner-supervisor: re-decide: allocator failed; re-decide off for this run" >&2
-         REDECIDE=0; ok=0; return 0; }
+    || { fail_note "re-decide: allocator failed; re-decide off for this run"
+         REDECIDE=0; return 0; }
   b=0
   while read -r repo rstart rdesired; do
     [ "${rstart}" -gt 0 ] || continue
@@ -1520,7 +1552,9 @@ redecide() { # live listing (PASSN = this pass's top-up starts) -> starts what t
     names="$(names_of "${repo}" "$1")"; running=$(( $(grep -c . <<<"${names}" || true) + ${PASSN[${repo}]:-0} ))
     before=${running}
     echo "ci-runner-supervisor: re-decide start ${repo}: ${running} +${rstart} (desired ${rdesired}, head ${new_head:-none})" >&2
-    fill "${repo}" "$(( running + rstart ))" "${LABELS[${repo}]}" || refill_failed="${refill_failed}${repo} "
+    fill "${repo}" "$(( running + rstart ))" "${LABELS[${repo}]}" \
+      || { fail_note "${repo}: re-decide start failed (above); the pool is left alone for the rest of this run"
+           refill_failed="${refill_failed}${repo} "; }
     STARTED[${repo}]=$(( STARTED[${repo}] + running - before ))
     PASSN[${repo}]=$(( ${PASSN[${repo}]:-0} + running - before ))
     RDSTARTS[${repo}]=$(( ${RDSTARTS[${repo}]:-0} + running - before ))
@@ -1558,7 +1592,9 @@ while refill_t=$(date +%s); [ "${refill_t}" -lt "${refill_until}" ] \
     fi
     [ "${running}" -lt "${target}" ] || continue
     before=${running}
-    fill "${repo}" "${target}" "${LABELS[${repo}]}" || refill_failed="${refill_failed}${repo} "
+    fill "${repo}" "${target}" "${LABELS[${repo}]}" \
+      || { fail_note "${repo}: refill start failed (above); the pool is left alone for the rest of this run"
+           refill_failed="${refill_failed}${repo} "; }
     STARTED[${repo}]=$(( STARTED[${repo}] + running - before ))
     PASSN[${repo}]=$(( running - before ))
     [ "${running}" -gt "${before}" ] && mark_start "${repo}"
@@ -1574,9 +1610,15 @@ emit "${MP}runner_refill_window_seconds $(( $(date +%s) - refill_t0 ))"
 # per-RUN gauges, published with the run's final file (absent during its refill window): starts the
 # re-decide made, and passes it skipped because the live MemAvailable read failed
 emit "${MP}runner_redecide_skipped ${RDSKIP}"
-[ "${refill_failed}" != " " ] && ok=0
 # again, always: the refill samples raised MEMPEAK, and a failed refill must read collect_ok 0
 publish
 
-[ "${ok}" = 1 ] || exit 2
+# the closing line names every miss this run noted, so the exit-2 line systemd logs next to it is
+# never the only thing said; an ok of 0 with nothing noted is itself named (a site that bypassed
+# fail_note), never a bare exit 2
+if [ "${ok}" != 1 ]; then
+  [ "${#FAILS[@]}" -gt 0 ] || FAILS=("no reason was noted (an ok=0 that bypassed fail_note: a supervisor bug)")
+  echo "ci-runner-supervisor: exit 2 -- this run did not finish looking (${#FAILS[@]}): $(printf '%s; ' "${FAILS[@]}")" >&2
+  exit 2
+fi
 exit 0
