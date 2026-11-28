@@ -65,7 +65,7 @@ def test_the_source_rule_comes_after_the_python_group() -> None:
     assert python_group and max(python_group) < at
 
 
-KITS = ("ci-kit", "edge-platform", "llm-ports", "groundwork")
+KITS = ("ci-kit", "llm-ports", "groundwork")   # edge-platform retired 2026-11-28 (pillar map step 2)
 NAME_MATCHERS = ("matchPackageNames", "matchDepNames", "matchSourceUrls")
 KIT_MANAGERS = {"github-actions", "pep621", "custom.regex", "regex", "pip_requirements", "pip-compile"}
 
