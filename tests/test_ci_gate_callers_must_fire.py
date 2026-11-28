@@ -107,3 +107,38 @@ def test_the_default_mode_applies_it_too(tmp_path, capsys) -> None:
 
 def test_the_selftest_passes() -> None:
     assert ci_gate.selftest() == []
+
+
+WF = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
+
+def _reusables() -> dict[str, dict]:
+    import yaml
+    out = {}
+    for p in sorted(WF.glob("*.yml")):
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        on = doc.get("on", doc.get(True))  # PyYAML reads a bare `on` key as True
+        if isinstance(on, dict) and "workflow_call" in on:
+            out[p.name] = doc
+    return out
+
+
+def test_caller_reads_is_every_reusables_own_block() -> None:
+    # the table is a COPY of each reusable's permissions; a read added to one and not here is this bug again
+    got = {name: ci_gate.required_by(doc) for name, doc in _reusables().items()}
+    assert got, "no reusable found: the pin read nothing"
+    assert {k: dict(sorted(v.items())) for k, v in ci_gate.CALLER_READS.items()} == got
+
+
+def test_the_owner_is_case_folded_and_a_write_need_is_not_met_by_read(tmp_path, capsys) -> None:
+    text = FIXED.replace("mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1",
+                         "MjDevAccount/ci-kit/.github/workflows/version-tag.yml@v1")
+    assert _one(_repo(tmp_path, text)) == 1
+    out = capsys.readouterr().out
+    assert "version-tag.yml" in out and "contents: write" in out and "actions: write" in out
+
+
+def test_a_null_job_block_grants_nothing(tmp_path, capsys) -> None:
+    text = FIXED.replace("    secrets: {token: x}", "    permissions:\n    secrets: {token: x}")
+    assert _one(_repo(tmp_path, text)) == 1
+    assert "`update`.permissions lacks" in capsys.readouterr().out

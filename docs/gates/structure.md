@@ -52,13 +52,17 @@ needing every job, as the ONLY required check. This gate keeps that shape from r
   upstream (`detect`), has no `if:`, or names no job.
 
 **Callers (v1.63.0, `caller-perms`).** A called workflow can only narrow its caller's
-GITHUB_TOKEN, so a job calling a ci-kit reusable that reads with it (`CALLER_READS`:
-`pr-autoupdate.yml` needs contents, pull-requests, checks, statuses and actions read) must be
-granted each read by its own `permissions:` block, else the workflow's. A missing read, or no block
-at all (the repository default decides), is a finding. Every consumer copied a caller block with no
+GITHUB_TOKEN, and one that asks for more than its caller grants does not start. A job calling a
+ci-kit reusable must be granted what that reusable declares (`CALLER_READS`, e.g. `pr-autoupdate.yml`:
+contents, pull-requests, checks, statuses and actions read; `version-tag.yml`: contents and actions
+write) by its own `permissions:` block, else the workflow's. A missing or narrower grant, or no
+block at all (the repository default decides), is a finding. The table is each reusable's own
+blocks (`required_by`), pinned equal by a test, so a permission added to a reusable fails CI
+until the table names it. Every consumer copied a caller block with no
 `actions: read`, so the heal's `actions/runs/{id}/jobs` read was refused and a pass ended exit 2
 (2026-11-28). `--callers` runs this rule only, over every TRACKED workflow (`git ls-files`; none
-tracked is exit 2); the default mode applies it to each `--workflow` file as well.
+tracked is exit 2); the default mode applies it to each `--workflow` file as well. ci-kit's own CI
+runs `--callers`; a consumer that wants the check before merge adds the same step.
 
 `--workflow` is repeatable (default `.github/workflows/ci.yml`); a missing, unparseable or jobless
 workflow is exit 2. Branch protection naming the aggregate lives outside the checkout; an audit

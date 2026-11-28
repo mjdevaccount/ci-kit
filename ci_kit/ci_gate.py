@@ -25,13 +25,15 @@ every other job, and [re-actors/alls-green](https://github.com/re-actors/alls-gr
 
 CALLERS (v1.63.0, `--callers`: every tracked workflow, these rules only; also applied to each
 `--workflow` file). A called workflow can only NARROW its caller's GITHUB_TOKEN, so a ci-kit
-reusable that reads with it needs the caller to GRANT each read (`CALLER_READS`). A consumer's
+reusable needs the caller to GRANT each permission it declares (`CALLER_READS`). A consumer's
 pr-autoupdate granted contents/pull-requests/checks/statuses but not `actions: read` (the documented
 block omitted it, every caller copied it), the heal's `actions/runs/{id}/jobs` read was refused,
 and a pass ended exit 2 (2026-11-28):
 
   caller-perms   a job calling a CALLER_READS reusable whose effective `permissions:` (its own
-                 block, else the workflow's) does not grant every read it needs, or declares none
+                 block, else the workflow's) does not grant every permission it needs at its
+                 level, or declares none. CALLER_READS is ci-kit's reusables' own blocks
+                 (`required_by`), pinned equal by tests/test_ci_gate_callers_must_fire.py
 
 Branch protection naming the aggregate is outside a checkout; an estate audit reads that.
 
@@ -51,12 +53,25 @@ from ci_kit import discover, site_lint
 
 GATE = "ci-gate-lint"
 #: a ci-kit reusable -> the GITHUB_TOKEN reads its caller must grant (mirrors its own `permissions:`)
-CALLER_READS = {"pr-autoupdate.yml": ("contents", "pull-requests", "checks", "statuses", "actions")}
-_KIT_USES = re.compile(r"^(?:mjdevaccount/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")
+_R, _W = "read", "write"
+_READS5 = {"contents": _R, "pull-requests": _R, "checks": _R, "statuses": _R, "actions": _R}
+#: a ci-kit reusable -> what its caller must grant: `required_by` of its own file, pinned by a test
+CALLER_READS: dict[str, dict[str, str]] = {
+    "pr-autoupdate.yml": _READS5,
+    "merge-train.yml": _READS5,
+    "pr-heal.yml": {"contents": _R, "pull-requests": _R, "actions": _R},
+    "review-gate.yml": {"contents": _R, "pull-requests": _W, "actions": _R},
+    "version-tag.yml": {"contents": _W, "actions": _W},
+    "major-tag.yml": {"contents": _W},
+    **{f"{n}.yml": {"contents": _R} for n in ("relock", "doc-refs", "gitleaks", "dup-code", "secret-argv",
+                                               "hidden-unicode", "declared-literal", "ci-green", "app-audit")},
+}
+# owner case-folded (GitHub resolves it either way); `./` is ci-kit calling its own reusable
+_KIT_USES = re.compile(r"^(?:(?i:mjdevaccount)/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")
 _LEVEL = {"read": 1, "write": 2}
 SKIP_ADVICE = ["GitHub counts a skipped job as a passing required check. One `if: always()` job running",
                "re-actors/alls-green over ${{ toJSON(needs) }}, needing every job, is the only required check."]
-CALLER_ADVICE = ["caller-perms: grant the named reads in the block that reaches the job (a called workflow only narrows)."]
+CALLER_ADVICE = ["caller-perms: grant what it names in the block that reaches the job (a called workflow only narrows)."]
 ALLS_GREEN = "re-actors/alls-green@"
 _EXPR = re.compile(r"^\$\{\{\s*(.*?)\s*\}\}$", re.S)
 
@@ -154,11 +169,25 @@ def findings_in(jobs: dict[str, dict], origin: str) -> list[str]:
     return out
 
 
-def _grants(perms: Any, key: str) -> bool:
-    """Does a `permissions:` value grant `key` at least read? A string is read-all / write-all."""
+def _grants(perms: Any, key: str, level: str = "read") -> bool:
+    """Does a `permissions:` value grant `key` at `level` or wider? A string is read-all / write-all."""
     if isinstance(perms, str):
-        return perms in ("read-all", "write-all")
-    return isinstance(perms, dict) and _LEVEL.get(str(perms.get(key, "none")), 0) >= 1
+        return perms == "write-all" or (perms == "read-all" and level == "read")
+    return isinstance(perms, dict) and _LEVEL.get(str(perms.get(key, "none")), 0) >= _LEVEL[level]
+
+
+def required_by(doc: dict) -> dict[str, str]:
+    """What a REUSABLE's caller must grant: the widest level per key over each job's effective block
+    (its own `permissions:`, else the workflow's). A job with neither inherits and asks nothing. Pure."""
+    out: dict[str, str] = {}
+    jobs = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
+    for body in jobs.values():
+        body = body if isinstance(body, dict) else {}
+        perms = body["permissions"] if "permissions" in body else doc.get("permissions")
+        for k, v in (perms.items() if isinstance(perms, dict) else ()):
+            if _LEVEL.get(str(v), 0) > _LEVEL.get(out.get(k, "none"), 0):
+                out[str(k)] = str(v)
+    return dict(sorted(out.items()))
 
 
 def caller_findings(doc: dict, origin: str) -> list[str]:
@@ -168,20 +197,20 @@ def caller_findings(doc: dict, origin: str) -> list[str]:
     for j, body in jobs.items():
         body = body if isinstance(body, dict) else {}
         m = _KIT_USES.match(str(body.get("uses", "")).strip())
-        reads = CALLER_READS.get(m.group(1), ()) if m else ()
-        if not reads:
+        need = CALLER_READS.get(m.group(1), {}) if m else {}
+        if not need:
             continue
         where = f"`{j}`.permissions" if "permissions" in body else "the workflow's `permissions:`"
         perms = body["permissions"] if "permissions" in body else doc.get("permissions")
-        if perms is None:
+        if perms is None and "permissions" not in body:
             out.append(f"{origin}: caller-perms -- `{j}` calls ci-kit's {m.group(1)} with no `permissions:` "
-                       f"block, so the repository default decides; grant {', '.join(f'{k}: read' for k in reads)}")
+                       f"block, so the repository default decides; grant {', '.join(f'{k}: {v}' for k, v in need.items())}")
             continue
-        missing = [k for k in reads if not _grants(perms, k)]
+        missing = [f"{k}: {v}" for k, v in need.items() if not _grants(perms, k, v)]
         if missing:
             out.append(f"{origin}: caller-perms -- `{j}` calls ci-kit's {m.group(1)} but {where} lacks "
-                       f"{', '.join(f'{k}: read' for k in missing)}: a called workflow cannot widen the caller's "
-                       f"GITHUB_TOKEN, so its read is refused")
+                       f"{', '.join(missing)}: a called workflow cannot widen the caller's GITHUB_TOKEN, and one "
+                       f"asking for more than its caller grants does not start")
     return out
 
 
@@ -248,7 +277,7 @@ jobs:
   update:
     uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
     secrets: {token: x}
-  other: {uses: mjdevaccount/ci-kit/.github/workflows/gitleaks.yml@v1}
+  other: {uses: o/r/.github/workflows/gitleaks.yml@v1}
 """
 
 #: (label, old, new) over _CALLER: '' = must stay clean, else exactly a caller-perms finding
@@ -334,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     return site_lint.check(
         ["--selftest"] if args.selftest else [], gate=GATE, scan=scan, selftest=selftest,
         header=lambda n: (f"{GATE}: {n} finding(s) -- a caller is refused a read it needs:" if args.callers
-                          else f"{GATE}: {n} finding(s) -- a job here can skip GREEN:"),
+                          else f"{GATE}: {n} finding(s) -- a job here can skip GREEN, or is refused a permission:"),
         advice=(CALLER_ADVICE if args.callers else SKIP_ADVICE + CALLER_ADVICE),
         ok=lambda: f"{GATE}: OK -- {', '.join(files)}")
 

@@ -300,6 +300,7 @@ def test_missing_grant_names_the_permission_behind_a_github_token_refusal() -> N
     assert "`checks: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/check-runs"), refused)
     assert "`statuses: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/status"), refused)
     assert "lacks a read this call needs" in upd.missing_grant(("api", "repos/o/r/branches/main"), refused)
+    assert "`actions: read`" in upd.missing_grant(("run", "view", "7", "-R", "o/r", "--log-failed", "--job", "8"), refused)
     assert upd.missing_grant(jobs, "gh: Resource not accessible by personal access token (HTTP 403)") == ""
     assert upd.missing_grant(jobs, "net/http: TLS handshake timeout") == ""
 
@@ -318,6 +319,8 @@ def test_a_refused_grant_is_named_in_the_error_and_warned_once(monkeypatch: pyte
     with pytest.raises(subprocess.CalledProcessError) as e:
         upd._gh_read("api", "repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100")
     assert "TLS handshake timeout" in e.value.stderr and "`actions: read`" in e.value.stderr
+    # the grant leads: pr_heal classifies on the LAST 200 chars, which must still hold the push token's own error
+    assert e.value.stderr.startswith("the caller's") and "TLS handshake timeout" in e.value.stderr[-200:]
     with pytest.raises(subprocess.CalledProcessError):
         upd._gh_read("api", "repos/o/r/actions/runs/2/jobs")
     assert capsys.readouterr().out.count("::warning title=pr-autoupdate::") == 1

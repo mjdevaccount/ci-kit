@@ -201,7 +201,8 @@ READ_TOKEN = "CI_KIT_READ_TOKEN"
 #: GitHub's refusal when GITHUB_TOKEN lacks a permission (a PAT's reads "by personal access token")
 _UNGRANTED = "Resource not accessible by integration"
 #: REST path segment -> the `permissions:` key that reads it (first match wins; GraphQL is the PR list)
-_GRANT_OF = (("/actions/", "actions"), ("/check-runs", "checks"), ("/check-suites", "checks"),
+_GRANT_OF = (("/actions/", "actions"), ("run view", "actions"), ("run list", "actions"),
+             ("/check-runs", "checks"), ("/check-suites", "checks"),
              ("/statuses", "statuses"), ("/status", "statuses"), ("/pulls", "pull-requests"),
              ("graphql", "pull-requests"))
 _warned: set[str] = set()
@@ -248,8 +249,9 @@ def _gh_read(*args: str) -> subprocess.CompletedProcess[str]:
     r = _gh(*args, check=False)
     if r.returncode:
         # name BOTH refusals: the fallback's alone hid why the read token failed (2026-10-24)
-        err = (r.stderr or "").strip() + (f" | read token said: {first[-300:]}" if first else "") + \
-            (f" -- {grant}" if grant else "")
+        # the grant goes FIRST: pr_heal classifies on the error's last 200 chars (the push token's 404)
+        err = (f"{grant} -- " if grant else "") + (r.stderr or "").strip() + \
+            (f" | read token said: {first[-300:]}" if first else "")
         raise subprocess.CalledProcessError(r.returncode, ["gh", *args[:2]], r.stdout, err)
     return r
 

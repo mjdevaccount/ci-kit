@@ -13,7 +13,7 @@ jobs:
     uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
     # the PR list (with check results) is read with GITHUB_TOKEN via one narrow GraphQL query
     # (ci_kit/pr_list.py): a fine-grained PAT cannot read check runs. actions: read is the heal's
-    # read of a red check's run jobs (actions/runs/{id}/jobs, v1.63.0); `ci-gate-lint --callers` checks it
+    # read of a red check's run jobs (actions/runs/{id}/jobs, v1.63.0); `ci-gate-lint --callers` reads it
     permissions: { contents: read, pull-requests: read, checks: read, statuses: read, actions: read }
     secrets:
       token: ${{ secrets.YOUR_PR_UPDATE_TOKEN }}   # fine-grained PAT; GITHUB_TOKEN fires no CI
