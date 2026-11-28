@@ -410,7 +410,10 @@
     { description: "first-party kit ci-kit, one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/ci-kit", "https://github.com/mjdevaccount/ci-kit.git"], groupName: "ci-kit", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
     { description: "first-party kit edge-platform, one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/edge-platform", "https://github.com/mjdevaccount/edge-platform.git"], groupName: "edge-platform", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
     { description: "first-party kit llm-ports, one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/llm-ports", "https://github.com/mjdevaccount/llm-ports.git"], groupName: "llm-ports", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
-    { description: "first-party kit market-ports, one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/market-ports", "https://github.com/mjdevaccount/market-ports.git"], groupName: "market-ports", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
+    // groundwork (2026-11-28) replaces market-ports, now one of its packages: every groundwork package
+    // (primitives-kit, platform-kit, pack-contracts, market-ports) reports this one source URL, so one
+    // group holds them all -- a consumer pins siblings that share a dependency at ONE commit anyway.
+    { description: "first-party workspace groundwork (every package), one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/groundwork", "https://github.com/mjdevaccount/groundwork.git"], groupName: "groundwork", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
 
     // ---- container images in compose files DEPLOY ON MERGE ---------------------------------
     // A consumer's compose may be shipped by a deploy reconciler within the hour, unattended.
