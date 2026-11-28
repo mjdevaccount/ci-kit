@@ -198,6 +198,30 @@ def _gh(*args: str, check: bool = True, env: dict[str, str] | None = None) -> su
 
 
 READ_TOKEN = "CI_KIT_READ_TOKEN"
+#: GitHub's refusal when GITHUB_TOKEN lacks a permission (a PAT's reads "by personal access token")
+_UNGRANTED = "Resource not accessible by integration"
+#: REST path segment -> the `permissions:` key that reads it (first match wins; GraphQL is the PR list)
+_GRANT_OF = (("/actions/", "actions"), ("run view", "actions"), ("run list", "actions"),
+             ("/check-runs", "checks"), ("/check-suites", "checks"),
+             ("/statuses", "statuses"), ("/status", "statuses"), ("/pulls", "pull-requests"),
+             ("graphql", "pull-requests"))
+_warned: set[str] = set()
+
+
+def missing_grant(args: tuple[str, ...], stderr: str) -> str:
+    """The caller's missing `permissions:` grant behind a GITHUB_TOKEN refusal, '' when it is not one.
+
+    Live 2026-11-28: the heal's `actions/runs/{id}/jobs` read got "Resource not accessible by
+    integration (HTTP 403)" because no caller granted `actions: read` (the documented block
+    omitted it), and the push token's own failure was the only cause the run printed. Pure.
+    """
+    if _UNGRANTED not in stderr:
+        return ""
+    path = " ".join(a for a in args if not a.startswith("-"))
+    key = next((k for seg, k in _GRANT_OF if seg in path), "")
+    return (f"the caller's `permissions:` lacks `{key}: read`" if key
+            else "the caller's `permissions:` lacks a read this call needs") + \
+        " (a called workflow cannot widen the caller's GITHUB_TOKEN; add it to the block that reaches the update job)"
 
 
 def _gh_read(*args: str) -> subprocess.CompletedProcess[str]:
@@ -217,10 +241,17 @@ def _gh_read(*args: str) -> subprocess.CompletedProcess[str]:
         if r.returncode == 0:
             return r
         first = (r.stderr or "").strip()
+    grant = missing_grant(args, first)
+    if grant and grant not in _warned:
+        # LOUD even when the push token answers: a refused grant is silent while the fallback works
+        _warned.add(grant)
+        print(f"::warning title=pr-autoupdate::GITHUB_TOKEN refused `gh {' '.join(args[:2])}`: {grant}")
     r = _gh(*args, check=False)
     if r.returncode:
         # name BOTH refusals: the fallback's alone hid why the read token failed (2026-10-24)
-        err = (r.stderr or "").strip() + (f" | read token said: {first[-300:]}" if first else "")
+        # the grant goes FIRST: pr_heal classifies on the error's last 200 chars (the push token's 404)
+        err = (f"{grant} -- " if grant else "") + (r.stderr or "").strip() + \
+            (f" | read token said: {first[-300:]}" if first else "")
         raise subprocess.CalledProcessError(r.returncode, ["gh", *args[:2]], r.stdout, err)
     return r
 

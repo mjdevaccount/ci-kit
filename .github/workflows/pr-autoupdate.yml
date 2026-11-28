@@ -11,7 +11,7 @@
 #       types: [completed]
 #     workflow_dispatch:
 #   concurrency: { group: pr-autoupdate, cancel-in-progress: false }
-#   permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
+#   permissions: { contents: read, pull-requests: read, checks: read, statuses: read, actions: read }
 #   jobs:
 #     update:
 #       # a skipped job takes no runner: main's own CI (the push already ran this sha) and a
@@ -336,12 +336,19 @@ on:
 
 # The open-PR list reads `statusCheckRollup` with GITHUB_TOKEN (CI_KIT_READ_TOKEN below): GitHub
 # refuses a fine-grained PAT the check runs inside it (2026-10-24, every caller with an open PR).
-# A caller must GRANT these reads -- a called workflow can only narrow the caller's permissions.
+# The heal reads a red check's workflow run and its jobs (`actions/runs/{id}/jobs`) with it too, which
+# needs `actions: read` (v1.63.0): no caller granted it, so the read was refused and the run hung on
+# the push token alone (a consumer, 2026-11-28: the PAT's TLS timeout, then exit 2).
+# A caller must GRANT these reads -- a called workflow can only narrow the caller's permissions, and
+# a caller that does not grant one of them gets a startup failure naming it. `ci-gate-lint
+# --callers` reads a caller's block statically (ci-kit runs it on itself; run it in your CI to catch
+# a missing grant before it merges).
 permissions:
   contents: read
   pull-requests: read
   checks: read
   statuses: read
+  actions: read
 
 jobs:
   update:

@@ -290,3 +290,53 @@ def test_a_dead_train_releases_the_updates_and_says_so_must_fire(train: dict) ->
     q = upd._train_plan(prs, prs, summary, Options())
     assert [p["number"] for p in q.update] == [1] and not q.held
     assert any("#50 open but not live" in s and "lane RELEASED" in s for s in summary)
+
+
+def test_missing_grant_names_the_permission_behind_a_github_token_refusal() -> None:
+    # 2026-11-28: the heal's jobs read was refused for want of `actions: read`, and the run named only the PAT's TLS timeout
+    refused = "gh: Resource not accessible by integration (HTTP 403)"
+    jobs = ("api", "repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100")
+    assert "`actions: read`" in upd.missing_grant(jobs, refused)
+    assert "`checks: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/check-runs"), refused)
+    assert "`statuses: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/status"), refused)
+    assert "lacks a read this call needs" in upd.missing_grant(("api", "repos/o/r/branches/main"), refused)
+    assert "`actions: read`" in upd.missing_grant(("run", "view", "7", "-R", "o/r", "--log-failed", "--job", "8"), refused)
+    assert upd.missing_grant(jobs, "gh: Resource not accessible by personal access token (HTTP 403)") == ""
+    assert upd.missing_grant(jobs, "net/http: TLS handshake timeout") == ""
+
+
+def test_a_refused_grant_is_named_in_the_error_and_warned_once(monkeypatch: pytest.MonkeyPatch,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+    def fake(args: list[str], check: bool, capture_output: bool, text: bool, env: dict[str, str] | None,
+             encoding: str = "", errors: str = ""):
+        if env is not None:
+            return subprocess.CompletedProcess(args, 1, "", "gh: Resource not accessible by integration (HTTP 403)")
+        return subprocess.CompletedProcess(args, 1, "", "net/http: TLS handshake timeout")
+
+    monkeypatch.setattr(upd.subprocess, "run", fake)
+    monkeypatch.setattr(upd, "_warned", set())
+    monkeypatch.setenv("CI_KIT_READ_TOKEN", "ghs_read")
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        upd._gh_read("api", "repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100")
+    assert "TLS handshake timeout" in e.value.stderr and "`actions: read`" in e.value.stderr
+    # the grant leads: pr_heal classifies on the LAST 200 chars, which must still hold the push token's own error
+    assert e.value.stderr.startswith("the caller's") and "TLS handshake timeout" in e.value.stderr[-200:]
+    with pytest.raises(subprocess.CalledProcessError):
+        upd._gh_read("api", "repos/o/r/actions/runs/2/jobs")
+    assert capsys.readouterr().out.count("::warning title=pr-autoupdate::") == 1
+
+
+def test_a_refused_grant_warns_even_when_the_push_token_answers(monkeypatch: pytest.MonkeyPatch,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    def fake(args: list[str], check: bool, capture_output: bool, text: bool, env: dict[str, str] | None,
+             encoding: str = "", errors: str = ""):
+        if env is not None:
+            return subprocess.CompletedProcess(args, 1, "", "gh: Resource not accessible by integration (HTTP 403)")
+        return subprocess.CompletedProcess(args, 0, "{}", "")
+
+    monkeypatch.setattr(upd.subprocess, "run", fake)
+    monkeypatch.setattr(upd, "_warned", set())
+    monkeypatch.setenv("CI_KIT_READ_TOKEN", "ghs_read")
+    assert upd._gh_read("api", "repos/o/r/actions/runs/1/jobs").stdout == "{}"
+    out = capsys.readouterr().out
+    assert "::warning title=pr-autoupdate::" in out and "`actions: read`" in out

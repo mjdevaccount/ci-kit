@@ -256,6 +256,11 @@ jobs:
         uses: ./
         with:
           tool: ci-gate-lint
+      - name: gate-lint caller-perms on every tracked workflow (through the action)
+        uses: ./
+        with:
+          tool: ci-gate-lint
+          args: --callers
       - name: ci-runners selftest (through the action, which installs the runners extra)
         uses: ./
         with:

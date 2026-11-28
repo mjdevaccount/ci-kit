@@ -158,7 +158,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 |---|---|---|
 | `ci-blind-parse` | no parse-failure handler answers with a clean file's value | [gates/structure](docs/gates/structure.md) |
 | `ci-quarantine` | every quarantined test carries a reason, an issue and an unexpired date | [gates/structure](docs/gates/structure.md) |
-| `ci-gate-lint` | a job that can skip funnels into one always-run aggregate (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
+| `ci-gate-lint` | a job that can skip funnels into one always-run aggregate; `--callers`: a reusable's caller grants the permissions it declares (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-api-diff` | a committed OpenAPI contract may grow, never break (oasdiff) | [gates/structure](docs/gates/structure.md) |
 | `ci-image-pr-filter` | every Dockerfile COPY is listed in the image PR build's paths-filter (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-migration-open-prs` | a migration number is not already taken on the base or by an older open PR | [gates/structure](docs/gates/structure.md) |

@@ -41,7 +41,7 @@ CI (`.github/workflows/ci.yml`) runs the same plus everything below; a PR merges
 The `test` job: the version check ([versioning.md](versioning.md)), ruff, the must-fire suite,
 every gate's selftest through the action, the gates on ci-kit itself (`ci-doc-lint`,
 `ci-secret-argv-lint`, `ci-hidden-unicode`, `ci-declared-literal` with its scan receipt,
-`ci-blind-parse`, `ci-dup-code` against `ci/jscpd-baseline.json`, `ci-gate-lint` on `ci.yml`,
+`ci-blind-parse`, `ci-dup-code` against `ci/jscpd-baseline.json`, `ci-gate-lint` on `ci.yml` and `--callers` on every workflow,
 the `ci-runners` golden check, `ci-gitleaks` over the event's range plus a planted key that must
 fire), the blind directions (`ci-pin-drift`, `ci-manual-lint`, `ci-guard-selfproof` and
 `ci-declared-literal` must each exit 2 with their own refusal line), a cold-then-warm `ci-tf-seed`
