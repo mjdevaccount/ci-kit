@@ -23,6 +23,16 @@ every other job, and [re-actors/alls-green](https://github.com/re-actors/alls-gr
   skip-no-if     an allowed skip names a job with no `if:` -- it can only skip by a need failing
   skip-unknown   an allowed skip names no job in the workflow
 
+CALLERS (v1.63.0, `--callers`: every tracked workflow, these rules only; also applied to each
+`--workflow` file). A called workflow can only NARROW its caller's GITHUB_TOKEN, so a ci-kit
+reusable that reads with it needs the caller to GRANT each read (`CALLER_READS`). A consumer's
+pr-autoupdate granted contents/pull-requests/checks/statuses but not `actions: read` (the documented
+block omitted it, every caller copied it), the heal's `actions/runs/{id}/jobs` read was refused,
+and a pass ended exit 2 (2026-11-28):
+
+  caller-perms   a job calling a CALLER_READS reusable whose effective `permissions:` (its own
+                 block, else the workflow's) does not grant every read it needs, or declares none
+
 Branch protection naming the aggregate is outside a checkout; an estate audit reads that.
 
 Exit 0 clean, 1 findings, 2 could not look (a missing or unparseable workflow, no `jobs:`).
@@ -37,9 +47,16 @@ import re
 import sys
 from typing import Any
 
-from ci_kit import site_lint
+from ci_kit import discover, site_lint
 
 GATE = "ci-gate-lint"
+#: a ci-kit reusable -> the GITHUB_TOKEN reads its caller must grant (mirrors its own `permissions:`)
+CALLER_READS = {"pr-autoupdate.yml": ("contents", "pull-requests", "checks", "statuses", "actions")}
+_KIT_USES = re.compile(r"^(?:mjdevaccount/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")
+_LEVEL = {"read": 1, "write": 2}
+SKIP_ADVICE = ["GitHub counts a skipped job as a passing required check. One `if: always()` job running",
+               "re-actors/alls-green over ${{ toJSON(needs) }}, needing every job, is the only required check."]
+CALLER_ADVICE = ["caller-perms: grant the named reads in the block that reaches the job (a called workflow only narrows)."]
 ALLS_GREEN = "re-actors/alls-green@"
 _EXPR = re.compile(r"^\$\{\{\s*(.*?)\s*\}\}$", re.S)
 
@@ -137,8 +154,39 @@ def findings_in(jobs: dict[str, dict], origin: str) -> list[str]:
     return out
 
 
-def load_jobs(path: pathlib.Path, rel: str) -> dict[str, dict]:
-    """The workflow's `jobs:` mapping, or exit 2 naming the file."""
+def _grants(perms: Any, key: str) -> bool:
+    """Does a `permissions:` value grant `key` at least read? A string is read-all / write-all."""
+    if isinstance(perms, str):
+        return perms in ("read-all", "write-all")
+    return isinstance(perms, dict) and _LEVEL.get(str(perms.get(key, "none")), 0) >= 1
+
+
+def caller_findings(doc: dict, origin: str) -> list[str]:
+    """The caller-perms rule over one parsed workflow. Pure."""
+    out: list[str] = []
+    jobs = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
+    for j, body in jobs.items():
+        body = body if isinstance(body, dict) else {}
+        m = _KIT_USES.match(str(body.get("uses", "")).strip())
+        reads = CALLER_READS.get(m.group(1), ()) if m else ()
+        if not reads:
+            continue
+        where = f"`{j}`.permissions" if "permissions" in body else "the workflow's `permissions:`"
+        perms = body["permissions"] if "permissions" in body else doc.get("permissions")
+        if perms is None:
+            out.append(f"{origin}: caller-perms -- `{j}` calls ci-kit's {m.group(1)} with no `permissions:` "
+                       f"block, so the repository default decides; grant {', '.join(f'{k}: read' for k in reads)}")
+            continue
+        missing = [k for k in reads if not _grants(perms, k)]
+        if missing:
+            out.append(f"{origin}: caller-perms -- `{j}` calls ci-kit's {m.group(1)} but {where} lacks "
+                       f"{', '.join(f'{k}: read' for k in missing)}: a called workflow cannot widen the caller's "
+                       f"GITHUB_TOKEN, so its read is refused")
+    return out
+
+
+def load_doc(path: pathlib.Path, rel: str) -> dict:
+    """The parsed workflow (with a `jobs:` mapping), or exit 2 naming the file."""
     try:
         import yaml
     except ImportError:
@@ -154,6 +202,12 @@ def load_jobs(path: pathlib.Path, rel: str) -> dict[str, dict]:
     if not isinstance(jobs, dict) or not jobs:
         print(f"{GATE}: DID NOT FINISH LOOKING -- {rel}: no `jobs:` mapping", file=sys.stderr)
         raise SystemExit(2)
+    return doc
+
+
+def load_jobs(path: pathlib.Path, rel: str) -> dict[str, dict]:
+    """The workflow's `jobs:` mapping, or exit 2 naming the file."""
+    jobs = load_doc(path, rel)["jobs"]
     return {str(k): (v if isinstance(v, dict) else {}) for k, v in jobs.items()}
 
 
@@ -188,6 +242,29 @@ _MUTATIONS = [
 ]
 
 
+_CALLER = """
+permissions: {contents: read, pull-requests: read, checks: read, statuses: read, actions: read}
+jobs:
+  update:
+    uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
+    secrets: {token: x}
+  other: {uses: mjdevaccount/ci-kit/.github/workflows/gitleaks.yml@v1}
+"""
+
+#: (label, old, new) over _CALLER: '' = must stay clean, else exactly a caller-perms finding
+_CALLER_MUTATIONS = [
+    ("caller-perms", ", actions: read}", "}"),
+    ("caller-perms", "permissions: {contents: read, pull-requests: read, checks: read, statuses: read, actions: read}\n", ""),
+    ("caller-perms", "    secrets: {token: x}", "    permissions: {contents: read}\n    secrets: {token: x}"),
+    ("caller-perms", "actions: read}", "actions: none}"),
+    ("caller-perms", "mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1", "./.github/workflows/pr-autoupdate.yml"
+     "\n    permissions: {contents: read}"),
+    ("", "actions: read}", "actions: write}"),
+    ("", "permissions: {contents: read, pull-requests: read, checks: read, statuses: read, actions: read}", "permissions: read-all"),
+    ("", "pr-autoupdate.yml@v1", "pr-heal.yml@v1"),
+]
+
+
 def selftest() -> list[str]:
     try:
         import yaml
@@ -209,6 +286,16 @@ def selftest() -> list[str]:
         got = findings_in(yaml.safe_load(_GOOD.replace(old, new))["jobs"], "bad.yml")
         if not got or not all(f.split(": ", 1)[1].startswith(f"{label} --") for f in got):
             fails.append(f"mutation {label}: want exactly that finding, got {got}")
+    fails += [f"FALSE POSITIVE on the good caller: {f}" for f in caller_findings(yaml.safe_load(_CALLER), "good.yml")]
+    for label, old, new in _CALLER_MUTATIONS:
+        if old not in _CALLER:
+            fails.append(f"caller mutation {label or 'clean'} ({new!r}): anchor missing from the fixture")
+            continue
+        got = caller_findings(yaml.safe_load(_CALLER.replace(old, new)), "bad.yml")
+        if label and (len(got) != 1 or f": {label} --" not in got[0]):
+            fails.append(f"caller mutation {new!r}: want one {label} finding, got {got}")
+        elif not label and got:
+            fails.append(f"caller mutation {new!r}: FALSE POSITIVE {got}")
     return fails
 
 
@@ -217,26 +304,38 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", default=".", help="checkout root (default .)")
     ap.add_argument("--workflow", action="append", default=[],
                     help="workflow file, relative to --root; repeatable (default .github/workflows/ci.yml)")
+    ap.add_argument("--callers", action="store_true",
+                    help="the caller-perms rule only, over every TRACKED workflow (or each --workflow)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     root = pathlib.Path(args.root)
     files = args.workflow or [".github/workflows/ci.yml"]
 
     def scan() -> list[str]:
+        nonlocal files
+        if args.callers and not args.workflow:
+            files = sorted(discover.tracked([".github/workflows"], suffix=".yml", root=root)
+                           + discover.tracked([".github/workflows"], suffix=".yaml", root=root))
+            if not files:
+                print(f"{GATE}: DID NOT FINISH LOOKING -- no tracked workflow under .github/workflows", file=sys.stderr)
+                raise SystemExit(2)
         out: list[str] = []
         for rel in files:
             p = root / rel
             if not p.is_file():
                 print(f"{GATE}: DID NOT FINISH LOOKING -- {rel} does not exist", file=sys.stderr)
                 raise SystemExit(2)
-            out += findings_in(load_jobs(p, rel), rel)
+            doc = load_doc(p, rel)
+            if not args.callers:
+                out += findings_in({str(k): (v if isinstance(v, dict) else {}) for k, v in doc["jobs"].items()}, rel)
+            out += caller_findings(doc, rel)
         return out
 
     return site_lint.check(
         ["--selftest"] if args.selftest else [], gate=GATE, scan=scan, selftest=selftest,
-        header=lambda n: f"{GATE}: {n} finding(s) -- a job here can skip GREEN:",
-        advice=["GitHub counts a skipped job as a passing required check. One `if: always()` job running",
-                "re-actors/alls-green over ${{ toJSON(needs) }}, needing every job, is the only required check."],
+        header=lambda n: (f"{GATE}: {n} finding(s) -- a caller is refused a read it needs:" if args.callers
+                          else f"{GATE}: {n} finding(s) -- a job here can skip GREEN:"),
+        advice=(CALLER_ADVICE if args.callers else SKIP_ADVICE + CALLER_ADVICE),
         ok=lambda: f"{GATE}: OK -- {', '.join(files)}")
 
 

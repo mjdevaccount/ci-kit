@@ -265,7 +265,7 @@ on:
   pull_request_target: { types: [auto_merge_enabled, synchronize] }
   workflow_dispatch:
 concurrency: { group: pr-autoupdate, cancel-in-progress: false }
-permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
+permissions: { contents: read, pull-requests: read, checks: read, statuses: read, actions: read }
 jobs:
   update:
     uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
