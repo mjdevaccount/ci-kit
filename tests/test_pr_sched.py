@@ -724,3 +724,17 @@ def test_a_red_that_is_the_parks_own_job_keeps_landing_order_must_not_fire(label
     _pass(gh, [_pr(3073), {**_pr(3080, labels=(pr_sched.PARKED,)), "statusCheckRollup": own},
                _pr(3081, labels=(pr_sched.PARKED,))])
     assert [w for w in gh.writes if w.endswith("/rerun")] == ["api -X POST repos/o/r/actions/runs/3130/rerun"]
+
+
+def test_a_label_that_cannot_be_created_names_why_must_fire(labels, capsys: pytest.CaptureFixture[str]) -> None:
+    # 2026-11-28 trade-data run 46175161526: "could not create the `queue:parked` label" with the cause
+    # dropped, so the one red in 40 runs could not be examined. The write's own words ride the error.
+    gh = Gh({}, fail=("label create",))
+    errors, _ = _pass(gh, [_pr(3073)])
+    out = capsys.readouterr().out
+    assert errors == 1
+    assert "could not create the `queue:parked` label (HTTP 403: Resource not accessible)" in out
+
+
+def test_ensure_label_is_quiet_when_the_label_exists_must_not_fire() -> None:
+    assert pr_sched.ensure_label("o/r", Gh({}).write) == ""
