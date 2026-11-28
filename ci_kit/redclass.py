@@ -103,7 +103,10 @@ NETWORK = re.compile(
     r"|received unexpected http status: 5\d\d|http (error )?5\d\d|api rate limit exceeded"
     r"|failed to download action|tar: unexpected eof"
     # undici's (node fetch: paths-filter, github-script) and GitHub's own GraphQL 5xx wording
-    r"|connect timeout error|und_err_connect_timeout|something went wrong while executing your query", re.I)
+    r"|connect timeout error|und_err_connect_timeout|something went wrong while executing your query"
+    # GitHub's REST diff endpoint under load (paths-filter on a PR, 2026-11-28 trade-infra#988/#989).
+    # The exact phrase and error code, not "server error": a PR's own tests print that word too.
+    r"|temporarily unavailable due to heavy server load|\"code\":\"not_available\"", re.I)
 # A check-run annotation GitHub writes when the RUNNER, not a step, ended the job.
 RUNNER_LOST = re.compile(
     r"runner lost communication|received a shutdown signal|was not acquired by runner"
