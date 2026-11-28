@@ -65,6 +65,18 @@ def test_setup_steps_need_the_networks_word_or_a_missing_log() -> None:
     assert redclass.job_class(test, log_tail="ECONNRESET")[0] == "judgment"  # a test's own words prove nothing
 
 
+def test_a_paths_filter_connect_timeout_is_machinery_must_fire() -> None:
+    # 2026-11-28 trade-data#3287 run 46174475373: `lint + doc checks` died in `Run dorny/paths-filter@v4`
+    # with "##[error]Connect Timeout Error" (one 20s blip from a home runner). Read as judgment, the heal
+    # ladder escalated it to a tier that cannot start and the PR sat red; it needed only a rerun.
+    job = {"conclusion": "failure", "steps": [{"name": "Run actions/checkout@v7", "conclusion": "success"},
+                                              {"name": "Run dorny/paths-filter@v4", "conclusion": "failure"}]}
+    assert redclass.job_class(job, log_tail="##[error]Connect Timeout Error")[0] == "machinery"
+    assert redclass.job_class(job, log_tail="GraphQL: Something went wrong while executing your query.")[0] == "machinery"
+    # a filter the PR broke (bad YAML in its own workflow) says no network word: still the PR's
+    assert redclass.job_class(job, log_tail="Error: Filter config is invalid")[0] == "judgment"
+
+
 def test_cancelled_startup_and_provisioning_timeouts_are_machinery_a_hang_is_not() -> None:
     assert redclass.job_class({"conclusion": "cancelled", "steps": []})[0] == "machinery"
     assert redclass.job_class({"conclusion": "startup_failure"})[0] == "machinery"

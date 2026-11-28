@@ -89,7 +89,9 @@ BEST_EFFORT_STEP = re.compile(r"^upload the verdict record$", re.I)
 SETUP_STEP = re.compile(
     r"^(set up job|set up runner|initialize containers|complete runner|download action repository"
     r"|(post )?run (actions/(checkout|setup-[\w-]+|cache|download-artifact|upload-artifact)"
-    r"|astral-sh/setup-uv|docker/(login|setup-[\w-]+)-action)@)", re.I)
+    r"|astral-sh/setup-uv|docker/(login|setup-[\w-]+)-action"
+    # paths-filter only lists the PR's changed files (the API, or git): it runs none of the change
+    r"|dorny/paths-filter)@)", re.I)
 AGGREGATOR_STEP = re.compile(r"re-actors/alls-green", re.I)
 # The log line that says the network, not the code, failed the setup step.
 NETWORK = re.compile(
@@ -99,7 +101,9 @@ NETWORK = re.compile(
     r"|getaddrinfo|socket hang up|rpc failed|early eof|the remote end hung up|unexpected disconnect"
     r"|\b(502|503|504)\b.{0,40}(bad gateway|service unavailable|gateway time-?out)"
     r"|received unexpected http status: 5\d\d|http (error )?5\d\d|api rate limit exceeded"
-    r"|failed to download action|tar: unexpected eof", re.I)
+    r"|failed to download action|tar: unexpected eof"
+    # undici's (node fetch: paths-filter, github-script) and GitHub's own GraphQL 5xx wording
+    r"|connect timeout error|und_err_connect_timeout|something went wrong while executing your query", re.I)
 # A check-run annotation GitHub writes when the RUNNER, not a step, ended the job.
 RUNNER_LOST = re.compile(
     r"runner lost communication|received a shutdown signal|was not acquired by runner"
