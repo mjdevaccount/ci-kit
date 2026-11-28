@@ -304,3 +304,15 @@ def test_a_skipped_review_hands_its_slot_to_the_next_in_line(monkeypatch: pytest
 def test_comment_pages_are_all_read() -> None:
     assert bodies('["a","b"]\n["c"]') == ["a", "b", "c"]
     assert bodies("") == []
+
+
+def test_github_diff_under_heavy_load_is_machinery_must_fire() -> None:
+    # 2026-11-28 trade-infra#988 and #989 (minutes apart): `detect` died in `Run dorny/paths-filter@v4` with
+    # GitHub's own 5xx for the PR diff. Read as judgment, neither PR was rerun by the heal ladder.
+    job = {"conclusion": "failure", "steps": [{"name": "Run actions/checkout@v7", "conclusion": "success"},
+                                              {"name": "Run dorny/paths-filter@v4", "conclusion": "failure"}]}
+    tail = ('##[error]Server Error: Sorry, this diff is temporarily unavailable due to heavy server load.: '
+            '{"resource":"PullRequest","field":"diff","code":"not_available"}')
+    assert redclass.job_class(job, log_tail=tail)[0] == "machinery"
+    # the bare word a PR's own failing test prints is NOT a network error
+    assert redclass.job_class(job, log_tail="AssertionError: expected 200, got Server Error")[0] == "judgment"
