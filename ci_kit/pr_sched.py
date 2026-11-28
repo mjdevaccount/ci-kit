@@ -259,10 +259,16 @@ def _label(repo: str, n: int, write: Gh, add: bool) -> bool:
     return write("pr", "edit", str(n), "-R", repo, "--remove-label", PARKED).returncode == 0
 
 
-def ensure_label(repo: str, write: Gh) -> bool:
-    """The review gate's admission adds `queue:parked` with the job token, which cannot create it."""
-    return write("label", "create", PARKED, "-R", repo, "--color", PARKED_COLOR,
-                 "--description", PARKED_DESCRIPTION, "--force").returncode == 0
+def ensure_label(repo: str, write: Gh) -> str:
+    """'' once `queue:parked` exists, else WHY it could not be made (the write's own words, so a
+    failure is examinable, never a bare "could not"). The review gate's admission adds the label
+    with the job token, which cannot create it."""
+    r = write("label", "create", PARKED, "-R", repo, "--color", PARKED_COLOR,
+              "--description", PARKED_DESCRIPTION, "--force")
+    if r.returncode == 0:
+        return ""
+    why = " ".join(f"{r.stderr or ''} {r.stdout or ''}".split())[-300:]
+    return why or f"gh exited {r.returncode} with no output"
 
 
 def can_act(repo: str, read: Gh, write: Gh) -> str:
@@ -355,9 +361,9 @@ def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write:
         summary.append(f"SCHEDULER OFF (parks nothing): {off}")
         # a label made while the grant held stays: mark it, so admission parks nothing either
         write("label", "edit", PARKED, "-R", repo, "--description", PARKED_OFF)
-    elif capacity and not ensure_label(repo, write):
+    elif capacity and (why := ensure_label(repo, write)):
         errors += 1  # the review gate's admission can only park a labelled PR: until this lands it runs all
-        print(f"::error::{repo}: could not create the `{PARKED}` label; admission parks nothing until it exists")
+        print(f"::error::{repo}: could not create the `{PARKED}` label ({why}); admission parks nothing until it exists")
     oq = out_of_queue(repo, same, before, sha, read, skip)
     if oq:
         summary.append(f"OUT-OF-QUEUE MERGE: {oq}; page " + page(f"{repo.rsplit('/', 1)[-1]}: out-of-queue merge", oq,
