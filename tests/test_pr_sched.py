@@ -701,3 +701,26 @@ def test_a_published_page_whose_marker_is_refused_falls_back_to_ntfy_recent_must
     errors, summary = _pass(Gh(_starving(3600), fail=("pr comment",)), [_pr(3073), _pr(3080, labels=(pr_sched.PARKED,))],
                             comments=lambda r, n: [])
     assert errors == 0 and len(pages) == 1 and any("paged already (ntfy, last 6h)" in s for s in summary)
+
+
+def test_a_parked_pr_red_outside_its_parked_runs_refills_last_must_fire(labels) -> None:
+    # A consumer's #3268 (2026-11-28): lint red on a missing script, lowest number, took each pass's one
+    # refill while #3275 (its fix) sat parked. dies to: refilling in bare landing order
+    routes = {**_parked_routes(3080, deferred=True), **_parked_routes(3081, deferred=True)}
+    red = [{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    gh = Gh(routes)
+    _, summary = _pass(gh, [_pr(3073), {**_pr(3080, labels=(pr_sched.PARKED,)), "statusCheckRollup": red},
+                            _pr(3081, labels=(pr_sched.PARKED,))])
+    assert [w for w in gh.writes if w.endswith("/rerun")] == ["api -X POST repos/o/r/actions/runs/3131/rerun"]
+    assert any(s.startswith("#3080: parked") and "red outside its parked run(s): lint" in s for s in summary), summary
+
+
+def test_a_red_that_is_the_parks_own_job_keeps_landing_order_must_not_fire(labels) -> None:
+    # the parked run's own failed job (review deferred) or a CANCELLED check is the park, not a red
+    routes = {**_parked_routes(3080, deferred=True), **_parked_routes(3081, deferred=True)}
+    own = [{"__typename": "CheckRun", "name": "reviewer / review deferred", "status": "COMPLETED", "conclusion": "FAILURE"},
+           {"__typename": "CheckRun", "name": "unit tests", "status": "COMPLETED", "conclusion": "CANCELLED"}]
+    gh = Gh(routes)
+    _pass(gh, [_pr(3073), {**_pr(3080, labels=(pr_sched.PARKED,)), "statusCheckRollup": own},
+               _pr(3081, labels=(pr_sched.PARKED,))])
+    assert [w for w in gh.writes if w.endswith("/rerun")] == ["api -X POST repos/o/r/actions/runs/3130/rerun"]

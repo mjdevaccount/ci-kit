@@ -165,6 +165,15 @@ def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     return out, active
 
 
+def red_beyond(repo: str, p: dict, runs: list[dict], read: Gh) -> list[str]:
+    """The checks FAILING on the PR's head that are no job of its parked runs: red whatever the parked
+    re-run says. A CANCELLED check is the park's own doing, never counted."""
+    mine = {str(j.get("name") or "") for r in runs for j in run_jobs(repo, int(r["id"]), read)}
+    conc = {str(c.get("name") or c.get("context") or ""): str(c.get("conclusion") or c.get("state") or "").upper()
+            for c in p.get("statusCheckRollup") or []}
+    return [n for n in redclass.red_checks(p.get("statusCheckRollup")) if n not in mine and conc.get(n) in redclass.FAIL]
+
+
 def _deferred(j: dict) -> bool:
     """A failed `review deferred`: the job (until v1.35.0) or the `verdict` job's step of that name."""
     if j.get("conclusion") != "failure":
@@ -452,6 +461,7 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
     non-head parked longer than `starve_s` is named `PARKED STARVED` in every pass and paged once
     per head (`_starved`); waiting is NOT an error, an undelivered page is. Returns the errors."""
     errors, refilled, first = 0, False, True
+    looked: list[tuple[dict, list[dict]]] = []
     for p in sorted((p for p in prs if any(lb.get("name") == PARKED for lb in p.get("labels") or [])),
                     key=pr_queue.landing_order):
         n = int(p["number"])
@@ -467,13 +477,25 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
                 _label(repo, n, write, False)
                 summary.append(f"#{n}: nothing parked at its head any more; `{PARKED}` removed")
             continue
+        looked.append((p, runs))
+    # A PR RED OUTSIDE ITS PARKED RUNS cannot land whatever its re-run says, so it refills LAST, the
+    # rule pr_queue.plan gives a base retry ("a red PR's retry never takes a slot a green ready PR could
+    # use"). A consumer's #3268 (2026-11-28): lint + image build red on a missing script, lowest number,
+    # so each pass's one refill went to it while #3275 -- its fix -- sat parked behind it. ORDER only,
+    # never a skip: a misread costs a pass, never strands a PR.
+    beyond = {int(p["number"]): red_beyond(repo, p, runs, read) for p, runs in looked} if len(looked) > 1 else {}
+    for p, runs in sorted(looked, key=lambda x: (int(x[0]["number"]) != hn, bool(beyond.get(int(x[0]["number"]))),
+                                                 pr_queue.landing_order(x[0]))):
+        n = int(p["number"])
         is_head = n == hn
         if is_head and p.get("autoMergeRequest") and behind(p):
             summary.append(f"#{n}: head, parked and behind main -> the queue's update is its fresh run")
             continue
         if not is_head and (refilled or not r.room):
             since = min((_ts(x.get("updated_at")) or r.now) for x in runs)
-            line = f"#{n}: parked ({len(runs)} run(s)) {(r.now - since) / 60:.0f} min, waits for a free pool"
+            line = f"#{n}: parked ({len(runs)} run(s)) {(r.now - since) / 60:.0f} min, waits for a free pool" + (
+                f" (red outside its parked run(s): {', '.join(beyond[n][:3])} -- refills after every PR that can land)"
+                if beyond.get(n) else "")
             # only the NEXT in line can starve: the ones behind it wait for it, which is queue order
             if first and r.now - since > r.starve_s:
                 print(f"::warning::parked-pr-starved {line}")
