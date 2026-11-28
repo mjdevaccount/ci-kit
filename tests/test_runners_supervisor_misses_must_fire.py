@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 
 import pytest
+from _supervisor_sh import sh_function
 
 from ci_kit.runners.scripts import SH_DIR
 
@@ -40,13 +41,7 @@ def _bash() -> str:
 
 
 def _fn(name: str, src: str = SUP) -> str:
-    lines = src.split("\n")
-    start = [i for i, line in enumerate(lines) if line.startswith(f"{name}() {{")]
-    assert len(start) == 1, f"{name}: defined {len(start)} times in supervisor.sh"
-    if "; }" in lines[start[0]]:
-        return lines[start[0]]
-    end = lines.index("}", start[0])
-    return "\n".join(lines[start[0] : end + 1])
+    return sh_function(name, src)
 
 
 def _run(script: str) -> subprocess.CompletedProcess:

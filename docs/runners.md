@@ -85,7 +85,7 @@ from a systemd oneshot and timer, reading every path, label, limit and cache fro
 kit's `supervisor` section) and holding no domain constant of its own. It sources the other two
 from beside itself, and sets their inputs from the render (`CI_RUNNER_CONF`, `CI_RUNNER_RUN`,
 `CI_RUNNER_METRIC_PREFIX`). Exit 0 looked, 2 could not look; every sample carries
-`supervisor="<instance>"`. A run that did not finish looking SAYS WHY (v1.63.3): `fail_note` is the only writer of
+`supervisor="<instance>"`. A run that did not finish looking SAYS WHY (v1.63.4): `fail_note` is the only writer of
 `collect_ok 0`, prints each miss as it happens (a pool booked blind, a run's jobs unread, a failed
 start, each failed GET by path and status) and the closing line names them all before exit 2 --
 `tests/test_runners_supervisor_misses_must_fire.py` refuses an `ok=0` anywhere else. A GitHub
