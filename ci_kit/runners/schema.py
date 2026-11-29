@@ -89,6 +89,13 @@ def _guests(cfg: dict, kit: Kit) -> list[str]:
         if r not in kit.share_locks:
             f.append(f"guests: reserve {r} is shared by {shared.count(r)} guests; a reserve can be shared by "
                      f"one guest only unless the kit's share_locks names the lock that keeps them apart")
+    # a lock for a reserve nobody shares guards nothing: a typo'd key would leave the real reserve
+    # unlocked while --check read the kit as serialized
+    for r in sorted(kit.share_locks):
+        if r not in reserves:
+            f.append(f"share_locks.{r}: no host reserve {r} (host.reserves_mb has {sorted(reserves)})")
+        elif r not in shared:
+            f.append(f"share_locks.{r}: no guest shares reserve {r}; drop the lock or the typo")
     if len(set(vmids)) != len(vmids):
         f.append("guests: vmids must be unique")
     if f:

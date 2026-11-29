@@ -61,6 +61,7 @@ express.
 from __future__ import annotations
 
 import pathlib
+import posixpath
 import re
 import string
 from collections.abc import Callable, Mapping
@@ -177,6 +178,15 @@ class Kit:
         return best
 
 
+def _lock_path_ok(lock: object) -> bool:
+    """An absolute, already-normalised path whose last part is `<name>.lock` with no whitespace."""
+    if not (isinstance(lock, str) and lock.startswith("/") and not lock.startswith("//")):
+        return False
+    base = lock.rsplit("/", 1)[-1]
+    return (posixpath.normpath(lock) == lock and not any(c.isspace() for c in lock)
+            and base.endswith(".lock") and len(base) > len(".lock") and not base.startswith("."))
+
+
 def _kit_problems(kit: Kit) -> list[str]:
     p: list[str] = []
     if not kit.blocks:
@@ -219,9 +229,10 @@ def _kit_problems(kit: Kit) -> list[str]:
         if not (isinstance(d, Duty) and d.doc and d.text):
             p.append(f"share_duties.{name} needs a doc and the text it must carry")
     for name, lock in kit.share_locks.items():
-        if not (isinstance(lock, str) and lock.startswith("/") and lock.endswith(".lock")):
-            p.append(f"share_locks.{name} must be an absolute path ending .lock, got {lock!r}")
-    locks = list(kit.share_locks.values())
+        if not _lock_path_ok(lock):
+            p.append(f"share_locks.{name} must be a normalised absolute path to a named .lock file "
+                     f"(no '..', '.', '//' or whitespace), got {lock!r}")
+    locks = [posixpath.normpath(x) for x in kit.share_locks.values() if isinstance(x, str)]
     if len(set(locks)) != len(locks):
         p.append("share_locks: every reserve needs its own lock")
     return p + _render_problems(kit) + _supervisor_problems(kit)

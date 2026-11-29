@@ -255,7 +255,8 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "class pool shares its sibling's variable": (good, lambda c: c["runners"]["pools"].update(
         {"a-heavy": {**_NEW_CLASS, "labels": ["self-hosted", "ci-heavy"]}})),
     "bad pool variable": (good, lambda c: P(c).update(variable="ci-runner")),
-    # a reserve shared: the guest must be on_demand, inside a real reserve, alone in it
+    # a reserve shared: the guest must be on_demand, inside a real reserve, alone in it unless
+    # the kit's share_locks names the lock that keeps its sharers apart
     "shares an unknown reserve": (shared_reserve, lambda c: c["guests"]["seal"].update(shares="nope")),
     "shares while always on": (shared_reserve, lambda c: c["guests"]["seal"].update(state="running")),
     "bigger than its reserve": (shared_reserve, lambda c: c["guests"]["seal"].update(ram_mb=2048)),
