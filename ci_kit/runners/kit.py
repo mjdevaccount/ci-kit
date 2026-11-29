@@ -37,6 +37,8 @@ one thing whose edits move runners.
         one_job_per_boot: true  # max_total must be 1 and the vm must be state on_demand
     share_duties:               # reserve -> the doc that builds its other owner and the text it must carry
       drill: {doc: docs/DRILL.md, text: "take the sealed hold first"}
+    share_locks:                # reserve -> the host lock that keeps its on-demand guests apart (optional)
+      drill: /run/ci/slice-drill.lock   # two guests may share `drill` ONLY because this names the lock
     supervisor: {...}           # optional: the supervisors' own wiring -- supervisor.py
     renders:                    # extra GENERATED files keyed on the same source_sha256 (optional)
       expected-config:
@@ -59,6 +61,7 @@ express.
 from __future__ import annotations
 
 import pathlib
+import posixpath
 import re
 import string
 from collections.abc import Callable, Mapping
@@ -77,7 +80,7 @@ from ci_kit.runners.supervisor import (
 
 HASH_MODES = ("raw", "canonical")
 _KIT_KEYS = {"generated", "write_command", "source_hash", "out_dir", "alloc_jq", "scripts_dir", "blocks",
-             "share_duties", "renders", "supervisor"}
+             "share_duties", "share_locks", "renders", "supervisor"}
 # what a `renders` template may name: the hash every JSON carries, the capacity file's name, and
 # the packaged scripts' hash (scripts.py)
 RENDER_VARS = ("source_sha256", "config", "scripts_sha256")
@@ -142,6 +145,10 @@ class Kit:
     alloc_jq: str | None = None
     scripts_dir: str | None = None
     share_duties: Mapping[str, Duty] = field(default_factory=dict)
+    # reserve -> the host lock path every guest sharing it holds while it runs: the ONE thing that lets
+    # two on-demand guests book the same reserve (schema.py), carried into each such block's render as
+    # `slice_lock` so the supervisor reads the lock it must take instead of hard-coding it
+    share_locks: Mapping[str, str] = field(default_factory=dict)
     renders: tuple[Render, ...] = ()
     rules: tuple[Rule, ...] = ()
     # the wiring every supervisor instance shares (supervisor.py); None = renders carry none
@@ -169,6 +176,15 @@ class Kit:
             if (label == b.label or label.startswith(b.label + "-")) and (best is None or len(b.label) > len(best)):
                 best = b.label
         return best
+
+
+def _lock_path_ok(lock: object) -> bool:
+    """An absolute, already-normalised path whose last part is `<name>.lock` with no whitespace."""
+    if not (isinstance(lock, str) and lock.startswith("/") and not lock.startswith("//")):
+        return False
+    base = lock.rsplit("/", 1)[-1]
+    return (posixpath.normpath(lock) == lock and not any(c.isspace() for c in lock)
+            and base.endswith(".lock") and len(base) > len(".lock") and not base.startswith("."))
 
 
 def _kit_problems(kit: Kit) -> list[str]:
@@ -212,6 +228,13 @@ def _kit_problems(kit: Kit) -> list[str]:
     for name, d in kit.share_duties.items():
         if not (isinstance(d, Duty) and d.doc and d.text):
             p.append(f"share_duties.{name} needs a doc and the text it must carry")
+    for name, lock in kit.share_locks.items():
+        if not _lock_path_ok(lock):
+            p.append(f"share_locks.{name} must be a normalised absolute path to a named .lock file "
+                     f"(no '..', '.', '//' or whitespace), got {lock!r}")
+    locks = [posixpath.normpath(x) for x in kit.share_locks.values() if isinstance(x, str)]
+    if len(set(locks)) != len(locks):
+        p.append("share_locks: every reserve needs its own lock")
     return p + _render_problems(kit) + _supervisor_problems(kit)
 
 
@@ -284,6 +307,10 @@ def kit_from_dict(d: Any) -> Kit:
         p += _unknown(f"share_duties.{name}", x, {"doc", "text"})
         if isinstance(x, dict):
             p += [f"share_duties.{name}: missing {k!r}" for k in sorted({"doc", "text"} - set(x))]
+    locks_in = d.get("share_locks") or {}
+    if not isinstance(locks_in, dict):
+        p.append("share_locks: must be a mapping")
+        locks_in = {}
     renders_in = d.get("renders") or {}
     if not isinstance(renders_in, dict):
         p.append("renders: must be a mapping")
@@ -298,6 +325,7 @@ def kit_from_dict(d: Any) -> Kit:
     opt = {k: d[k] for k in ("generated", "write_command", "source_hash", "out_dir", "alloc_jq", "scripts_dir")
            if k in d}
     return Kit(blocks=blocks, share_duties={str(n): Duty(**x) for n, x in duties_in.items()},
+               share_locks={str(n): x for n, x in locks_in.items()},
                renders=tuple(Render(name=str(n), **x) for n, x in renders_in.items()), supervisor=sup, **opt)
 
 

@@ -83,8 +83,19 @@ def _guests(cfg: dict, kit: Kit) -> list[str]:
         f += _guest(name, g, reserves)
         vmids.append(g.get("vmid"))
     shared = [g["shares"] for g in guests.values() if isinstance(g, dict) and "shares" in g]
-    if len(set(shared)) != len(shared):
-        f.append("guests: a reserve can be shared by one guest only")
+    # Two guests in one reserve fit only if they never run at once. A declared lock is what says how
+    # (each guest's supervisor, and its bake, hold it while the guest runs); without one, refuse.
+    for r in sorted({r for r in shared if shared.count(r) > 1}):
+        if r not in kit.share_locks:
+            f.append(f"guests: reserve {r} is shared by {shared.count(r)} guests; a reserve can be shared by "
+                     f"one guest only unless the kit's share_locks names the lock that keeps them apart")
+    # a lock for a reserve nobody shares guards nothing: a typo'd key would leave the real reserve
+    # unlocked while --check read the kit as serialized
+    for r in sorted(kit.share_locks):
+        if r not in reserves:
+            f.append(f"share_locks.{r}: no host reserve {r} (host.reserves_mb has {sorted(reserves)})")
+        elif r not in shared:
+            f.append(f"share_locks.{r}: no guest shares reserve {r}; drop the lock or the typo")
     if len(set(vmids)) != len(vmids):
         f.append("guests: vmids must be unique")
     if f:

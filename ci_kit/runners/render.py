@@ -53,6 +53,9 @@ def render(cfg: dict, source_text: str, block: str, kit: Kit) -> str:
         # the supervisor instance this file drives: its runner-name prefix and its docker-run shape
         "instance": meta.instance, "prefix": meta.prefix, "isolation": meta.isolation,
         "runner_vm": {"name": vm_name, "vmid": cfg["guests"][vm_name]["vmid"]},
+        # the lock this VM's supervisor holds while the VM runs, when it shares a reserve the kit
+        # serializes (share_locks): read from here, so the render and the check name ONE lock
+        **_slice(cfg, kit, vm_name),
         "max_total": r["max_total"],
         **vm_budget(cfg, block),
         # each kill switch is rendered only when OFF (the default renders nothing)
@@ -65,6 +68,22 @@ def render(cfg: dict, source_text: str, block: str, kit: Kit) -> str:
            if meta.supervisor is not None and kit.supervisor is not None else {}),
     }
     return json.dumps(doc, indent=2, sort_keys=False) + "\n"
+
+
+def _slice(cfg: dict, kit: Kit, vm_name: str) -> dict:
+    """`slice_lock` + `slice_peers` for a VM inside a reserve the kit serializes, else nothing.
+
+    The lock covers a JOB's life, not the VM's running life: a supervisor that dies after a failed
+    `qm stop` drops it with its VM maybe still up. So the render also names the OTHER guests in the
+    reserve (`slice_peers`, vmids), and a supervisor holding the lock refuses to boot its VM unless
+    every peer reads stopped -- the lock serializes the sharers, the peer check proves it held.
+    """
+    reserve = cfg["guests"][vm_name].get("shares")
+    if reserve not in kit.share_locks:
+        return {}
+    peers = sorted(g["vmid"] for n, g in cfg["guests"].items()
+                   if n != vm_name and g.get("shares") == reserve and not g.get("planned"))
+    return {"slice_lock": kit.share_locks[reserve], "slice_peers": peers}
 
 
 def outputs(cfg: dict, kit: Kit, out_dir: pathlib.Path) -> dict[str, pathlib.Path]:
