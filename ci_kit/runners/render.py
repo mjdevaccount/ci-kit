@@ -53,6 +53,10 @@ def render(cfg: dict, source_text: str, block: str, kit: Kit) -> str:
         # the supervisor instance this file drives: its runner-name prefix and its docker-run shape
         "instance": meta.instance, "prefix": meta.prefix, "isolation": meta.isolation,
         "runner_vm": {"name": vm_name, "vmid": cfg["guests"][vm_name]["vmid"]},
+        # the lock this VM's supervisor holds while the VM runs, when it shares a reserve the kit
+        # serializes (share_locks): read from here, so the render and the check name ONE lock
+        **({"slice_lock": kit.share_locks[cfg["guests"][vm_name]["shares"]]}
+           if cfg["guests"][vm_name].get("shares") in kit.share_locks else {}),
         "max_total": r["max_total"],
         **vm_budget(cfg, block),
         # each kill switch is rendered only when OFF (the default renders nothing)
