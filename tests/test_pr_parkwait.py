@@ -2,8 +2,7 @@
 
 ci_kit/pr_parkwait.py reads a run waiting in `queue wait` and resumes it (cancel -> ended -> WHOLE
 re-run); ci_kit/pr_sched.py finds it as parked work, and neither `review_settled` nor
-`review_young` reads it as a verdict still owed; ci_kit/pr_queue.blocked no longer skips a CURRENT
-parked PR whose only reds are the queue's own cancels. The workflow half (the job that waits, and
+`review_young` reads it as a verdict still owed. The workflow half (the job that waits, and
 that it can never pass) is tests/test_review_gate_queue_wait_must_fire.py.
 """
 from __future__ import annotations
@@ -13,7 +12,7 @@ import subprocess
 
 import pytest
 
-from ci_kit import pr_parkwait, pr_queue, pr_sched
+from ci_kit import pr_parkwait, pr_sched
 
 NOW = 1_800_000_000.0
 SHA = f"{3073:040d}"
@@ -187,27 +186,3 @@ def test_the_same_run_without_the_wait_still_owes_its_verdict_must_not_fire() ->
     assert not pr_sched.review_settled("o/r", "b3073", _active(recording).read, SHA)
     young, why = pr_sched.review_young("o/r", "b3073", _active(recording).read, NOW, 180, SHA)
     assert not young and "verdict is being recorded" in why
-
-
-# ── a CURRENT parked PR red only from the queue's cancels is the head, not skipped ───────────
-def _c(name: str, conclusion: str) -> dict:
-    return {"name": name, "status": "COMPLETED", "conclusion": conclusion, "startedAt": "2027-01-15T08:00:00Z"}
-
-
-REQ = ("unit tests", "review gate")
-
-
-def test_a_current_parked_pr_red_only_from_cancels_is_not_blocked_must_fire() -> None:
-    p = _pr(rollup=[_c("unit tests", "CANCELLED"), _c("review gate", "CANCELLED")])
-    assert pr_queue.blocked([p], REQ, frozenset({3073}), "main", frozenset({3073})) == frozenset()
-    assert pr_queue.head([p], pr_queue.blocked([p], REQ, frozenset({3073}), "main", frozenset({3073})))["number"] == 3073
-
-
-def test_a_failure_or_no_park_label_still_blocks_must_not_fire() -> None:
-    failed = _pr(rollup=[_c("unit tests", "CANCELLED"), _c("review gate", "FAILURE")])
-    assert pr_queue.blocked([failed], REQ, frozenset({3073}), "main", frozenset({3073})) == frozenset({3073})
-    unlabelled = _pr(parked=False, rollup=[_c("unit tests", "CANCELLED")])
-    assert pr_queue.blocked([unlabelled], REQ, frozenset(), "main", frozenset()) == frozenset({3073})
-    # the newest answer per name decides: a re-run that FAILED after the cancel is red
-    rerun_red = _pr(rollup=[_c("unit tests", "CANCELLED"), {**_c("unit tests", "FAILURE"), "startedAt": "2027-01-15T09:00:00Z"}])
-    assert pr_queue.blocked([rerun_red], REQ, frozenset({3073}), "main", frozenset({3073})) == frozenset({3073})

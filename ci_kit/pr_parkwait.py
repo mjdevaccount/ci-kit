@@ -63,7 +63,7 @@ def resume(repo: str, run: int, read: Gh, write: Gh, *, timeout_s: float = 120, 
     park (`held`), which the next pass re-runs whole -- nothing is stranded, one pass is lost."""
     got = write("api", "-X", "POST", f"repos/{repo}/actions/runs/{run}/cancel")
     # 409 = it is already completing (a push's concurrency cancel raced us): wait for it the same way
-    if got.returncode and "409" not in _why(got):
+    if got.returncode and "HTTP 409" not in _why(got):
         return f"cancel of waiting run {run} refused: {_why(got)}"
     deadline = clock() + timeout_s
     while _status(read, repo, run) != "completed":

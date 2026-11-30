@@ -362,7 +362,7 @@ def run(repo: str, summary: list[str], relock: list[int], opts: Options, healing
     except Exception:  # noqa: BLE001 -- whatever it was, the head gets its success, then it re-raises
         if opts.hold:
             pr_hold.hold(repo, prs, _gh_read, pr_heal.write, summary, pr_heal.comments_of,
-                         pr_queue.blocked(prs, opts.required, parked, base, parked), base=base,
+                         pr_queue.blocked(prs, opts.required, parked, base), base=base,
                          stale_s=opts.head_stall_min * 120, required=opts.required,
                          train_stale_s=opts.train_stale_min * 60)
         raise
@@ -376,7 +376,7 @@ def run(repo: str, summary: list[str], relock: list[int], opts: Options, healing
         # that will not come (session review, round 2: a caller skipping cancelled runs never woke)
         cancel.sweep(prs, default(), bool(opts.train_workflow))
     # ONE head for the hold, the updater and the scheduler: the lowest armed PR that can land
-    skip = pr_queue.blocked(prs, opts.required, machinery | parked, base, parked)
+    skip = pr_queue.blocked(prs, opts.required, machinery | parked, base)
     if opts.hold:
         errors += pr_hold.hold(repo, prs, _gh_read, pr_heal.write, summary, pr_heal.comments_of, skip,
                                base=base, stale_s=opts.head_stall_min * 120, required=opts.required,
