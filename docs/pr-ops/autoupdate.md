@@ -163,10 +163,11 @@ TIMING only. Nothing is skipped; a parked run is red until re-run. Inputs `scarc
 while it ran the member head -- riding it, its own runs parked -- read "needs nothing" and every
 other PR was admitted and never preempted: a consumer's train `unit tests` (home-heavy, 2 runners)
 sat queued behind six non-head PRs' heavy jobs (2026-11-30 20:13Z). Now the train's queued job on a
-pool parks (admission) and preempts (the pass) every other PR's job there, the member head's
-included, and a parked member head is re-run only once the train's jobs hold their runners (no
-re-run that would only be parked again, burning an attempt). Summary line: `merge train #T waiting
-on <pool>: N min`; a stall reads `merge train #T has waited ...`.
+pool parks (admission) and preempts (the pass) every NON-HEAD PR's job there; every open train
+counts, in both. The member head is never parked or preempted for a train, nor counted as a holder:
+it rides the train or lands next, a park would spend its no-starving attempts, and its stall would
+page on a normal overlap. Summary line: `merge train #T waiting on <pool>: N min`; a stall reads
+`merge train #T has waited ...`.
 
 **A parked review refills on its OWN pool's room** (v1.79.0, input `review-pool`). A non-head's
 refill waited until EVERY scarce pool had no queued job. Admission is work-conserving on the heavy
@@ -177,7 +178,8 @@ candidate(s), fewer than 2") and the queue landed one PR per head cycle (a consu
 review park (`queue wait` / `review deferred`) is re-run when that pool has no queued job and no
 head or train demand; any other parked run of the PR keeps waiting for every pool, and the label
 stays until it has run. Still one non-head refill per pass. A `review-pool` that is no key of
-`scarce-pools` is refused (exit 2): misspelt, it would silently restore the old wait.
+`scarce-pools` is refused (exit 2): misspelt, it would silently restore the old wait. Unset beside
+`scarce-pools` and `review-workflow`, every pass prints a `::notice` that reviews wait on every pool.
 
 The review gate's `queue-priority` admission (`python -m ci_kit.pr_admit`) parks a later PR's full
 review while the head needs the sealed runner; it fails OPEN (a failed look reviews) and never

@@ -57,10 +57,17 @@ def test_a_waiting_merge_train_parks_every_other_pr_must_fire() -> None:
     # a consumer's train #3423 `unit tests` (2026-11-30 20:13Z) queued behind six non-head PRs'
     # heavy jobs, each admitted "queue head #3409 needs nothing". dies to: admit ignoring the train
     head, train = _pr(3073), {**_pr(3090, armed=False), "headRefName": "train/1"}
-    for me in (_pr(3080), _pr(3073), _pr(3070)):   # a later PR, the member head, one ahead of it
+    for me in (_pr(3080), _pr(3070)):   # a later PR, one ahead of the head in landing order
         park, why = pr_queue.admit(me, head, False, train, True)
         assert park is True and "merge train #3090" in why, me["number"]
     assert pr_queue.admit(train, head, True, train, True)[0] is False   # the train itself
+
+
+def test_the_train_never_parks_the_member_head_must_not_fire() -> None:
+    # reviewer 1130 F1/F3: parked for the train, the head spent its attempts and its review waited
+    # while a later PR's took the review pool. dies to: dropping the is_head guard in admit
+    head, train = _pr(3073), {**_pr(3090, armed=False), "headRefName": "train/1"}
+    assert pr_queue.admit(_pr(3073), head, False, train, True)[0] is False
 
 
 def test_a_train_with_no_demand_leaves_admission_to_the_head_must_not_fire() -> None:
@@ -448,17 +455,32 @@ def test_a_merge_train_with_nothing_queued_preempts_nothing_must_not_fire(labels
     assert labels == [] and not any("cancel" in w for w in gh.writes)
 
 
-def test_the_parked_head_waits_while_the_train_waits_then_reruns_must_fire(labels) -> None:
+def test_the_parked_head_reruns_at_once_while_the_train_waits_must_fire(labels) -> None:
+    # reviewer 1130 F1 (reproduced): the head was held while the train waited on ANY pool, and a later
+    # PR's review took the free review pool first. dies to: a head hold on train demand in _refill
     train = {**_pr(3090, armed=False), "headRefName": "train/1"}
     head = _pr(3073, labels=(pr_sched.PARKED,))
-    waiting = {**_train_waits(0), **_parked_routes(3073, deferred=True)}
-    gh = Gh(waiting)
-    _, summary = _pass(gh, [head, train])
-    assert not any(w.endswith("/rerun") for w in gh.writes)
-    assert any("re-run after it" in x for x in summary)
-    gh = Gh(_parked_routes(3073, deferred=True))    # the train's job has its runner: no demand
-    _, summary = _pass(gh, [head, train])
+    gh = Gh({**_train_waits(0), **_parked_routes(3073, deferred=True)})
+    _pass(gh, [head, train])
     assert "api -X POST repos/o/r/actions/runs/3123/rerun" in gh.writes
+
+
+def test_the_member_heads_young_job_is_never_preempted_for_the_train_must_not_fire(labels) -> None:
+    # reviewer 1130 F3/F4: preempting the head spent its MAX_ATTEMPT budget, and counting it as a
+    # holder turned a normal train+head overlap red. dies to: the head's jobs left preemptible in ts
+    train = {**_pr(3090, armed=False), "headRefName": "train/1"}
+    gh = Gh(_train_waits(3073))
+    errors, summary = _pass(gh, [_pr(3073), train])
+    assert labels == [] and not any("cancel" in w for w in gh.writes)
+    assert errors == 0 and not any(x.startswith("HEAD STARVED") for x in summary)
+
+
+def test_admission_counts_any_open_trains_demand_like_the_pass_must_fire(monkeypatch, tmp_path) -> None:
+    # reviewer 1130 F5: a stale lower train left open beside a live higher one. Admission read only
+    # the lowest, the pass mapped every train onto it: one admitted what the other preempted
+    stale, live = ({**_pr(n, armed=False), "headRefName": f"train/{n}"} for n in (3085, 3090))
+    got = _admit(monkeypatch, tmp_path, [_pr(3073), _pr(3080), stale, live], demand_of={3090: True})
+    assert got["defer"] == "true" and "merge train #3090" in got["why"]
 
 
 # ── out-of-queue merges ───────────────────────────────────────────────────────────────────────
@@ -902,3 +924,13 @@ def test_a_review_pool_that_is_no_scarce_pool_is_refused_must_fire(monkeypatch) 
     with pytest.raises(SystemExit) as e:
         pr_autoupdate.main(["--repo", "o/r", "--scarce-pools", '{"home-sealed": 1}'])
     assert e.value.code == 2
+
+
+def test_an_unset_review_pool_beside_a_scheduler_says_so_must_fire(monkeypatch, capsys) -> None:
+    # reviewer 1130 F2: unset, review_room is always False and nothing said the fix was off
+    import argparse
+    monkeypatch.delenv("CI_KIT_REVIEW_POOL", raising=False)
+    assert pr_autoupdate._review_pool((("home-sealed", 1),), argparse.ArgumentParser(), "review-gate.yml") == ""
+    assert "::notice::review-pool is unset" in capsys.readouterr().out
+    assert pr_autoupdate._review_pool((), argparse.ArgumentParser(), "review-gate.yml") == ""
+    assert capsys.readouterr().out == ""   # no scheduler: nothing to say

@@ -126,9 +126,9 @@ def admit_main(argv: list[str] | None = None) -> int:
             # a merge train in flight outranks the member head (pr_queue.admit): its queued job on
             # this pool parks every other PR's. Never `pending`: a train's review gate never asks
             # for the sealed pool (its mode is `train`), so a deciding train is no demand.
-            t = pr_queue.train(prs)
-            t_demand = (t is not None and int(t["number"]) != args.pr
-                        and head_demand(args.repo, t, args.pool, read, False))
+            t = next((x for x in pr_queue.trains(prs) if int(x["number"]) != args.pr
+                      and head_demand(args.repo, x, args.pool, read, False)), None)
+            t_demand = t is not None
             demand = (not t_demand and bool(h) and int(h["number"]) < args.pr
                       and head_demand(args.repo, h, args.pool, read, args.pending))
             defer, why = pr_queue.admit(me, h, demand, t, t_demand)

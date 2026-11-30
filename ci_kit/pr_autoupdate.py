@@ -917,13 +917,17 @@ def _train_tests(required_checks: str) -> tuple[tuple[str, ...], str]:
     return tested, ""
 
 
-def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParser) -> str:
+def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParser, review_workflow: str) -> str:
     """CI_KIT_REVIEW_POOL: an env var, never a flag (an older @v1 tool refuses a flag it does not
     know). It must name a scarce pool: a misspelt one would leave every review park waiting on all
-    pools, silently -- refused instead (exit 2, argparse)."""
+    pools, silently -- refused instead (exit 2, argparse). UNSET beside a scheduler and a review
+    workflow is legal but is the pre-v1.79.0 wait, so every pass says so (a ::notice)."""
     pool = os.environ.get("CI_KIT_REVIEW_POOL", "").strip()
     if pool and pool not in dict(scarce):
         ap.error(f"review-pool {pool!r} is not one of the scarce pools {sorted(dict(scarce))}")
+    if not pool and scarce and review_workflow:
+        print("::notice::review-pool is unset: a parked review waits until EVERY scarce pool is empty, so BEHIND "
+              "PRs' reviews (and merge-train candidates) can stall behind a busy pool -- set `review-pool`")
     return pool
 
 
@@ -969,7 +973,7 @@ def main(argv: list[str] | None = None) -> int:
                    label=args.label, max_in_flight=args.max_in_flight,
                    required=tuple(s.strip() for s in args.required_checks.split(",") if s.strip()),
                    rerun_limit=args.rerun_limit,
-                   scarce=scarce, review_pool=_review_pool(scarce, ap),
+                   scarce=scarce, review_pool=_review_pool(scarce, ap, args.review_workflow),
                    preempt_after_min=args.preempt_after_min, head_stall_min=args.head_stall_min,
                    # both are a PUSH's: another event's `before` is not main's previous sha (a
                    # `synchronize` carries the PR's previous HEAD), whatever the caller's env says

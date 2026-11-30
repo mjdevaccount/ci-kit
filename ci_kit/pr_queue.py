@@ -221,12 +221,19 @@ def head(prs: list[dict], skip: frozenset[int] = frozenset()) -> dict | None:
     return min(members, key=landing_order) if members else None
 
 
+def trains(prs: list[dict]) -> list[dict]:
+    """Every open same-repo merge-train PR (a `train/` branch), lowest number first. Pure. A train is
+    no queue member (`member`), but while it is open it IS how the queue lands, so its demand on a
+    scarce pool outranks every PR's but the member head's (`admit`, pr_sched.pass_). ALL of them, in
+    admission and the pass alike: a stale train left open beside a live one must not make the two
+    disagree (one admitting what the other preempts, burning attempts)."""
+    return sorted((p for p in prs if not p.get("isCrossRepository") and str(p.get("headRefName") or "").startswith("train/")),
+                  key=lambda p: int(p["number"]))
+
+
 def train(prs: list[dict]) -> dict | None:
-    """The merge train in flight: the lowest-numbered open same-repo PR on a `train/` branch, or
-    None. Pure. A train is no queue member (`member`), but while it is open it IS how the queue
-    lands, so its demand on a scarce pool outranks the member head's (`admit`, pr_sched.pass_)."""
-    trains = [p for p in prs if not p.get("isCrossRepository") and str(p.get("headRefName") or "").startswith("train/")]
-    return min(trains, key=lambda p: int(p["number"])) if trains else None
+    """The merge train in flight: the lowest-numbered open train (`trains`), or None. Pure."""
+    return next(iter(trains(prs)), None)
 
 
 def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset[int] = frozenset(),
@@ -334,7 +341,11 @@ def admit(me: dict, head_pr: dict | None, head_demand: bool,
         # for: it IS how the queue lands its riders (v1.75.0, CI admission; the review gate's
         # `decide` never asks for a train, whose mode is `train`)
         return False, "a merge train is never parked: it is how the queue lands"
-    if train_pr is not None and train_demand:
+    # NEVER the member head (reviewer 1130 F1/F3): parked for the train, its re-run would spend its
+    # no-starving attempts (MAX_ATTEMPT) on every train, and its review would wait while a later PR's
+    # took the review pool. It rides the train, or is the next PR to land after it.
+    is_head = head_pr is not None and int(me["number"]) == int(head_pr["number"])
+    if train_pr is not None and train_demand and not is_head:
         return True, (f"parked: merge train #{train_pr['number']} needs this pool (it lands the queue); "
                       "re-run automatically when it is free")
     if head_pr is None:

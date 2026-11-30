@@ -413,22 +413,25 @@ def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write:
         summary.append(f"OUT-OF-QUEUE MERGE: {oq}; page " + page(f"{repo.rsplit('/', 1)[-1]}: out-of-queue merge", oq,
                                                                  str(h.get("url") or "") if h else ""))
         print(f"::warning::{oq}")
-    trains = {int(p["number"]) for p in same if str(p.get("headRefName") or "").startswith("train/")}
+    trains = {int(p["number"]) for p in pr_queue.trains(same)}
     t = pr_queue.train(same)
     tn = int(t["number"]) if t else None
     seen = pool_jobs(repo, read, capacity, by_branch)
     # a merge train IS the queue (ci_kit/merge_train): its jobs count as load, never as preemptible
     jobs = [dataclasses.replace(j, pr=0) if j.pr in trains else j for j in seen]
     s = pr_queue.schedule(hn, jobs, capacity, now, preempt_after_s, stall_s, MAX_ATTEMPT)
-    # ...and its DEMAND is the queue's (v1.79.0, pr_queue.admit): on a pool the train waits for it is
-    # the head -- every other PR's queued job there yields, the member head's included (it rides the
-    # train or lands after it). A consumer's train #3423 `unit tests` sat queued behind six non-head
-    # PRs' heavy jobs while the member head "needed nothing" (2026-11-30 20:13Z).
-    ts = pr_queue.schedule(tn, [dataclasses.replace(j, pr=tn) if j.pr in trains else j for j in seen],
+    # ...and its DEMAND is the queue's (v1.79.0, pr_queue.admit): on a pool a train waits for (every
+    # open train counts as one, as in admission) it is the head -- every NON-HEAD PR's queued job there
+    # yields. A consumer's train #3423 `unit tests` sat queued behind six non-head PRs' heavy jobs
+    # while the member head "needed nothing" (2026-11-30 20:13Z). The member head is load here, never
+    # preempted and never a holder (reviewer 1130 F1/F3/F4): it rides the train or lands next, and
+    # parking it would spend its attempts and page `queue-head-starved` on a normal overlap.
+    ts = pr_queue.schedule(tn, [dataclasses.replace(j, pr=tn) if j.pr in trains else
+                                dataclasses.replace(j, pr=0) if j.pr == hn else j for j in seen],
                            capacity, now, preempt_after_s, stall_s, MAX_ATTEMPT)
     if ts.demand:
-        s.preempt = ts.preempt + [(j, w) for j, w in s.preempt
-                                  if j.pool not in ts.demand and all(j.run != k.run for k, _ in ts.preempt)]
+        s.preempt = [(j, w.replace(f"head #{tn}", f"merge train #{tn}")) for j, w in ts.preempt] + [
+            (j, w) for j, w in s.preempt if j.pool not in ts.demand and all(j.run != k.run for k, _ in ts.preempt)]
         s.stalled = [line.replace(f"head #{tn}", f"merge train #{tn}") for line in ts.stalled] + s.stalled
     load = ", ".join(f"{pool} {sum(j.status == 'in_progress' for j in jobs if j.pool == pool)}/{cap} running "
                      f"{sum(j.status == 'queued' for j in jobs if j.pool == pool)} queued" for pool, cap in sorted(capacity.items()))
@@ -452,7 +455,7 @@ def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write:
                    and review_pool not in ts.demand
                    and not any(j.status == "queued" and j.pool == review_pool for j in jobs))
     errors += _refill(repo, same, hn, Refill({j.pr for j, _ in preempt}, set(updated), room, now, 2 * stall_s,
-                                             comments, tn if ts.demand else None, review_room),
+                                             comments, review_room),
                       read, write, summary, behind)
     return errors
 
@@ -467,7 +470,6 @@ class Refill:
     now: float
     starve_s: float
     comments: Comments | None = None
-    train_waiting: int | None = None  # the merge train with a job queued on a pool: the head waits for it
     review_room: bool = False  # the review pool alone has room (a review park may refill; pass_)
 
 
@@ -637,12 +639,6 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
         is_head = n == hn
         if is_head and p.get("autoMergeRequest") and behind(p):
             summary.append(f"#{n}: head, parked and behind main -> the queue's update is its fresh run")
-            continue
-        if is_head and r.train_waiting is not None:
-            # the train parked it (pass_): re-run now, it would queue on the pool the train waits for,
-            # be parked again next pass, and burn an attempt each time. Once the train's jobs hold
-            # their runners (no demand), the next pass re-runs it as the head.
-            summary.append(f"#{n}: head, parked while merge train #{r.train_waiting} waits on a pool -> re-run after it")
             continue
         ready = runs if is_head or r.room else [x for x in runs if x.get("review")] if r.review_room else []
         if not is_head and (refilled or not ready):
