@@ -168,8 +168,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return f"GREW: {rel} is {now} lines, baseline {base}. It was already over the cap; it may not get longer."
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: seen.get("total", 0),
-        scan_dirs=list(floors), ratchet=ratchet, hard=lambda cur: slack_findings(ratchet, cur, a.cap),
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: seen.get("total", 0),
+        scan_dirs=list(floors), ratchet=ratchet,
+        hard=lambda cur: [] if a.slack_ok is not None else slack_findings(ratchet, cur, a.cap),
+        slack_ok="slack_findings() reports it in hard(), with the cap context",
         selftest=selftest, gained="lines over the cap", advice=(), floor=1, describe=describe, ok=ok,
         header=lambda n: f"{GATE}: {n} module(s) over the {a.cap}-line cap and growing ({seen['total']} scanned)",
         written=lambda c: (f"{GATE}: baseline written with {len(c)} module(s) over the {a.cap}-line cap, "

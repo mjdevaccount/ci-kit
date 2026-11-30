@@ -1,7 +1,7 @@
 """ci_kit.site_lint -- the shared site-count gate, driven like a caller drives it.
 
-A toy predicate (lines containing `now()`) over a real git repo: grown -> 1, unchanged or shrunk
--> 0, unreadable or under the floor -> 2, and the fixture selftest proven in both directions.
+A toy predicate (lines containing `now()`) over a real git repo: grown or slack -> 1, unchanged
+-> 0, slack with a `--slack-ok REASON` -> 0, unreadable or under the floor -> 2, and the fixture selftest proven in both directions.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def test_count_sites_reads_tracked_only_and_bom_tolerant(new_repo) -> None:
     assert n == 2
 
 
-def test_cli_grown_is_1_unchanged_and_shrunk_are_0(new_repo, capsys) -> None:
+def test_cli_grown_and_slack_are_1_unchanged_is_0(new_repo, capsys) -> None:
     r = _repo(new_repo, {"svc/a.py": "now()\n", "svc/b.py": "ok\n"})
     assert _cli(r, ["--write"]) == 0
     assert _cli(r, []) == 0                                  # unchanged
@@ -59,8 +59,42 @@ def test_cli_grown_is_1_unchanged_and_shrunk_are_0(new_repo, capsys) -> None:
     assert _cli(r, []) == 1                                  # grown -> fails
     assert "svc/a.py: 2 site(s), baseline 1" in capsys.readouterr().out
     write(r / "svc/a.py", "fine\n")
-    assert _cli(r, []) == 0                                  # shrunk -> progress, never a failure
+    assert _cli(r, []) == 1                                  # shrunk, row unchanged -> slack fails
+    out = capsys.readouterr().out
+    assert "1 baseline row(s) above the file's count" in out and "run --write in the same PR" in out
+    assert "  svc/a.py: 0 site(s), baseline 1" in out
+    assert _cli(r, ["--slack-ok", "kept loose while the split lands"]) == 0   # opted out, with a reason
     assert "shrank - tighten with --write" in capsys.readouterr().out
+    assert _cli(r, ["--write"]) == 0 and _cli(r, []) == 0    # tightened -> clean
+
+
+def test_slack_ok_needs_a_reason(new_repo, capsys) -> None:
+    r = _repo(new_repo, {"svc/a.py": "now()\n"})
+    assert _cli(r, ["--write"]) == 0
+    write(r / "svc/a.py", "fine\n")
+    for argv in (["--slack-ok", "x"], ["--slack-ok=  - short"], ["--slack-ok"], ["--slack-ok="],
+                 ["--slack-ok", "--selftest"], ["--slack-ok=--write-baseline"]):
+        with pytest.raises(SystemExit) as e:
+            _cli(r, argv)
+        assert e.value.code == 2, argv
+    assert "needs a reason of 8+ characters" in capsys.readouterr().err
+    assert _cli(r, ["--slack-ok=a real reason here"]) == 0
+
+
+def test_slack_ok_kwarg_is_the_code_level_opt_out(tmp_path: Path) -> None:
+    base = tmp_path / "b.txt"
+    _set_cli(base, {"a", "b"}, ["--write"])
+    assert _set_cli(base, {"a"}, []) == 1
+    assert _set_cli(base, {"a"}, [], slack_ok="hard() reports it in its own words") == 0
+    with pytest.raises(SystemExit):
+        _set_cli(base, {"a"}, [], slack_ok="short")
+
+
+def test_ratchet_argv_forwards_write_and_slack_ok() -> None:
+    ap = site_lint.gate_parser("toy", None, baseline="ci/b.txt")
+    assert site_lint.ratchet_argv(ap.parse_args([])) == []
+    assert site_lint.ratchet_argv(ap.parse_args(["--write-baseline", "--slack-ok", "why it is so"])) == [
+        "--write", "--slack-ok", "why it is so"]
 
 
 def test_cli_new_file_with_sites_is_1(new_repo) -> None:
@@ -160,11 +194,14 @@ def test_set_new_key_is_1_and_names_it(tmp_path: Path, capsys) -> None:
     assert "  fix it" in out
 
 
-def test_set_shrunk_is_0_with_a_tighten_note(tmp_path: Path, capsys) -> None:
+def test_set_gone_key_is_1_and_0_with_a_reason(tmp_path: Path, capsys) -> None:
     base = tmp_path / "b.txt"
     _set_cli(base, {"a", "b"}, ["--write"])
     capsys.readouterr()
-    assert _set_cli(base, {"a"}, []) == 0
+    assert _set_cli(base, {"a"}, []) == 1
+    out = capsys.readouterr().out
+    assert "1 baseline key(s) no longer found" in out and "  b" in out and "fix it" not in out
+    assert _set_cli(base, {"a"}, ["--slack-ok", "the key moves next PR"]) == 0
     assert "1 baseline key(s) gone - tighten with --write" in capsys.readouterr().out
 
 
@@ -237,7 +274,9 @@ def test_count_hooks_replace_every_line(new_repo, capsys) -> None:
     assert "HEADER 2" in out and "GREW: svc/a.py 1->2" in out and "NEW: svc/b.py 0->1" in out
     write(r / "svc/a.py", "x\n")
     git(r, "rm", "-q", "--cached", "svc/b.py")
-    assert cli([]) == 0
+    assert cli([]) == 1                                      # slack fails by default
+    capsys.readouterr()
+    assert cli(["--slack-ok", "voice hook check"]) == 0
     assert capsys.readouterr().out.strip() == "OKLINE 0 slack=1"
 
 

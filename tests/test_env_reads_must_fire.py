@@ -41,12 +41,15 @@ def test_baselined_sites_pass_and_a_new_one_fails(new_repo) -> None:
     assert r.returncode == 1 and "2 site(s), baseline 1" in r.stdout, r.stdout
 
 
-def test_a_migrated_site_shrinks_quietly(new_repo) -> None:
+def test_a_migrated_site_must_tighten_the_baseline(new_repo) -> None:
     repo = tracked_repo(new_repo, {"scripts/a.sh": HAND + SED})
     assert _run(repo, "--write-baseline").returncode == 0
     write(repo / "scripts/a.sh", GOOD + SED)
     r = _run(repo)
+    assert r.returncode == 1 and "run --write-baseline in the same PR" in r.stdout, r.stdout
+    r = _run(repo, "--slack-ok", "the next site moves in the same week")
     assert r.returncode == 0 and "shrank" in r.stdout, r.stdout
+    assert _run(repo, "--write-baseline").returncode == 0 and _run(repo).returncode == 0
 
 
 def test_exempt_skips_the_reader_itself(new_repo) -> None:

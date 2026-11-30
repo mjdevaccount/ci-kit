@@ -217,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return counts
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: scanned[0],
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: scanned[0],
         scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, gained="a signature-blind stand-in", floor=min(floors.values()),
         hard=lambda _cur: list(reader.bare), advice=(

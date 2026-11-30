@@ -169,7 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{len(cur)} untested (all baselined), {len(seen.waived)} waived with untested-ok{tail}")
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: seen.files,
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: seen.files,
         scan_dirs=list(floors), ratchet=RatchetSet(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, gained="modules", advice=(), floor=1, describe=describe, ok=ok,
         header=lambda n: (f"{GATE}: {n} module(s) no test reaches and the baseline does not list "

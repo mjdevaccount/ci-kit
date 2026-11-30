@@ -207,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"scanned, {len(dead)} unread (all baselined){tail}")
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: int(state["scanned"]),  # type: ignore[call-overload]
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: int(state["scanned"]),  # type: ignore[call-overload]
         scan_dirs=list(floors), ratchet=RatchetSet(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, gained="unread config field(s)", floor=min(floors.values()),
         header=lambda n: f"{GATE}: {n} config field(s) nobody reads that the baseline does not list",

@@ -236,7 +236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     return site_lint.run(
         [], gate=GATE, scan=scan, scanned=lambda: tally["scanned"], scan_dirs=[scan_dir],
         ratchet=ratchet, selftest=selftest, floor=1, write_flags=(), gained="hand-rolled gate(s)",
-        hard=hard, ok=ok, header=lambda n: f"{GATE}: {n} new gate(s) hand-roll their CLI:",
+        hard=hard, slack_ok="hard() names each gone key with how to delete it",
+        ok=ok, header=lambda n: f"{GATE}: {n} new gate(s) hand-roll their CLI:",
         advice=("Build it on `ci_kit.site_lint.run` (a ratchet) or `site_lint.check` (pass/fail), and",
                 "read source through `ci_kit.astread`. A gate that genuinely can use neither goes in",
                 f"{baseline.name} under a `# why:` line."))

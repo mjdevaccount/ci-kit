@@ -245,6 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--exempt", action="append", default=[], metavar="PATH",
                     help="a tracked file never scanned (the reader itself)")
     ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument("--slack-ok", default=None, metavar="REASON",
+                    help="let a baseline row stay above the file's count; the REASON is required")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     env_root = os.environ.get("CI_KIT_ROOT")  # same order as the kit's other gates
@@ -269,6 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return counts
 
     flags = [f for f, on in (("--selftest", args.selftest), ("--write-baseline", args.write_baseline)) if on]
+    flags += ["--slack-ok", args.slack_ok] if args.slack_ok is not None else []
     if args.write_baseline:
         baseline.parent.mkdir(parents=True, exist_ok=True)
     return site_lint.run(
