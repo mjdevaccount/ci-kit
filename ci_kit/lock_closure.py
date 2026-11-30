@@ -1,4 +1,4 @@
-"""What each image stage INSTALLS, read from uv.lock and the Dockerfile's `uv sync` flags (v1.66.0).
+"""What each image stage INSTALLS, read from uv.lock and the Dockerfile's `uv sync` flags (v1.67.0).
 
 MOVED FROM a consumer (`scripts/_lock_closure.py`), where it fed two gates that must agree on what
 a stage installs: a per-stage dependency-closure budget (`ci-dep-closure`, this kit) and an

@@ -134,7 +134,7 @@ too, for a caller rule such as "no owned prefix is read raw".
 
 ## `ci-dep-closure`
 
-Each image stage's dependency closure must EQUAL its committed JSON baseline (v1.66.0, the `lock`
+Each image stage's dependency closure must EQUAL its committed JSON baseline (v1.67.0, the `lock`
 extra). The closure is read by `ci_kit/lock_closure.py` from the two files the build reads: the
 flags of the last `uv sync` reaching each `--stage` in the Dockerfile (`--no-dev`, `--group`,
 `--no-group`, `--all-groups`; any other group or extra flag is exit 2), walked through `uv.lock`

@@ -1,6 +1,6 @@
 """ci-dep-closure: each image stage's dependency closure EQUALS its recorded baseline. A ratchet.
 
-MOVED FROM a consumer (v1.66.0, `scripts/lint_dep_closure.py`). A dependency diet there took one
+MOVED FROM a consumer (v1.67.0, `scripts/lint_dep_closure.py`). A dependency diet there took one
 stage from 220 dists / 487 MB of wheels to 190 / 268 MB. Nothing had stopped that weight arriving:
 a 151 MB library with one consumer and a 63 MB one with no importer each landed as a one-line
 pyproject edit that every gate passed. This gate makes the next one a reviewed decision.
