@@ -921,8 +921,12 @@ def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParse
     """CI_KIT_REVIEW_POOL: an env var, never a flag (an older @v1 tool refuses a flag it does not
     know). It must name a scarce pool: a misspelt one would leave every review park waiting on all
     pools, silently -- refused instead (exit 2, argparse). UNSET beside a scheduler and a review
-    workflow is legal but is the pre-v1.79.0 wait, so every pass says so (a ::notice)."""
+    workflow is legal but is the pre-v1.79.0 wait, so every pass says so (a ::notice). EMPTY
+    scarce-pools is the documented scheduler off-switch: there a set review-pool means nothing and is
+    ignored -- refusing it would stop every update, train kick and heal with the scheduler."""
     pool = os.environ.get("CI_KIT_REVIEW_POOL", "").strip()
+    if not scarce:
+        return ""
     if pool and pool not in dict(scarce):
         ap.error(f"review-pool {pool!r} is not one of the scarce pools {sorted(dict(scarce))}")
     if not pool and scarce and review_workflow:

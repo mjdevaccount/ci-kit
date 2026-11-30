@@ -934,3 +934,11 @@ def test_an_unset_review_pool_beside_a_scheduler_says_so_must_fire(monkeypatch, 
     assert "::notice::review-pool is unset" in capsys.readouterr().out
     assert pr_autoupdate._review_pool((), argparse.ArgumentParser(), "review-gate.yml") == ""
     assert capsys.readouterr().out == ""   # no scheduler: nothing to say
+
+
+def test_a_set_review_pool_with_the_scheduler_off_is_ignored_must_not_fire(monkeypatch) -> None:
+    # re-review 1130 A: emptying scarce-pools (the off-switch) with review-pool still set exited 2 and
+    # stopped the whole updater. dies to: validating the pool against an empty scarce set
+    import argparse
+    monkeypatch.setenv("CI_KIT_REVIEW_POOL", "home-sealed")
+    assert pr_autoupdate._review_pool((), argparse.ArgumentParser(), "review-gate.yml") == ""
