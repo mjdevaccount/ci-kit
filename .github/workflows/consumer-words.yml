@@ -1,0 +1,63 @@
+# consumer-words -- no tracked file under the given paths names a word on the caller's deny-list
+# (ci-consumer-words).
+#
+#   jobs:
+#     consumer-words:
+#       uses: mjdevaccount/ci-kit/.github/workflows/consumer-words.yml@v1
+#       with:
+#         args: --deny ci/consumer-words.json --path src --path tests
+#
+# Reports as "<caller job> / lint". The deny file holds sha256 digests, never the words
+# (`ci-consumer-words --digest WORD` prints one), so a public repository can carry its own
+# deny-list; a finding prints the digest prefix and the file:line (a NAME finding prints the
+# path, which is already public in the tree it names).
+name: consumer-words
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which).
+        type: string
+        default: ""
+      args:
+        description: ci-consumer-words flags (--deny FILE, --path DIR repeatable, --binary-suffix .EXT); required
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # the gate first, and it must leave a RECEIPT: an exit 0 that never scanned (-h, a mode flag
+      # in args) writes none
+      - name: no stale receipt
+        env:
+          RECEIPT: ${{ runner.temp }}/consumer-words.receipt
+        run: rm -f "$RECEIPT"
+      - name: no deny-listed consumer word under the given paths
+        uses: mjdevaccount/ci-kit@v1
+        env:
+          CI_KIT_CONSUMER_WORDS_RECEIPT: ${{ runner.temp }}/consumer-words.receipt
+        with:
+          tool: ci-consumer-words
+          args: ${{ inputs.args }}
+      - name: the gate step scanned the tree
+        env:
+          RECEIPT: ${{ runner.temp }}/consumer-words.receipt
+        run: |
+          cat "$RECEIPT" 2>/dev/null || true
+          grep -Eq '^read=[1-9][0-9]* findings=0$' "$RECEIPT" 2>/dev/null \
+            || { echo "::error::the gate step left no clean scan receipt: it exited without reading the tree"; exit 2; }
+      - name: consumer-words selftest
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-consumer-words
+          args: --selftest

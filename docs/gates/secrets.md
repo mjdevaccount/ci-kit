@@ -92,6 +92,50 @@ code read differently from how it runs, because both are invisible in the diff. 
 Reusable workflow: `hidden-unicode.yml` (`args` for `--binary-suffix`). Pre-commit hook:
 `hidden-unicode`.
 
+## `ci-consumer-words`: a package names no consumer
+
+No tracked file under the given `--path` directories names a word on the caller's deny-list
+(v1.68.0): an application, host, account or domain name in a reusable package ties it to one
+consumer and leaks that consumer when the package is public. File names are checked too (relative
+to the `--path` that found them), and an email address or scp-style remote (`user@host:path`)
+outside the RFC 2606 / 6761 reserved names (`.example`, `.test`, ..., example.com/.net/.org), or an
+IPv4 address outside loopback, the RFC 5737 documentation ranges and the 255.x netmasks, is always
+refused.
+
+- **The deny file holds sha256 digests, never words** (`ci-consumer-words --digest WORD` prints
+  one, `--digest-exact TOKEN` the case-sensitive one), so a public repository can carry it. A line
+  finding prints `path:line: word sha256:<12>`, never the word; an email or address is printed by
+  kind only. A NAME finding prints the path, which spells the word -- it is already public in the
+  tree, and the fix is the rename.
+- **`--digest` refuses a word that could never match** (exit 2): a `.`, a space, a leading or
+  doubled separator -- no scanned token contains one, so its digest would refuse nothing while
+  the gate reports OK. It hashes the form the matcher checks (lower-case, `_` read as `-`).
+- **Matching.** A word is checked whole, with `-`/`_` normalised and removed, and as every run of
+  up to four of its `-`/`_`/camelCase/digit pieces, case-folded: `ACMEChain`, `acme0x` and
+  `a_acme_b` hit `acme`; `acmex` does not. `denied_exact` digests match case-sensitively (a word
+  that is ordinary English in lower case). A fused two-word name has no boundary: list it fused too.
+- **Grants.** `own_subject` maps a digest to the path prefixes where that word is the package's own
+  subject. A grant not on `denied`, of the whole repository (`.`, `/`), or covering a whole
+  `--path` (the path itself or a parent of it) is exit 2: there, the word is off the list, not
+  granted. A narrow grant under `--path .` is fine. A grant that nothing under its prefix still uses
+  is a finding, so the grant list only shrinks.
+- **Blind is exit 2**: a broken deny file, a `--path` that yields no text file, a `--path` with a
+  `..` segment, a tracked file not on disk, a non-UTF-8 file whose suffix is not declared binary
+  (the hidden-Unicode gate's list plus `--binary-suffix`), git failing, or a mode flag
+  (`--selftest`, `--digest`) mixed with `--deny`/`--path`.
+- **Symlinks and gitlinks.** A symlink is judged by its name and its target string, which git
+  stores in the blob; the file it points at is not read. A gitlink is judged by name only.
+- **Keep the deny file outside every `--path`.** A short word made only of the letters a-f can
+  match inside its own hex digests.
+
+```json
+{"denied": ["<sha256>"], "denied_exact": ["<sha256>"], "own_subject": {"<sha256>": ["src/adapters"]}}
+```
+
+Reusable workflow: `consumer-words.yml` (`args` required: `--deny FILE --path DIR ...`). It
+requires the scan RECEIPT (`CI_KIT_CONSUMER_WORDS_RECEIPT`), so an exit 0 that never scanned -- `-h`
+in `args` -- is red.
+
 ## `ci-declared-literal`: one value, one file
 
 A literal that must live in ONE declared file (an address range, a hostname, a port, an account
