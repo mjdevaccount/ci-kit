@@ -221,8 +221,20 @@ def head(prs: list[dict], skip: frozenset[int] = frozenset()) -> dict | None:
     return min(members, key=landing_order) if members else None
 
 
+def only_cancelled(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> bool:
+    """Every required check red at this head is CANCELLED -- none FAILED. Pure. Over a PARKED PR
+    that is the scheduler's own doing (a preemption, a waiting review resumed), never the code's."""
+    reds = set(red_checks(rollup, required))
+    newest: dict[str, dict] = {}
+    for c in rollup or []:  # red_checks' newest-per-name rule, so the two read one answer per check
+        name = c.get("name") or c.get("context") or ""
+        if name not in newest or str(c.get("startedAt") or "") >= str(newest[name].get("startedAt") or ""):
+            newest[name] = c
+    return all(str(newest[n].get("conclusion") or "").upper() == "CANCELLED" for n in reds)
+
+
 def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset[int] = frozenset(),
-            base: str | None = None) -> frozenset[int]:
+            base: str | None = None, parked: frozenset[int] = frozenset()) -> frozenset[int]:
     """The PRs that cannot land AS THEY STAND -- never the head, for the hold, the updater and the
     scheduler alike (one head, pr_queue.head(prs, skip)). Pure. Blocked:
       * DIRTY or CONFLICTING (a conflict with its base; the merge state reads UNKNOWN for a while
@@ -230,7 +242,12 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
       * a required check RED on its head (redclass.red_checks: failing or CANCELLED, newest run per
         name), unless the PR is `eligible` (parked or machinery-red) AND behind main: then the
         queue's own update is its fresh run. Current with main, a re-run is owed that this token
-        may not be able to make (no Actions write), so it is skipped until that run is going;
+        may not be able to make (no Actions write), so it is skipped until that run is going --
+        UNLESS it is `parked` and every red is CANCELLED (`only_cancelled`, v1.69.0): the queue
+        cancelled it, and the scheduler re-runs the head's parked runs the pass it becomes head
+        (pr_sched._refill; a refused re-run is a red pass, never silent). Skipped, a CURRENT
+        parked PR waited for main to move (trade-data #3366/#3367, 2026-11-30 04:16Z: up to date,
+        red only from the queue's cancels, "skipped" while the lane sat idle);
       * stacked: into a branch other than `base` (the default branch; None = unknown, none).
     WHY: the queue hold (ci_kit/pr_hold.py) gives `queue/position` success to ONE PR; were that one
     unable to land, nothing could merge into main (review of the hold, finding 1). A skipped PR is
@@ -242,7 +259,8 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
         if (p.get("mergeStateStatus") or "").upper() == "DIRTY" or (p.get("mergeable") or "").upper() == "CONFLICTING" \
                 or (base and p.get("baseRefName") != base):
             out.add(n)
-        elif not (n in eligible and stale) and red_checks(p.get("statusCheckRollup"), required):
+        elif not (n in eligible and stale) and red_checks(p.get("statusCheckRollup"), required) \
+                and not (n in parked and only_cancelled(p.get("statusCheckRollup"), required)):
             out.add(n)
     return frozenset(out)
 

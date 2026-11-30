@@ -122,9 +122,22 @@ the socket pool: later runs trust its artifact ([pr-ops/push-token.md](pr-ops/pu
 
 **The PR queue** (`queue-priority`, v1.29.0). The sealed pool is ONE runner. A PR numbered after
 the queue head (the lowest-numbered armed PR, `ci_kit/pr_queue.head`) does not start a full review
-while the head needs that pool; its run ends red at `review deferred`, labelled `queue:parked`, and
-the caller's pr-autoupdate re-runs it ([pr-ops/autoupdate.md](pr-ops/autoupdate.md#the-pr-scheduler)).
-ORDER AND TIMING ONLY: every PR is still reviewed in full, or carried, at its merging head.
+while the head needs that pool; labelled `queue:parked`, its run WAITS PENDING in job `queue
+wait` and the caller's pr-autoupdate re-runs it at its turn
+([pr-ops/autoupdate.md](pr-ops/autoupdate.md#the-pr-scheduler)). ORDER AND TIMING ONLY: every PR is
+still reviewed in full, or carried, at its merging head.
+
+**A park is pending, not red** (v1.69.0). Until v1.68.0 a park ended its run red at `review
+deferred`, so every PR behind the head showed `reviewer / verdict` and `review gate` FAILED and the
+queue read as broken. Now the park runs job `queue wait` with `runs-on: [self-hosted,
+<queue-wait-label>]` (default `ci-kit-queue-wait`), a label no runner serves: the job stays queued,
+holds no runner, the run reads pending, and `verdict` and the caller's required `review gate` are
+not created -- absent, never green. `ci_kit/pr_parkwait.resume` cancels it at the PR's turn and
+re-runs it WHOLE (`decide` admits again). Fail-closed: the job can only end failed (a runner took it:
+`exit 1`) or cancelled (then `verdict` is skipped and the caller's `always()` aggregate is red). It is
+a check of its own (`reviewer / queue wait`): list only `review gate` in pr-autoupdate's
+`required-checks`, or a pending wait reads as a running check. `queue-wait-label: ''` = the old red
+park. NEVER register a runner with that label.
 
 ## A private git dependency
 

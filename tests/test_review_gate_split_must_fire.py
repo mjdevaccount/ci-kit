@@ -27,7 +27,7 @@ import pytest
 import yaml
 
 WF = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / "review-gate.yml"
-ALLOWED = "${{ needs.decide.outputs.mode != 'review' && 'review' || '' }}"
+ALLOWED = "${{ needs.decide.outputs.mode != 'review' && 'review, wait' || 'wait' }}"
 NOT_PARKED = "steps.admit.outputs.defer != 'true'"
 SKIP_IF = "${{ !cancelled() && !(needs.decide.result == 'success' && needs.decide.outputs.finished == 'true') }}"
 FINISH_NEEDS = ("steps.mode.outputs.mode == 'finish'", "steps.carry.outputs.carried == 'true'",
@@ -137,6 +137,7 @@ def test_each_fault_fires() -> None:
     assert _mut(lambda j, w: j["verdict"].update({"needs": ["decide"]}))
     assert _mut(lambda j, w: j["verdict"].update({"if": "success()"}))
     assert _mut(lambda j, w: _green(j)["with"].update({"allowed-skips": "review"}))
+    assert _mut(lambda j, w: _green(j)["with"].update({"allowed-skips": "review, wait"}))
     assert _mut(lambda j, w: _step(j["verdict"], "review deferred").update({"if": "always() && needs.decide.outputs.mode == 'defer'"}))
     assert _mut(lambda j, w: _step(j["verdict"], "review deferred").update({"run": "echo parked"}))
     assert _mut(lambda j, w: _step(j["verdict"], "review deferred").update({"continue-on-error": True}))
@@ -199,11 +200,13 @@ def test_the_record_step_records_a_carry_or_a_review_never_a_park() -> None:
     assert "needs.review.outputs.result == 'pass' || needs.review.outputs.result == 'block'" in cond
 
 
-def test_the_jobs_and_so_the_check_names_are_exactly_three() -> None:
-    # `<caller> / review`, `<caller> / model review`, `<caller> / verdict`; the caller's `review gate`
-    # (the REQUIRED check) aggregates the call and is untouched (v1.35.0: two boots fewer)
+def test_the_jobs_and_so_the_check_names_are_exactly_four() -> None:
+    # `<caller> / review`, `<caller> / model review`, `<caller> / verdict`, and (a park only, v1.69.0)
+    # `<caller> / queue wait`; the caller's `review gate` (the REQUIRED check) aggregates the call and
+    # is untouched (v1.35.0: two boots fewer)
     jobs = _wf()["jobs"]
-    assert {k: v["name"] for k, v in jobs.items()} == {"decide": "review", "review": "model review", "verdict": "verdict"}
+    assert {k: v["name"] for k, v in jobs.items()} == {"decide": "review", "review": "model review",
+                                                       "wait": "queue wait", "verdict": "verdict"}
 
 
 # ── Mode, executed ────────────────────────────────────────────────────────────────────────────
