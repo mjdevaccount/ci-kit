@@ -158,6 +158,11 @@ ACCEPTS: dict[str, Callable[[], list[str]]] = {
                                            "starve_s rendered for a pool that declares none"),
     "declared starve_s 0 rendered": _a(lambda: _with(good, lambda c: c["runners"]["pools"]["a"].update(starve_s=0)),
                                        lambda c: _out(c)["pools"][0].get("starve_s") == 0, "a declared starve_s 0"),
+    "undeclared head_start_s not rendered": _a(good_sealed, lambda c: "head_start_s" not in _out(c, "sealed_runners")["pools"][0],
+                                               "head_start_s rendered for a pool that declares none"),
+    "declared head_start_s rendered on a sealed pool": _a(
+        lambda: _with(good_sealed, lambda c: c["sealed_runners"]["pools"]["a"].update(head_start_s=900)),
+        lambda c: _out(c, "sealed_runners")["pools"][0].get("head_start_s") == 900, "a declared head_start_s"),
     "mem_budget_mb = vm ram less vm_reserve_mb": _a(good, lambda c: _out(c).get("mem_budget_mb") == 8192 - 1024,
                                                     "mem_budget_mb"),
     "render deterministic, sha follows the source": _deterministic,
@@ -218,6 +223,8 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "starve_s not an int": (good, lambda c: P(c).update(starve_s="60")),
     "starve_s over an hour": (good, lambda c: P(c).update(starve_s=3601)),
     "starve_s defaulted": (good, lambda c: c["runners"]["defaults"].update(starve_s=0)),
+    # a head start only a one-job-per-boot supervisor reads: on the shared pool it would fire nowhere
+    "head_start_s on a pool no one-job supervisor picks": (good, lambda c: P(c).update(head_start_s=60)),
     "peak_mb defaulted": (good, lambda c: (P(c).pop("peak_mb"), c["runners"]["defaults"].update(peak_mb=1))),
     "no vm_reserve_mb": (good, lambda c: c["runners"].pop("vm_reserve_mb")),
     "guest cores over host": (good, lambda c: c["guests"]["obs"].update(cores=8)),
@@ -285,6 +292,10 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "sealed block on the shared vm": (good_sealed, lambda c: L(c).update(vm="ci")),
     "sealed max_total 2": (good_sealed, lambda c: (L(c).update(max_total=2), c["guests"]["sealed"].update(cores=2, ram_mb=2048))),
     "sealed vm always on": (good_sealed, lambda c: c["guests"]["sealed"].pop("state")),
+    "sealed head_start_s negative": (good_sealed, lambda c: L(c)["pools"]["a"].update(head_start_s=-1)),
+    "sealed head_start_s not an int": (good_sealed, lambda c: L(c)["pools"]["a"].update(head_start_s="900")),
+    "sealed head_start_s over an hour": (good_sealed, lambda c: L(c)["pools"]["a"].update(head_start_s=3601)),
+    "sealed head_start_s defaulted": (good_sealed, lambda c: L(c)["defaults"].update(head_start_s=60)),
 }
 
 
