@@ -4,8 +4,10 @@ WHY. With no `version:` input setup-uv resolves `latest`: it fetches a versions 
 job, before it looks in the runner's tool cache. A runner with a persistent tool cache still went
 to the network each job, and a slow hop failed the job outright (`Manifest fetch failed` x2, then
 `##[error]fetch failed`, 2026-11-30) -- a red that had nothing to do with the change under test.
-An exact version skips the manifest (setup-uv src/version/resolve.ts ExactVersionResolver) and a
-tool-cache hit then skips the download (src/setup-uv.ts tryGetFromToolCache): no request at all.
+An exact version is looked up in the tool cache first (src/setup-uv.ts tryGetFromToolCache): a hit
+makes no request at all. A MISS still fetches the manifest, to find the download, so a runner whose
+tool cache starts empty every job (an ephemeral or sealed runner) gains nothing from the pin there;
+it needs uv seeded into its image or its tool cache.
 The default download host is a mirror that once hung a job six minutes to its request timeout
 where the retry from GitHub Releases took 26 s, so `download-from-astral-mirror: false` too.
 

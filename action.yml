@@ -47,7 +47,7 @@ runs:
       with:
         download-from-astral-mirror: false
         # renovate: datasource=github-releases depName=astral-sh/uv
-        version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+        version: "0.13.10"   # exact: a tool-cache hit = no network; a miss still fetches the manifest (action.yml)
     - name: ${{ inputs.tool }} ${{ inputs.args }}
       id: run
       shell: bash
