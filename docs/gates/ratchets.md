@@ -19,6 +19,7 @@ these gates are a predicate on `ci_kit/site_lint.py`'s shared scan and CLI
 | `ci-sql-placement` | `ci_kit/sql/placement.py` | SQL outside the repository layer | `ci/sql_placement_baseline.txt` |
 | `ci-env-reads` | `ci_kit/env_reads.py` | hand pipelines reading a `.env` file | `ci/env_reads_baseline.txt` |
 | `ci-py-env-reads` | `ci_kit/py_env_reads.py` | raw python environment reads outside the config surface | `ci/py_env_reads_baseline.txt` |
+| `ci-unread-fields` | `ci_kit/unread_fields.py` | declared config fields nothing reads | `ci/unread_fields_baseline.txt` |
 | `ci-dep-closure` | `ci_kit/dep_closure.py` | an image stage's dependency set or wheel bytes, either direction | none (`--baseline` required) |
 | `ci-guard-selfproof` | `ci_kit/guard_selfproof.py` | guard scripts with no selftest | `<scripts>/guard_selfproof_baseline.txt` |
 
@@ -151,6 +152,17 @@ UNMEASURED by name, never summed as zero.
   or a missing `--python` / `--baseline` / `--stage`.
 - `ci_kit.lock_closure` is also a library (`BuildInputs`, `Target`, `stages`, `not_installed_by`)
   for a caller's own import-reachability check: both then agree on what a stage installs.
+
+## `ci-unread-fields`
+
+A config class may not ADD a field nothing reads (v1.69.0). A field is an annotated public attribute
+on a class whose base `--base` names (bare or last dotted part), in a tracked file matching a
+`--define` (a file, or a `dir/` prefix). A read is `<anything>.<field>` or a `getattr`/`hasattr`
+string in a tracked file under a `--dir`, outside the defining files. The receiver is not resolved,
+so a shadowed name reads as live: the gate under-reports and never calls a live field dead.
+`RatchetSet` keyed `<file>:<Class>.<field>`. Exit 2 on a `--define` that matches no tracked file or
+fewer than `--field-floor` fields (zero fields makes every tree clean). `--report` lists every
+unread field with its line; the clean line carries `N unread` for a probe to extract.
 
 ## `ci-guard-selfproof`
 
