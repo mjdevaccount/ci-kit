@@ -438,7 +438,7 @@ def test_job_demand():
 
 
 def test_job_demand_a_job_born_after_the_ticks_clock_has_waited_zero():
-    # home-host 2026-11-30: the tick took `now`, a job was created while it read, and the wait came
+    # a consumer, 2026-11-30: the tick took `now`, a job was created while it read, and the wait came
     # back -15 s -- the sealed supervisor's integer check made that a blind exit-2 tick.
     early = 1_795_860_000 - 2 * 3600   # 08:00Z: every pool-a job is in this clock's future
     pl, need = DEMANDS[0]

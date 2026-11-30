@@ -121,7 +121,7 @@ open_runs() { # ghrepo -> queued_runs, active_runs, UNREAD, LAG; nonzero = a lis
 # A job created AFTER `now` has waited 0, never a negative: a supervisor takes `now` once at the
 # tick's start and reads jobs for seconds after it, so a job born mid-tick read as -15 / -2 s and
 # the sealed supervisor's integer check turned its first sight of new demand into a blind exit-2
-# tick (home-host 2026-11-30 06:00/06:01Z, runs 46363217090 and 46363474729).
+# tick (a consumer, 2026-11-30 06:00/06:01Z, runs 46363217090 and 46363474729).
 job_demand() { # jobs-json pool-labels-json need now
   jq -r --argjson pl "$2" --arg need "$3" --argjson now "$4" \
     '[.jobs[] | select(.status == "queued" and (.labels | index($need)) and ((.labels - $pl) == [])) | .created_at | fromdate]
