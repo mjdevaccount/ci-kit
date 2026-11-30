@@ -435,3 +435,13 @@ def test_job_demand():
     want = [" ".join(map(str, tick.job_demand(JOBS, pl, need, now))) for pl, need in DEMANDS]
     assert got == want + [" ".join(map(str, tick.job_demand({"jobs": []}, [], "x", now)))]
     assert want[0] == "2 3600" and want[1] == "3 7200"
+
+
+def test_job_demand_a_job_born_after_the_ticks_clock_has_waited_zero():
+    # a consumer, 2026-11-30: the tick took `now`, a job was created while it read, and the wait came
+    # back -15 s -- the sealed supervisor's integer check made that a blind exit-2 tick.
+    early = 1_795_860_000 - 2 * 3600   # 08:00Z: every pool-a job is in this clock's future
+    pl, need = DEMANDS[0]
+    script = _PRE + f". {_q((SH_DIR / 'runs.sh').as_posix())}\n" + f"job_demand {_q(JOBS)} {_q(pl)} {_q(need)} {early}\n"
+    assert _script(script).splitlines() == ["2 0"]
+    assert tick.job_demand(JOBS, *DEMANDS[0], early) == (2, 0)

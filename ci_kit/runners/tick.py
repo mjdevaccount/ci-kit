@@ -262,8 +262,9 @@ def stray_age(inspect: Iterable[Mapping], exclude_id: str, now: int, repo_label:
 
 def job_demand(jobs: Mapping, pool_labels: list[str], need: str, now: int) -> tuple[int, int]:
     """-> (queued jobs that carry `need` and whose every label the pool's set covers, seconds the
-    oldest of them has waited -- 0 for none). A job asking for a label no pool carries is a workflow
-    bug, not a slow pool, so it is nobody's demand."""
+    oldest of them has waited -- 0 for none, and 0 for one created after `now`: the tick read it
+    after taking its clock). A job asking for a label no pool carries is a workflow bug, not a slow
+    pool, so it is nobody's demand."""
     created = [_fromdate(j["created_at"]) for j in jobs["jobs"]
                if j.get("status") == "queued" and need in j["labels"] and all(x in pool_labels for x in j["labels"])]
-    return len(created), (now - min(created) if created else 0)
+    return len(created), (max(now - min(created), 0) if created else 0)
