@@ -198,6 +198,11 @@ jobs:
         with:
           tool: ci-dep-closure
           args: --selftest
+      - name: stage-imports selftest (through the action, which installs the lock extra)
+        uses: ./
+        with:
+          tool: ci-stage-imports
+          args: --selftest
       - name: test-standins selftest (through the action)
         uses: ./
         with:
