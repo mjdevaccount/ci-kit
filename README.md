@@ -149,6 +149,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-sql-placement` | no new SQL outside the repository layer (`sql` extra) | [gates/ratchets](docs/gates/ratchets.md#ci-sql-placement) |
 | `ci-env-reads` | no shell script pulls a key out of a `.env` file with a hand pipeline | [gates/ratchets](docs/gates/ratchets.md) |
 | `ci-py-env-reads` | raw `os.environ` / `os.getenv` reads in python may not grow outside the config surface | [gates/ratchets](docs/gates/ratchets.md) |
+| `ci-dep-closure` | each image stage's uv.lock dependency closure (dist set, wheel bytes) equals its baseline (`lock` extra) | [gates/ratchets](docs/gates/ratchets.md) |
 | `ci-guard-selfproof` | every guard script proves it can fail (`selftest()`) | [gates/ratchets](docs/gates/ratchets.md) |
 
 </details>

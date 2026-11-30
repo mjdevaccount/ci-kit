@@ -95,7 +95,7 @@ Reusable workflow: `hidden-unicode.yml` (`args` for `--binary-suffix`). Pre-comm
 ## `ci-consumer-words`: a package names no consumer
 
 No tracked file under the given `--path` directories names a word on the caller's deny-list
-(v1.66.0): an application, host, account or domain name in a reusable package ties it to one
+(v1.68.0): an application, host, account or domain name in a reusable package ties it to one
 consumer and leaks that consumer when the package is public. File names are checked too (relative
 to the `--path` that found them), and an email address or scp-style remote (`user@host:path`)
 outside the RFC 2606 / 6761 reserved names (`.example`, `.test`, ..., example.com/.net/.org), or an
