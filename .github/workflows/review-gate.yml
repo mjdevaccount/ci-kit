@@ -615,6 +615,8 @@ jobs:
         if: steps.admit.outputs.defer != 'true'
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
           enable-cache: true
       # node for the caller's `install` and the CLI below: the hosted image ships it, the SEALED
