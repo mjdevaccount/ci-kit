@@ -12,23 +12,16 @@ moves one depName in one PR; two values would mean a step it cannot see).
 from __future__ import annotations
 
 import json
-import pathlib
 import re
 
 import yaml
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = [ROOT / "action.yml", *sorted((ROOT / ".github" / "workflows").glob("*.yml"))]
+# the same file set and step walk as the mirror rule beside it (one definition, not a clone)
+from test_setup_uv_no_mirror_must_fire import FILES, ROOT, _steps
+
 PRESET = ROOT / "renovate" / "default.json5"
 ANNOTATION = "# renovate: datasource=github-releases depName=astral-sh/uv"
 EXACT = re.compile(r"^\d+\.\d+\.\d+$")
-
-
-def _steps(doc: dict) -> list[dict]:
-    out = list(((doc.get("runs") or {}).get("steps")) or [])
-    for job in (doc.get("jobs") or {}).values():
-        out += job.get("steps") or []
-    return out
 
 
 def _uv_steps(doc: dict) -> list[dict]:
