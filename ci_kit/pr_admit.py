@@ -123,8 +123,15 @@ def admit_main(argv: list[str] | None = None) -> int:
             # callers grant the review gate checks/statuses read
             h = pr_queue.head(prs, pr_queue.blocked(prs, base=pr_hold.default_branch(args.repo, read)))
             hn = str(h["number"]) if h else ""
-            demand = bool(h) and int(h["number"]) < args.pr and head_demand(args.repo, h, args.pool, read, args.pending)
-            defer, why = pr_queue.admit(me, h, demand)
+            # a merge train in flight outranks the member head (pr_queue.admit): its queued job on
+            # this pool parks every other PR's. Never `pending`: a train's review gate never asks
+            # for the sealed pool (its mode is `train`), so a deciding train is no demand.
+            t = pr_queue.train(prs)
+            t_demand = (t is not None and int(t["number"]) != args.pr
+                        and head_demand(args.repo, t, args.pool, read, False))
+            demand = (not t_demand and bool(h) and int(h["number"]) < args.pr
+                      and head_demand(args.repo, h, args.pool, read, args.pending))
+            defer, why = pr_queue.admit(me, h, demand, t, t_demand)
             if defer:
                 labels = json.loads(read("label", "list", "-R", args.repo, "--search", PARKED, "--json",
                                          "name,description").stdout or "[]")

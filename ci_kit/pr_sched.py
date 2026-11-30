@@ -161,12 +161,15 @@ def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     for r in newest.values():
         if r.get("status") != "completed":
             if pr_parkwait.waiting(jobs := run_jobs(repo, int(r["id"]), read)):
-                out.append({**r, "deferred": True, "waiting": True, "whole": pr_parkwait.whole(jobs)})
+                whole = pr_parkwait.whole(jobs)
+                out.append({**r, "deferred": True, "waiting": True, "whole": whole, "review": whole})
             continue
+        # `review`: a REVIEW-GATE park (its `queue wait` / `review deferred`), whose scarce job runs on
+        # the caller's review pool (`review_pool`, v1.79.0) -- refilled when THAT pool has room
         if r.get("conclusion") == "cancelled":
-            out.append({**r, "deferred": True} if pr_parkwait.held(run_jobs(repo, int(r["id"]), read)) else r)
+            out.append({**r, "deferred": True, "review": True} if pr_parkwait.held(run_jobs(repo, int(r["id"]), read)) else r)
         elif r.get("conclusion") == "failure" and any(_deferred(j) for j in run_jobs(repo, int(r["id"]), read)):
-            out.append({**r, "deferred": True})
+            out.append({**r, "deferred": True, "review": True})
     return out, active
 
 
@@ -382,11 +385,13 @@ def out_of_queue(repo: str, prs: list[dict], before: str, sha: str, read: Gh, sk
 def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write: Gh, summary: list[str],
           *, preempt_after_s: float, stall_s: float, behind: Callable[[dict], bool],
           before: str = "", sha: str = "", now: float | None = None, updated: frozenset[int] = frozenset(),
-          skip: frozenset[int] = frozenset(), comments: Comments | None = None) -> int:
+          skip: frozenset[int] = frozenset(), comments: Comments | None = None, review_pool: str = "") -> int:
     """One scheduler pass (see the module doc). `updated` = PRs this run merged main into: their
     push starts fresh runs, so nothing of theirs is re-run here. `skip` = members that cannot land
     as they stand (pr_queue.blocked): never the head. `comments` reads a PR's comment bodies (the
-    starved-park marker; default pr_heal.comments_of). Returns the errors."""
+    starved-park marker; default pr_heal.comments_of). `review_pool` = the scarce pool the review
+    gate's parked job runs on ('' = unknown: a review park waits for every pool, as before v1.79.0).
+    Returns the errors."""
     now = dt.datetime.now(dt.UTC).timestamp() if now is None else now
     errors = 0
     same = [p for p in prs if not p.get("isCrossRepository")]
@@ -409,23 +414,46 @@ def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write:
                                                                  str(h.get("url") or "") if h else ""))
         print(f"::warning::{oq}")
     trains = {int(p["number"]) for p in same if str(p.get("headRefName") or "").startswith("train/")}
+    t = pr_queue.train(same)
+    tn = int(t["number"]) if t else None
+    seen = pool_jobs(repo, read, capacity, by_branch)
     # a merge train IS the queue (ci_kit/merge_train): its jobs count as load, never as preemptible
-    jobs = [dataclasses.replace(j, pr=0) if j.pr in trains else j for j in pool_jobs(repo, read, capacity, by_branch)]
+    jobs = [dataclasses.replace(j, pr=0) if j.pr in trains else j for j in seen]
     s = pr_queue.schedule(hn, jobs, capacity, now, preempt_after_s, stall_s, MAX_ATTEMPT)
+    # ...and its DEMAND is the queue's (v1.79.0, pr_queue.admit): on a pool the train waits for it is
+    # the head -- every other PR's queued job there yields, the member head's included (it rides the
+    # train or lands after it). A consumer's train #3423 `unit tests` sat queued behind six non-head
+    # PRs' heavy jobs while the member head "needed nothing" (2026-11-30 20:13Z).
+    ts = pr_queue.schedule(tn, [dataclasses.replace(j, pr=tn) if j.pr in trains else j for j in seen],
+                           capacity, now, preempt_after_s, stall_s, MAX_ATTEMPT)
+    if ts.demand:
+        s.preempt = ts.preempt + [(j, w) for j, w in s.preempt
+                                  if j.pool not in ts.demand and all(j.run != k.run for k, _ in ts.preempt)]
+        s.stalled = [line.replace(f"head #{tn}", f"merge train #{tn}") for line in ts.stalled] + s.stalled
     load = ", ".join(f"{pool} {sum(j.status == 'in_progress' for j in jobs if j.pool == pool)}/{cap} running "
                      f"{sum(j.status == 'queued' for j in jobs if j.pool == pool)} queued" for pool, cap in sorted(capacity.items()))
     summary.append(f"scheduler: head #{hn}" if hn else "scheduler: no queue head")
     summary.append(f"pools: {load}")
     summary += [f"head #{hn} waiting on {pool}: {w / 60:.1f} min" for pool, w in sorted(s.demand.items())]
+    summary += [f"merge train #{tn} waiting on {pool}: {w / 60:.1f} min" for pool, w in sorted(ts.demand.items())]
     for line in s.stalled:
         errors += 1
         print(f"::warning::queue-head-starved {line}")
         summary.append(f"HEAD STARVED: {line}")
     preempt = [] if off else s.preempt
     errors += _park(repo, preempt, write, summary, read, {int(p['number']): str(p.get('headRefOid') or '') for p in same})
-    room = not any(j.status == "queued" for j in jobs) and not s.demand
+    room = not any(j.status == "queued" for j in jobs) and not s.demand and not ts.demand
+    # PER-POOL ROOM FOR A REVIEW PARK (v1.79.0). `room` is EVERY pool free: with the heavy pool never
+    # empty (admission is work-conserving there), a parked review waited "for a free pool" while the
+    # review pool sat idle -- `review gate` pending on every BEHIND PR, so no PR was a train candidate
+    # ("merge train: not woken, 1 candidate(s), fewer than 2" every pass, a consumer 2026-11-30
+    # 19:36-20:11Z with 7 armed PRs BEHIND) and the queue ran one PR per head cycle.
+    review_room = (bool(review_pool) and review_pool in capacity and review_pool not in s.demand
+                   and review_pool not in ts.demand
+                   and not any(j.status == "queued" and j.pool == review_pool for j in jobs))
     errors += _refill(repo, same, hn, Refill({j.pr for j, _ in preempt}, set(updated), room, now, 2 * stall_s,
-                                             comments), read, write, summary, behind)
+                                             comments, tn if ts.demand else None, review_room),
+                      read, write, summary, behind)
     return errors
 
 
@@ -439,6 +467,8 @@ class Refill:
     now: float
     starve_s: float
     comments: Comments | None = None
+    train_waiting: int | None = None  # the merge train with a job queued on a pool: the head waits for it
+    review_room: bool = False  # the review pool alone has room (a review park may refill; pass_)
 
 
 def _starved(repo: str, p: dict, line: str, write: Gh, comments: Comments | None) -> tuple[str, int]:
@@ -548,6 +578,20 @@ def _wait_turn(repo: str, p: dict, runs: list[dict], r: Refill, beyond: list[str
     return err
 
 
+def _refilled(repo: str, n: int, runs: list[dict], rest: list[dict], is_head: bool, room: bool,
+              write: Gh, summary: list[str]) -> None:
+    """After a refill re-ran `runs`: drop the label unless `rest` still waits (the label is how the
+    next pass finds it), and say which rule refilled them."""
+    ids = ", ".join(str(x["id"]) for x in runs)
+    if rest:
+        summary.append(f"#{n}: parked review run(s) {ids} RE-RUN (review pool free, next in landing order); "
+                       f"{len(rest)} other parked run(s) wait for a free pool")
+        return
+    _label(repo, n, write, False)
+    summary.append(f"#{n}: parked run(s) {ids} RE-RUN " + ("(queue head)" if is_head else "(pool free, next in landing order)"
+                                                         if room else "(review pool free, next in landing order)"))
+
+
 def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, write: Gh,
             summary: list[str], behind: Callable[[dict], bool]) -> int:
     """Re-run parked work: the head's now, one non-head's when the pools have room. Never strands:
@@ -594,10 +638,19 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
         if is_head and p.get("autoMergeRequest") and behind(p):
             summary.append(f"#{n}: head, parked and behind main -> the queue's update is its fresh run")
             continue
-        if not is_head and (refilled or not r.room):
+        if is_head and r.train_waiting is not None:
+            # the train parked it (pass_): re-run now, it would queue on the pool the train waits for,
+            # be parked again next pass, and burn an attempt each time. Once the train's jobs hold
+            # their runners (no demand), the next pass re-runs it as the head.
+            summary.append(f"#{n}: head, parked while merge train #{r.train_waiting} waits on a pool -> re-run after it")
+            continue
+        ready = runs if is_head or r.room else [x for x in runs if x.get("review")] if r.review_room else []
+        if not is_head and (refilled or not ready):
             errors += _wait_turn(repo, p, runs, r, beyond.get(n) or [], first, read, write, summary)
             first = False  # it is the next in line: the ones behind it wait for it, which is queue order
             continue
+        rest = [x for x in runs if x not in ready]
+        runs = ready
         # no budget needed here: admission and preemption stop parking a run at its MAX_ATTEMPT-th
         # attempt, so a re-run is the last one that can be parked
         errs = [e for e in (rerun(repo, r, write, read) for r in runs) if e]
@@ -619,7 +672,5 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
                 summary.append(f"#{n}: head re-run refused -> `{PARKED}` removed; skipped from the next pass, pr_heal retries it")
             continue
         refilled |= not is_head
-        _label(repo, n, write, False)
-        summary.append(f"#{n}: parked run(s) {', '.join(str(r['id']) for r in runs)} RE-RUN "
-                       + ("(queue head)" if is_head else "(pool free, next in landing order)"))
+        _refilled(repo, n, runs, rest, is_head, r.room, write, summary)
     return errors

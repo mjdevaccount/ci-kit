@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from ci_kit import pr_admit, pr_heal, pr_queue, pr_sched, redclass
+from ci_kit import pr_admit, pr_autoupdate, pr_heal, pr_parkwait, pr_queue, pr_sched, redclass
 
 NOW = 1_800_000_000.0
 SEALED = "sealed"
@@ -51,6 +51,30 @@ def test_admission_parks_only_a_later_pr_while_the_head_needs_the_pool() -> None
     assert pr_queue.admit(_pr(3073), head, True)[0] is False       # the head itself
     assert pr_queue.admit(_pr(3070), head, True)[0] is False       # ahead of the head
     assert pr_queue.admit(_pr(3080), None, True)[0] is False       # no queue
+
+
+def test_a_waiting_merge_train_parks_every_other_pr_must_fire() -> None:
+    # a consumer's train #3423 `unit tests` (2026-11-30 20:13Z) queued behind six non-head PRs'
+    # heavy jobs, each admitted "queue head #3409 needs nothing". dies to: admit ignoring the train
+    head, train = _pr(3073), {**_pr(3090, armed=False), "headRefName": "train/1"}
+    for me in (_pr(3080), _pr(3073), _pr(3070)):   # a later PR, the member head, one ahead of it
+        park, why = pr_queue.admit(me, head, False, train, True)
+        assert park is True and "merge train #3090" in why, me["number"]
+    assert pr_queue.admit(train, head, True, train, True)[0] is False   # the train itself
+
+
+def test_a_train_with_no_demand_leaves_admission_to_the_head_must_not_fire() -> None:
+    head, train = _pr(3073), {**_pr(3090, armed=False), "headRefName": "train/1"}
+    assert pr_queue.admit(_pr(3080), head, False, train, False)[0] is False    # work-conserving
+    assert pr_queue.admit(_pr(3080), head, True, train, False)[0] is True      # the head's rule, as before
+    assert pr_queue.admit(_pr(3080), None, False, train, False)[0] is False
+
+
+def test_the_train_in_flight_is_the_lowest_same_repo_train_branch() -> None:
+    prs = [_pr(3073), {**_pr(3095), "headRefName": "train/2"}, {**_pr(3090), "headRefName": "train/1"},
+           {**_pr(3050), "headRefName": "train/0", "isCrossRepository": True}]
+    assert pr_queue.train(prs)["number"] == 3090
+    assert pr_queue.train([_pr(3073)]) is None
 
 
 # ── policy: preemption on a scarce pool ───────────────────────────────────────────────────────
@@ -397,6 +421,46 @@ def test_a_train_job_is_never_preempted(labels) -> None:
     assert not any("cancel" in w for w in gh.writes) and labels == []
 
 
+def _train_waits(holder: int) -> dict[str, object]:
+    """Train #3090 (train/1) has a job QUEUED on the pool; PR `holder` holds it, started 60s ago."""
+    routes = _pools(holder, NOW - 60)
+    routes["repos/o/r/actions/runs?status=queued"]["workflow_runs"][0].update(
+        head_branch="train/1", pull_requests=[], head_sha=f"{3090:040d}")
+    return routes
+
+
+def test_a_merge_train_waiting_on_a_pool_preempts_a_young_non_head_must_fire(labels) -> None:
+    # the member head #3073 has no job anywhere, so before v1.79.0 nothing yielded to the train.
+    # dies to: pass_ scheduling only the member head
+    train = {**_pr(3090, armed=False), "headRefName": "train/1"}
+    gh = Gh(_train_waits(3080))
+    errors, summary = _pass(gh, [_pr(3073), _pr(3080), train])
+    assert labels == [(3080, True)] and "api -X POST repos/o/r/actions/runs/2/cancel" in gh.writes
+    assert errors == 0 and any("merge train #3090 waiting on sealed" in x for x in summary)
+
+
+def test_a_merge_train_with_nothing_queued_preempts_nothing_must_not_fire(labels) -> None:
+    train = {**_pr(3090, armed=False), "headRefName": "train/1"}
+    routes = _pools(3080, NOW - 60)
+    routes["repos/o/r/actions/runs?status=queued"] = {"workflow_runs": []}
+    gh = Gh(routes)
+    _pass(gh, [_pr(3073), _pr(3080), train])
+    assert labels == [] and not any("cancel" in w for w in gh.writes)
+
+
+def test_the_parked_head_waits_while_the_train_waits_then_reruns_must_fire(labels) -> None:
+    train = {**_pr(3090, armed=False), "headRefName": "train/1"}
+    head = _pr(3073, labels=(pr_sched.PARKED,))
+    waiting = {**_train_waits(0), **_parked_routes(3073, deferred=True)}
+    gh = Gh(waiting)
+    _, summary = _pass(gh, [head, train])
+    assert not any(w.endswith("/rerun") for w in gh.writes)
+    assert any("re-run after it" in x for x in summary)
+    gh = Gh(_parked_routes(3073, deferred=True))    # the train's job has its runner: no demand
+    _, summary = _pass(gh, [head, train])
+    assert "api -X POST repos/o/r/actions/runs/3123/rerun" in gh.writes
+
+
 # ── out-of-queue merges ───────────────────────────────────────────────────────────────────────
 def _oq(merged: list[int], *, behind_by: int = 0, head: int = 3073, ref: str = "b", login: str = "agent",
         armed: bool = False) -> str:
@@ -456,7 +520,7 @@ def test_a_head_red_only_by_cancelled_runs_was_never_in_flight_must_not_fire() -
 # ── the review gate's admission CLI ───────────────────────────────────────────────────────────
 def _admit(monkeypatch: pytest.MonkeyPatch, tmp_path, prs: list[dict], *, edit_rc: int = 0, demand: bool = True,
            argv: tuple[str, ...] = (), label: str | None = "PR queue: parked", pool: str = SEALED,
-           seen: list[str] | None = None) -> dict[str, str]:
+           seen: list[str] | None = None, demand_of: dict[int, bool] | None = None) -> dict[str, str]:
     out = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
 
@@ -474,7 +538,11 @@ def _admit(monkeypatch: pytest.MonkeyPatch, tmp_path, prs: list[dict], *, edit_r
             return subprocess.CompletedProcess(cmd, 0, json.dumps(got), "")
         raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(pr_admit.subprocess, "run", run)
-    monkeypatch.setattr(pr_admit, "head_demand", lambda _r, _h, p, *_: (seen is not None and seen.append(p), demand)[1])
+    def hd(_r, h, p, *_):
+        if seen is not None:
+            seen.append(p)
+        return demand if demand_of is None else demand_of.get(int(h["number"]), False)
+    monkeypatch.setattr(pr_admit, "head_demand", hd)
     pr_admit.admit_main(["--repo", "o/r", "--pr", "3080", "--pool", pool, *argv])
     return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
 
@@ -482,6 +550,15 @@ def _admit(monkeypatch: pytest.MonkeyPatch, tmp_path, prs: list[dict], *, edit_r
 def test_admission_parks_a_later_pr_and_labels_it_must_fire(monkeypatch, tmp_path) -> None:
     got = _admit(monkeypatch, tmp_path, [_pr(3073), _pr(3080)])
     assert got["defer"] == "true" and got["head"] == "3073"
+
+
+def test_admission_parks_for_a_waiting_merge_train_must_fire(monkeypatch, tmp_path) -> None:
+    # the live shape: head #3073 needs nothing (it rides), train #3090 waits on the pool
+    train = {**_pr(3090, armed=False), "headRefName": "train/1"}
+    got = _admit(monkeypatch, tmp_path, [_pr(3073), _pr(3080), train], demand_of={3090: True})
+    assert got["defer"] == "true" and "merge train #3090" in got["why"]
+    got = _admit(monkeypatch, tmp_path, [_pr(3073), _pr(3080), train], demand_of={})
+    assert got["defer"] == "false" and "work-conserving" in got["why"]
 
 
 def test_admission_reads_a_json_label_list_pool_by_its_last_label_must_fire(monkeypatch, tmp_path) -> None:
@@ -764,3 +841,64 @@ def test_a_label_that_cannot_be_created_names_why_must_fire(labels, capsys: pyte
 
 def test_ensure_label_is_quiet_when_the_label_exists_must_not_fire() -> None:
     assert pr_sched.ensure_label("o/r", Gh({}).write) == ""
+
+
+# ── per-pool room for a review park (v1.79.0) ──────────────────────────────────────────────────
+HEAVY = "heavy"
+
+
+def _heavy_busy_review_parked(*, sealed_queued: bool = False, ci_park_too: bool = False) -> dict[str, object]:
+    """Head #3073 needs nothing; #3081's unit job QUEUED on heavy (admitted, work-conserving); #3080
+    parked with a deferred REVIEW run (and, `ci_park_too`, a CI run waiting on the wait label)."""
+    queued = [_run(1, 3081, status="queued")] + ([_run(4, 3082, status="queued")] if sealed_queued else [])
+    routes: dict[str, object] = {
+        "repos/o/r/actions/runs?status=queued": {"workflow_runs": queued},
+        "repos/o/r/actions/runs/1/jobs": {"jobs": [_rjob("unit tests", "queued", labels=(HEAVY,))]},
+        "repos/o/r/actions/runs/4/jobs": {"jobs": [_rjob("reviewer / model review", "queued")]},
+        **_parked_routes(3080, deferred=True)}
+    if ci_park_too:
+        ci = {**_run(60, 3080, status="queued", wf=8)}
+        routes[f"repos/o/r/actions/runs?head_sha={3080:040d}"]["workflow_runs"].append(ci)
+        routes["repos/o/r/actions/runs/60/jobs"] = {"jobs": [_rjob("unit tests", "queued", labels=(pr_parkwait.WAIT_LABEL,))]}
+    return routes
+
+
+def _pass2(gh: Gh, prs: list[dict], review_pool: str) -> list[str]:
+    summary: list[str] = []
+    pr_sched.pass_("o/r", prs, {SEALED: 1, HEAVY: 1}, gh.read, gh.write, summary, preempt_after_s=180, stall_s=900,
+                   behind=lambda p: p.get("mergeStateStatus") == "BEHIND", now=NOW, review_pool=review_pool)
+    return summary
+
+
+def test_a_parked_review_refills_when_the_review_pool_is_free_though_heavy_is_busy_must_fire(labels) -> None:
+    # a consumer 2026-11-30 19:36-20:11Z: heavy never empty, so every BEHIND PR's review stayed parked
+    # ("waits for a free pool") and the merge train saw 1 candidate. dies to: refill on global room only
+    prs = [_pr(3073), _pr(3080, labels=(pr_sched.PARKED,)), _pr(3081)]
+    gh = Gh(_heavy_busy_review_parked())
+    summary = _pass2(gh, prs, SEALED)
+    assert "api -X POST repos/o/r/actions/runs/3130/rerun" in gh.writes
+    assert labels == [(3080, False)] and any("review pool free" in x for x in summary)
+
+
+def test_a_parked_review_waits_with_no_review_pool_or_a_busy_one_must_not_fire(labels) -> None:
+    prs = [_pr(3073), _pr(3080, labels=(pr_sched.PARKED,)), _pr(3081)]
+    for routes, pool in ((_heavy_busy_review_parked(), ""), (_heavy_busy_review_parked(sealed_queued=True), SEALED)):
+        gh = Gh(routes)
+        summary = _pass2(gh, prs, pool)
+        assert not any("rerun" in w for w in gh.writes), pool
+        assert any("waits for a free pool" in x for x in summary), pool
+
+
+def test_only_the_review_park_refills_and_the_label_stays_for_the_ci_park_must_fire(labels) -> None:
+    prs = [_pr(3073), _pr(3080, labels=(pr_sched.PARKED,)), _pr(3081)]
+    gh = Gh(_heavy_busy_review_parked(ci_park_too=True))
+    summary = _pass2(gh, prs, SEALED)
+    assert [w for w in gh.writes if "rerun" in w] == ["api -X POST repos/o/r/actions/runs/3130/rerun"]
+    assert (3080, False) not in labels and any("1 other parked run(s) wait" in x for x in summary)
+
+
+def test_a_review_pool_that_is_no_scarce_pool_is_refused_must_fire(monkeypatch) -> None:
+    monkeypatch.setenv("CI_KIT_REVIEW_POOL", "home-seald")
+    with pytest.raises(SystemExit) as e:
+        pr_autoupdate.main(["--repo", "o/r", "--scarce-pools", '{"home-sealed": 1}'])
+    assert e.value.code == 2

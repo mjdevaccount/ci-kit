@@ -159,6 +159,26 @@ TIMING only. Nothing is skipped; a parked run is red until re-run. Inputs `scarc
   `<!-- queue:parked-starved sha=... -->`, ntfy's `recent()` when the marker is unreadable), never
   red (v1.35.0: on a busy day every red pass was one standing park).
 
+**A merge train waiting on a pool is the head there** (v1.79.0). The train is no queue member, so
+while it ran the member head -- riding it, its own runs parked -- read "needs nothing" and every
+other PR was admitted and never preempted: a consumer's train `unit tests` (home-heavy, 2 runners)
+sat queued behind six non-head PRs' heavy jobs (2026-11-30 20:13Z). Now the train's queued job on a
+pool parks (admission) and preempts (the pass) every other PR's job there, the member head's
+included, and a parked member head is re-run only once the train's jobs hold their runners (no
+re-run that would only be parked again, burning an attempt). Summary line: `merge train #T waiting
+on <pool>: N min`; a stall reads `merge train #T has waited ...`.
+
+**A parked review refills on its OWN pool's room** (v1.79.0, input `review-pool`). A non-head's
+refill waited until EVERY scarce pool had no queued job. Admission is work-conserving on the heavy
+pool, so it is rarely empty, and the reviews of BEHIND PRs sat parked while the review pool was
+idle: `review gate` pending on each, so `train_kick` counted one candidate ("not woken, 1
+candidate(s), fewer than 2") and the queue landed one PR per head cycle (a consumer, 2026-11-30
+19:36-20:11Z, 7 armed PRs BEHIND). With `review-pool` naming the review gate's scarce pool, a
+review park (`queue wait` / `review deferred`) is re-run when that pool has no queued job and no
+head or train demand; any other parked run of the PR keeps waiting for every pool, and the label
+stays until it has run. Still one non-head refill per pass. A `review-pool` that is no key of
+`scarce-pools` is refused (exit 2): misspelt, it would silently restore the old wait.
+
 The review gate's `queue-priority` admission (`python -m ci_kit.pr_admit`) parks a later PR's full
 review while the head needs the sealed runner; it fails OPEN (a failed look reviews) and never
 parks a 4th attempt. `redclass` reads `review deferred` (a job until v1.35.0, a step of `verdict`
