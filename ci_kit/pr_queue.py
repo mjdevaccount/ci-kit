@@ -38,6 +38,7 @@ counts against `max_in_flight` before it is in flight, so the next PR is not upd
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from ci_kit.redclass import FAIL, QUEUE_STATUS, cancelled_only, red_checks
@@ -45,6 +46,16 @@ from ci_kit.redclass import FAIL, QUEUE_STATUS, cancelled_only, red_checks
 _FAIL = FAIL  # the one set (ci_kit/redclass.py)
 _RUNNING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _STALE_STATES = {"BEHIND", "UNKNOWN"}
+# A comma inside parentheses is part of a check NAME, not a separator: GitHub names a matrix job
+# `pytest (ubuntu-latest, 3.12)`, so a plain split(",") cut it into two names that match nothing.
+_NAME_SEP = re.compile(r",(?![^()]*\))")
+
+
+def check_names(raw: str | None) -> tuple[str, ...]:
+    """Check names from a comma-separated `required-checks` / `train-tests` input. A comma inside
+    `( )` belongs to the name (a matrix job's), so its names are listable as GitHub reports them;
+    blank entries drop. Pure."""
+    return tuple(s.strip() for s in _NAME_SEP.split(str(raw or "")) if s.strip())
 
 
 @dataclass
