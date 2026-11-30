@@ -8,9 +8,15 @@ packages held to one deny-list); every other repository that wanted it would hav
 lives in the kit and the WORDS stay the caller's.
 
 THE DENY FILE HOLDS DIGESTS, NEVER WORDS. A public repository cannot carry the words it refuses,
-so the caller's deny file lists sha256 digests of them (`--digest WORD` prints one), and a finding
-prints the digest prefix, never the word. That is why this is not a gitleaks / semgrep custom rule:
-both take their patterns as plain text in a config file the repository has to commit.
+so the caller's deny file lists sha256 digests of them (`--digest WORD` prints one), and a line
+finding prints the digest prefix, never the word. That is why this is not a gitleaks / semgrep
+custom rule: both take their patterns as plain text in a config file the repository has to commit.
+A NAME finding prints the path -- which spells the word, but that path is already public in the
+tree it names, and the fix is renaming it.
+`--digest` refuses (exit 2) a word no scanned token can ever produce -- a `.`, a space, a leading
+or doubled separator -- because a digest that cannot match is a deny entry that refuses nothing
+while the gate reports OK; it hashes the form the matcher checks (lower-case, `_` read as `-`) and
+says so when that differs from what was typed. `--digest-exact TOKEN` is the case-sensitive twin.
 
 MATCHING (kept from the source test). A word is checked whole, with its `-`/`_` separators
 normalised to `-` and removed, and as every run of up to four of its `-`/`_`/camelCase/digit pieces,
@@ -19,13 +25,17 @@ two-word name listed as `foo-bar` hits `foo_bar`, `FooBar` and `x_foo_bar`; the 
 no boundary to find, so list it as well.
 `denied_exact` digests are matched case-SENSITIVELY on the whole token and its pieces (a word that
 is ordinary English in lower case). Also refused, always: an email address outside the RFC 2606 /
-6761 reserved TLDs, and an IPv4 address outside loopback and the RFC 5737 documentation ranges --
-printed by kind only, so the log does not carry the address either. File NAMES are checked too.
+6761 reserved names (`.example` `.invalid` `.test` `.localhost`, and example.com/.net/.org) --
+an scp-style remote `user@host:path` too, named as one, since it names a host and a repository --
+and an IPv4 address outside loopback, the RFC 5737 documentation ranges and the 255.x netmasks,
+printed by kind only, so the log does not carry the address either. File NAMES are checked too,
+relative to the `--path` that found them (the caller's layout above it is not the package's).
 
 GRANTS. `own_subject` maps a digest to the path prefixes where that word is the package's own
 subject (the vendor API it adapts); everywhere else it is still refused. A grant whose word is not
 on `denied` is a broken deny file (exit 2); a grant no scanned file under its prefix still uses is
-a finding -- the grant list only shrinks.
+a finding -- the grant list only shrinks. A grant of `.` (or `/`, `./`) is exit 2: a whole-repo grant
+is the word off the list, not a grant.
 
 DENY FILE (JSON; keys starting `_` are comments):
 
@@ -33,13 +43,18 @@ DENY FILE (JSON; keys starting `_` are comments):
    "denied_exact": ["<sha256 of a case-sensitive token>", ...],
    "own_subject": {"<sha256 from denied>": ["path/prefix", ...]}}
 
-Every tracked file under each `--path` is read; each path must yield at least one text file. A file
+Every tracked regular file under each `--path` is read (a symlink or gitlink is judged by NAME
+only -- its target is another tracked file or another repository); each path must yield at least
+one text file of its own. A file
 that is not UTF-8 is exit 2 unless its suffix is declared binary (the hidden-Unicode gate's list
 plus `--binary-suffix`). Exit 0 clean, 1 findings, 2 could not look (bad deny file, a path with
-nothing to read, an unreadable file, git failed).
+nothing to read, an unreadable file, git failed, or a mode flag -- `--selftest`, `--digest` --
+mixed with `--deny`/`--path`, which would exit 0 without ruling the tree). With
+`CI_KIT_CONSUMER_WORDS_RECEIPT` set, a finished scan writes `read=N findings=N` there; the reusable
+workflow requires it, so an exit 0 that never scanned (`-h` in args) is red.
 
   ci-consumer-words --deny FILE --path DIR [--path DIR ...] [--root DIR] [--binary-suffix .EXT]
-  ci-consumer-words --digest WORD [--digest WORD ...]
+  ci-consumer-words --digest WORD [--digest WORD ...] [--digest-exact TOKEN ...]
   ci-consumer-words --selftest
 """
 
@@ -51,6 +66,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -68,10 +84,13 @@ _PIECE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
 _IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _RESERVED_TLDS = (".example", ".invalid", ".test", ".localhost")
+_RESERVED_DOMAINS = ("example.com", "example.net", "example.org")   # RFC 2606 sec 3
 _DOC_NETS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "0.0.0.0/32", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"))
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"denied", "denied_exact", "own_subject"}
+_EXACT_WORD = re.compile(r"[A-Za-z0-9]+")
+RECEIPT_ENV = "CI_KIT_CONSUMER_WORDS_RECEIPT"
 _MAX_RUN = 4
 
 
@@ -88,6 +107,24 @@ def candidates(raw: str) -> set[str]:
         for j in range(i + 1, min(len(pieces), i + _MAX_RUN) + 1):
             out |= {"-".join(pieces[i:j]), "".join(pieces[i:j])}
     return out
+
+
+def digest_of(word: str, *, exact: bool = False) -> tuple[str, str]:
+    """(sha256, the form it is OF) for a deny-file entry -- or ValueError when no scanned token can
+    ever produce WORD, because a digest that cannot match is a deny entry that refuses nothing while
+    the gate reports OK. `denied` is matched lower-cased with `-`/`_` read as `-`, so that is the
+    form hashed; `denied_exact` is one case-sensitive run of letters and digits."""
+    if exact:
+        if not _EXACT_WORD.fullmatch(word):
+            raise ValueError("an exact token is letters and digits only -- a separator splits it, so "
+                             "its digest could never match; list each piece")
+        return sha(word), word
+    if not _RAW.fullmatch(word):
+        raise ValueError("holds a character outside A-Z a-z 0-9 and inner -/_ -- a scanned token never "
+                         "contains one, so its digest could never match; list the pieces either side")
+    form = re.sub(r"[-_]", "-", word.lower())
+    assert form in candidates(form)
+    return sha(form), form
 
 
 @dataclasses.dataclass(frozen=True)
@@ -114,20 +151,31 @@ def address_hits(text: str) -> set[str]:
     found: set[str] = set()
     for m in _EMAIL.finditer(text):
         dom = m.group(1).lower()
-        if not dom.endswith(_RESERVED_TLDS):
-            found.add(f"email address (domain sha256:{sha(dom)[:12]})")
+        if dom.endswith(_RESERVED_TLDS) or any(dom == d or dom.endswith("." + d) for d in _RESERVED_DOMAINS):
+            continue
+        # `git@host:owner/repo` is an scp-style remote, not a mailbox -- still refused (it names a
+        # host and a repository), but called what it is
+        kind = "scp-style remote" if text[m.end():m.end() + 1] == ":" else "email address"
+        found.add(f"{kind} (domain sha256:{sha(dom)[:12]})")
     for ip in _IPV4.findall(text):
         try:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             continue
-        if not any(addr in net for net in _DOC_NETS):
+        if not any(addr in net for net in _DOC_NETS) and not _netmask(addr):
             found.add("IPv4 address outside loopback and the documentation ranges")
     return found
 
 
+def _netmask(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """255.x.x.x with contiguous one bits (255.255.255.0) is a mask, not a host."""
+    n = int(addr)
+    inv = ~n & 0xFFFFFFFF
+    return n >> 24 == 0xFF and inv & (inv + 1) == 0
+
+
 def _granted(rel: str, prefixes: Sequence[str]) -> bool:
-    return any(p == "." or rel == p or rel.startswith(p + "/") for p in prefixes)
+    return any(rel == p or rel.startswith(p + "/") for p in prefixes)
 
 
 def _broken(path: pathlib.Path, why: str) -> SystemExit:
@@ -161,12 +209,17 @@ def load_deny(path: pathlib.Path) -> Deny:
         raise _broken(path, "`own_subject` must map a digest to a path prefix or a list of them")
     grants: dict[str, tuple[str, ...]] = {}
     for digest, where in raw.items():
+        if not _HEX64.fullmatch(digest):
+            raise _broken(path, "an own_subject key is not a lower-case sha256 hex digest")
         if digest not in denied:
             raise _broken(path, f"own_subject grant sha256:{digest[:12]} is not on `denied` (stale grant)")
         where = [where] if isinstance(where, str) else where
         if not isinstance(where, list) or not where or not all(isinstance(w, str) and w.strip() for w in where):
             raise _broken(path, f"own_subject sha256:{digest[:12]} needs one or more non-empty path prefixes")
         grants[digest] = tuple(site_lint.norm_dir(w) for w in where)
+        if "." in grants[digest]:
+            raise _broken(path, f"own_subject sha256:{digest[:12]} grants the whole repository "
+                                f"(`.`, `/` or `./`) -- that is not a grant, it is the word off the list")
     return Deny(denied, exact, grants)
 
 
@@ -189,15 +242,15 @@ def _judge(rel: str, where: str, text: str, deny: Deny, used: set[tuple[str, str
 
 
 def scan(root: pathlib.Path, deny: Deny, paths: Sequence[str], binary: frozenset[str]) -> Scan:
-    out, used, seen = Scan(), set(), set()
+    out, used, seen, texts = Scan(), set(), set(), set()
     for d in paths:
         read = 0
         for rel in discover.tracked((d,), suffix="", root=root):
             if rel in seen:
-                read += 1
+                read += rel in texts
                 continue
             seen.add(rel)
-            _judge(rel, "name", rel, deny, used, out)
+            _judge(rel, "name", rel if d == "." else rel[len(d) + 1:], deny, used, out)
             p = root / rel
             if p.is_symlink() or p.is_dir():
                 continue
@@ -208,6 +261,7 @@ def scan(root: pathlib.Path, deny: Deny, paths: Sequence[str], binary: frozenset
             if text is None:
                 continue
             read += 1
+            texts.add(rel)
             out.text += 1
             for ln, line in enumerate(text.split("\n"), start=1):
                 _judge(rel, str(ln), line, deny, used, out)
@@ -239,10 +293,13 @@ def _report(found: Sequence[str], seen: Scan) -> None:
         print(f"CONSUMER {f}")
     if found:
         print(f"{GATE}: {len(found)} finding(s). A package names no consumer: use a generic word, an "
-              f"RFC 2606 domain, a documentation-range address -- or, for the package's own subject, "
+              f"RFC 2606 domain (example.com, *.example, *.test), an RFC 5737 address -- or, for the package's own subject, "
               f"an own_subject grant in the deny file.")
     else:
         print(f"{GATE}: OK -- {seen.text} tracked text file(s) clean ({seen.binary} binary)")
+    receipt = os.environ.get(RECEIPT_ENV)
+    if receipt:
+        pathlib.Path(receipt).write_text(f"read={seen.text} findings={len(found)}\n", encoding="utf-8")
 
 
 def _gate(argv: Sequence[str], root: pathlib.Path | None, deny: pathlib.Path | None, paths: Sequence[str],
@@ -287,8 +344,44 @@ def _predicate_fails() -> list[str]:
         fails.append(f"MISSED a real email or private address: {address_hits(mail + ' ' + ip)}")
     if "corp.io" in " ".join(address_hits(mail)):
         fails.append("an email finding printed the domain it refuses")
-    if address_hits("ops@vendor.example u:pw@db:5432 127.0.0.1 192.0.2.7 300.1.1.1 1.2.3.4.5"):
-        fails.append("FALSE POSITIVE on a reserved domain or documentation address")
+    if address_hits("ops@vendor.example u:pw@db:5432 127.0.0.1 192.0.2.7 300.1.1.1 1.2.3.4.5 "
+                    "a@example.com b@mail.example.org mask 255.255.255.0 255.255.0.0"):
+        fails.append("FALSE POSITIVE on a reserved domain, documentation address or netmask")
+    if address_hits("255.255.1.0 255.0.255.0") != {"IPv4 address outside loopback and the documentation ranges"}:
+        fails.append("a non-contiguous 255.x address passed as a netmask")
+    if not any(h.startswith("scp-style remote") for h in address_hits("git" + "@" + "corp.io:o/r.git")):
+        fails.append("an scp-style remote was not refused as one")
+    fails += _digest_fails()
+    return fails
+
+
+def _digest_fails() -> list[str]:
+    """--digest must only hand out a digest the gate can MATCH: every accepted shape round-trips
+    through word_hits on its own spelling, and every shape no token can produce is refused."""
+    fails: list[str] = []
+    for word in ("zebra", "Zebra", "ZEBRA", "zebra_crossing", "Alpha-Beta", "x9", "ab_cd-ef"):
+        d, _ = digest_of(word)
+        camel = "".join(x.title() for x in re.split(r"[-_]", word))   # one entry holds every spelling
+        for text in (f"use {word} here", f"use {word.lower()} here", f"use {word.replace('_', '-')} here",
+                     f"use {word.replace('-', '_')} here", f"a {camel}Client"):
+            if word_hits(text, Deny(frozenset({d}))) != {d}:
+                fails.append(f"--digest {word!r} printed a digest {text!r} never matches")
+    for tok in ("QZX", "FooBar", "v2"):
+        d, _ = digest_of(tok, exact=True)
+        if word_hits(f"a {tok} b", Deny(frozenset(), frozenset({d}))) != {d}:
+            fails.append(f"--digest-exact {tok!r} printed a digest its own spelling never matches")
+    for word in ("corp.io", "a b", "-x", "x-", "x__y", "caf\u00e9", "", "a/b"):
+        try:
+            digest_of(word)
+            fails.append(f"--digest ACCEPTED {word!r}, which no scanned token can produce")
+        except ValueError:
+            pass
+    for tok in ("Q-Z", "Q_Z", "Q.Z", ""):
+        try:
+            digest_of(tok, exact=True)
+            fails.append(f"--digest-exact ACCEPTED {tok!r}, which a separator always splits")
+        except ValueError:
+            pass
     return fails
 
 
@@ -320,10 +413,19 @@ def _repo_fails(tmp: pathlib.Path) -> list[str]:
         "grant-unused": ({"pkg/adapters/z.py": "x\n"}, ["pkg"], 1, "-> pkg/adapters: no scanned file"),
         "stale-grant": ({"pkg/a.py": "x\n"}, ["pkg"], 2, "stale grant"),
         "empty-deny": ({"pkg/a.py": "x\n"}, ["pkg"], 2, "refuses nothing"),
+        # the caller's own layout ABOVE --path is not the package's name
+        "name-above-path": ({"zebra/pkg/a.py": "x\n"}, ["zebra/pkg"], 0, "clean"),
+        # a nested --path that holds only binaries read nothing, whatever its parent read
+        "blind-nested": ({"pkg/a.py": "x\n", "pkg/sub/logo.png": b"\x89PNG\x00\xff"}, ["pkg", "pkg/sub"], 2,
+                         "--path pkg/sub holds no"),
+        "grant-root": ({"pkg/a.py": "zebra\n"}, ["pkg"], 2, "grants the whole repository"),
+        "grant-bad-key": ({"pkg/a.py": "x\n"}, ["pkg"], 2, "not a lower-case sha256"),
     }
     denies = {"granted": grant, "grant-elsewhere": grant, "grant-unused": grant,
               "stale-grant": json.dumps({"denied": [sha("x")], "own_subject": {zw: "pkg"}}),
-              "empty-deny": json.dumps({"denied": []})}
+              "empty-deny": json.dumps({"denied": []}),
+              "grant-root": json.dumps({"denied": [zw], "own_subject": {zw: "./"}}),
+              "grant-bad-key": json.dumps({"denied": [zw], "own_subject": {"Q" * 64: "pkg"}})}
     fails: list[str] = []
     for name, (files, paths, want, needle) in cases.items():
         root = tmp / name
@@ -334,9 +436,11 @@ def _repo_fails(tmp: pathlib.Path) -> list[str]:
         subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
         subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
         rc, out = _run_quiet(root, paths)
+        if name == "grant-bad-key" and "Q" * 12 in out:
+            fails.append("grant-bad-key: printed the malformed key")
         if rc != want or needle not in out:
             fails.append(f"{name}: exit {rc} (want {want}), output lacks {needle!r}: {out.strip()[:300]}")
-        if name != "name" and "zebra" in out.lower():  # a NAME hit prints its path
+        if name not in ("name", "name-above-path") and "zebra" in out.lower():  # a NAME hit prints its path
             fails.append(f"{name}: the output spelled the denied word: {out.strip()[:300]}")
     return fails
 
@@ -364,12 +468,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--binary-suffix", type=hu._suffix, action="append", default=[], metavar=".EXT",
                     help="one more suffix to skip unread when its bytes are not UTF-8")
     ap.add_argument("--digest", action="append", default=[], metavar="WORD",
-                    help="print the deny-file digest of WORD (lower-case it for `denied`) and exit")
+                    help="print the `denied` digest of WORD (of its lower-case, `-`-joined form) and exit")
+    ap.add_argument("--digest-exact", action="append", default=[], metavar="TOKEN",
+                    help="print the case-sensitive `denied_exact` digest of TOKEN and exit")
     ap.add_argument("--selftest", action="store_true", help="prove the gate fires and stays quiet")
     args = ap.parse_args(argv)
-    if args.digest:
-        for word in args.digest:
-            print(sha(word))
+    modes = [f for f, on in (("--digest", args.digest), ("--digest-exact", args.digest_exact),
+                             ("--selftest", args.selftest)) if on]
+    if modes and (args.deny is not None or args.path) or len(modes) > 1:
+        print(f"{GATE}: {' + '.join(modes)} with {'--deny/--path' if len(modes) == 1 else 'each other'} "
+              f"-- a mode flag exits 0 without ruling the tree, so a gate run carrying one would go "
+              f"green unscanned; run each on its own", file=sys.stderr)
+        return 2
+    if args.digest or args.digest_exact:
+        rows = [(w, False) for w in args.digest] + [(w, True) for w in args.digest_exact]
+        out, bad = [], 0
+        for word, exact in rows:
+            try:
+                digest, form = digest_of(word, exact=exact)
+            except ValueError as exc:
+                print(f"{GATE}: --digest{'-exact' if exact else ''} entry {len(out) + bad + 1}: {exc}",
+                      file=sys.stderr)
+                bad += 1
+                continue
+            if form != word:
+                print(f"{GATE}: entry {len(out) + bad + 1} hashed as its matched form (lower-case, `_` "
+                      f"read as `-`); for a case-sensitive token use --digest-exact", file=sys.stderr)
+            out.append(digest)
+        if bad:
+            return 2
+        print("\n".join(out))
         return 0
     flags = ["--selftest"] if args.selftest else []
     paths = [site_lint.norm_dir(p) for p in args.path]

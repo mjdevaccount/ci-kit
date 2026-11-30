@@ -138,3 +138,85 @@ def test_blind_directions_exit_2(new_repo) -> None:
 def test_digest_mode_prints_the_digest(new_repo) -> None:
     res = run_tool("consumer_words", new_repo(), "--digest", WORD)
     assert res.returncode == 0 and res.stdout.strip() == D
+
+
+# ---- reviewer-934 classes: every shape the gate refuses goes RED; every flag that skips the scan is refused
+
+
+@pytest.mark.parametrize("typed", ["Zebra", "ZEBRA", "zebra"])
+def test_digest_of_any_case_round_trips_red(new_repo, typed: str) -> None:
+    """The guard that could not fire: a digest --digest hands out must turn the gate RED on the word."""
+    r0 = new_repo("d")
+    dig = run_tool("consumer_words", r0, "--digest", typed)
+    assert dig.returncode == 0, dig.stderr
+    r = _repo(new_repo, {"pkg/a.py": f"{typed}Client(){NL}"}, {"denied": [dig.stdout.strip()]})
+    assert _run(r).returncode == 1
+
+
+def test_digest_underscore_word_catches_every_spelling(new_repo) -> None:
+    dig = run_tool("consumer_words", new_repo("d"), "--digest", "zebra_crossing")
+    assert dig.returncode == 0 and "hashed as its matched form" in dig.stderr
+    body = NL.join(("zebra-crossing", "ZebraCrossing", "zebra_crossing")) + NL
+    res = _run(_repo(new_repo, {"pkg/a.py": body}, {"denied": [dig.stdout.strip()]}))
+    assert res.returncode == 1 and all(f"pkg/a.py:{n}: word" in res.stdout for n in (1, 2, 3)), res.stdout
+
+
+@pytest.mark.parametrize("word", ["corp.io", "a b", "-x", "x__y", "café", "a/b"])
+def test_digest_refuses_a_word_no_token_can_produce(new_repo, word: str) -> None:
+    res = run_tool("consumer_words", new_repo("d"), f"--digest={word}", "--digest", WORD)
+    assert res.returncode == 2 and "could never match" in res.stderr and not res.stdout.strip(), res.stdout
+
+
+@pytest.mark.parametrize("tok", ["Q-Z", "Q.Z"])
+def test_digest_exact_refuses_a_split_token(new_repo, tok: str) -> None:
+    res = run_tool("consumer_words", new_repo("d"), "--digest-exact", tok)
+    assert res.returncode == 2 and "could never match" in res.stderr
+
+
+@pytest.mark.parametrize("mode", [["--selftest"], ["--digest", WORD], ["--digest-exact", "QZX"]])
+def test_mode_flag_mixed_with_a_scan_is_refused(new_repo, mode: list[str]) -> None:
+    """A reusable's args carrying a mode flag would exit 0 without ruling the tree."""
+    r = _repo(new_repo, {"pkg/a.py": WORD + NL}, {"denied": [D]})
+    res = run_tool("consumer_words", r, "--deny", "ci/deny.json", "--path", "pkg", *mode)
+    assert res.returncode == 2 and "green unscanned" in res.stderr, res.stdout + res.stderr
+
+
+def test_receipt_written_only_by_a_finished_scan(new_repo, monkeypatch, tmp_path: Path) -> None:
+    receipt = tmp_path / "r.txt"
+    monkeypatch.setenv(cw.RECEIPT_ENV, str(receipt))
+    r = _repo(new_repo, {"pkg/a.py": "x" + NL}, {"denied": [D]})
+    assert _run(r).returncode == 0 and receipt.read_text(encoding="utf-8") == "read=1 findings=0\n"
+    receipt.unlink()
+    assert run_tool("consumer_words", r, "-h").returncode == 0 and not receipt.exists()
+
+
+def test_name_is_judged_below_its_path(new_repo) -> None:
+    res = _run(_repo(new_repo, {"zebra/pkg/a.py": "x" + NL}, {"denied": [D]}), "zebra/pkg")
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_nested_path_of_binaries_only_is_blind(new_repo) -> None:
+    r = _repo(new_repo, {"pkg/a.py": "x" + NL, "pkg/sub/logo.png": b"\x89PNG\x00\xff"}, {"denied": [D]})
+    for order in (("pkg", "pkg/sub"), ("pkg/sub", "pkg")):
+        res = _run(r, *order)
+        assert res.returncode == 2 and "--path pkg/sub holds no" in res.stderr, (order, res.stderr)
+
+
+@pytest.mark.parametrize("prefix", [".", "/", "./"])
+def test_whole_repo_grant_is_refused(new_repo, prefix: str) -> None:
+    res = _run(_repo(new_repo, {"pkg/a.py": WORD + NL}, {"denied": [D], "own_subject": {D: prefix}}))
+    assert res.returncode == 2 and "grants the whole repository" in res.stderr
+
+
+def test_malformed_grant_key_is_not_printed(new_repo) -> None:
+    bad = "NOT-A-DIGEST-" + "q" * 20
+    res = _run(_repo(new_repo, {"pkg/a.py": "x" + NL}, {"denied": [D], "own_subject": {bad: "pkg"}}))
+    assert res.returncode == 2 and "not a lower-case sha256" in res.stderr and bad[:12] not in res.stderr
+
+
+def test_reserved_domains_netmasks_and_scp_remotes(new_repo) -> None:
+    ok = "a@example.com b@mail.example.org mask 255.255.255.0" + NL
+    assert _run(_repo(new_repo, {"pkg/a.md": ok}, {"denied": [D]})).returncode == 0
+    remote = "git" + "@" + "corp.io:o/r.git" + NL
+    res = _run(_repo(lambda: new_repo("r2"), {"pkg/a.md": remote}, {"denied": [D]}))
+    assert res.returncode == 1 and "pkg/a.md:1: scp-style remote" in res.stdout and "corp.io" not in res.stdout
