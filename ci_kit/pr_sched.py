@@ -527,6 +527,27 @@ def _park(repo: str, preempt: list[tuple[pr_queue.Job, str]], write: Gh, summary
     return errors
 
 
+def _wait_turn(repo: str, p: dict, runs: list[dict], r: Refill, beyond: list[str], first: bool,
+               read: Gh, write: Gh, summary: list[str]) -> int:
+    """A non-head with no room this pass. A `reparkable` review run is re-run whole now (it waits
+    pending); otherwise it waits for a free pool, and only the NEXT in line (`first`) can starve.
+    Returns the errors."""
+    n = int(p["number"])
+    if parks := [x for x in runs if reparkable(x)]:
+        return _repark(repo, n, parks, read, write, summary)
+    since = min((_ts(x.get("updated_at")) or r.now) for x in runs)
+    line = f"#{n}: parked ({len(runs)} run(s)) {(r.now - since) / 60:.0f} min, waits for a free pool" + (
+        f" (red outside its parked run(s): {', '.join(beyond[:3])} -- refills after every PR that can land)"
+        if beyond else "")
+    err = 0
+    if first and r.now - since > r.starve_s:
+        print(f"::warning::parked-pr-starved {line}")
+        said, err = _starved(repo, p, line, write, r.comments)
+        line = f"PARKED STARVED: {line}; {said}"
+    summary.append(line)
+    return err
+
+
 def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, write: Gh,
             summary: list[str], behind: Callable[[dict], bool]) -> int:
     """Re-run parked work: the head's now, one non-head's when the pools have room. Never strands:
@@ -574,22 +595,8 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
             summary.append(f"#{n}: head, parked and behind main -> the queue's update is its fresh run")
             continue
         if not is_head and (refilled or not r.room):
-            if parks := [x for x in runs if reparkable(x)]:
-                errors += _repark(repo, n, parks, read, write, summary)
-                first = False  # it is the next in line: the ones behind it still wait for it
-                continue
-            since = min((_ts(x.get("updated_at")) or r.now) for x in runs)
-            line = f"#{n}: parked ({len(runs)} run(s)) {(r.now - since) / 60:.0f} min, waits for a free pool" + (
-                f" (red outside its parked run(s): {', '.join(beyond[n][:3])} -- refills after every PR that can land)"
-                if beyond.get(n) else "")
-            # only the NEXT in line can starve: the ones behind it wait for it, which is queue order
-            if first and r.now - since > r.starve_s:
-                print(f"::warning::parked-pr-starved {line}")
-                said, err = _starved(repo, p, line, write, r.comments)
-                errors += err
-                line = f"PARKED STARVED: {line}; {said}"
-            first = False
-            summary.append(line)
+            errors += _wait_turn(repo, p, runs, r, beyond.get(n) or [], first, read, write, summary)
+            first = False  # it is the next in line: the ones behind it wait for it, which is queue order
             continue
         # no budget needed here: admission and preemption stop parking a run at its MAX_ATTEMPT-th
         # attempt, so a re-run is the last one that can be parked
