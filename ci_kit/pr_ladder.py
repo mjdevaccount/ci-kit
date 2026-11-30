@@ -51,6 +51,15 @@ honest decline carries; nothing said they were one fault. One search lists the P
 dispatch (no retry loop against a broken runner) and does NOT count toward `heal-claude-per-pr`:
 the next head, on a runner that works, still gets tier 3.
 
+A HEAL'S RED BELONGS TO THE PR IT HEALS (v1.74.1). The heal jobs run INSIDE the pass that found
+the work, and GitHub shows a run's checks on the PR whose event started it: a consumer's 2026-11-30
+pass started by #3374's `pull_request_target` healed #3373, tier 3 could not start, and #3374 --
+untouched -- wore a red `heal (3373, ...) / report (tier 4)`. A failed or cannot-start outcome is
+still red when the run belongs to the healed PR (or to no PR: a push or schedule pass). On a
+BYSTANDER's run (`CI_KIT_EVENT_PR` set and not this PR) it is a `::warning::` and exit 0, but ONLY
+once its alarm is delivered -- the page published now or already PUBLISHED at this head, and the `healed`
+record written on the healed PR. An undelivered page keeps the red wherever it lands (`bystander_rc`).
+
 WATCHED: a dispatch with no `healed` record at its head after `stale-minutes` (the heal job never
 ran, was cancelled, or died before its report) is paged by the next pass that sees the PR still red
 or conflicting -- the pass is the scheduled watcher (a consumer runs it every 15 min), and a dark
@@ -78,6 +87,10 @@ ATTEMPT = "<!-- smart-merge:attempt head={head} tier=claude run={run} -->"
 _ATTEMPT = re.compile(r"<!-- smart-merge:attempt head=([0-9a-f]{40}) tier=claude run=([0-9]+) -->")
 _HEALED = re.compile(r"<!-- smart-merge:healed head=([0-9a-f]{40}) tier=([a-z0-9-]+) result=([a-z-]+) -->")
 _PAGED = re.compile(r"<!-- smart-merge:paged head=([0-9a-f]{40}) why=([a-z-]+) -->")
+# PAGED is the once-per-head budget, written whether or not the push got through; DELIVERED rides
+# with it only when ntfy said published -- what a re-run may count as "already delivered".
+DELIVERED = "<!-- smart-merge:page-delivered head={head} -->"
+_DELIVERED = re.compile(r"<!-- smart-merge:page-delivered head=([0-9a-f]{40}) -->")
 RENOVATE = ("renovate", "renovate[bot]", "app/renovate")
 MAJOR_TITLE = re.compile(r"\bto v?\d+(\.x)?\s*(\(|$)", re.I)
 DB_LABEL = "dba"
@@ -299,7 +312,9 @@ def dispatch(repo: str, cands: list[Candidate], cfg: Config, comments: Comments,
             title, text = page_text(repo, c.pr, c.checks, why)
             said = page(title, text, str(c.pr.get("url") or ""))
             r = write("pr", "comment", str(n), "-R", repo, "--body-file", "-",
-                      input_text=f"{PAGED.format(head=head, why=action)}\n**heal ladder**: paged -- {why} ({said}).")
+                      input_text=f"{PAGED.format(head=head, why=action)}"
+                                 f"{DELIVERED.format(head=head) if said.startswith('published') else ''}"
+                                 f"\n**heal ladder**: paged -- {why} ({said}).")
             errors += 1 if r.returncode else 0
             line += f"; page {said}"
             if action == "stale" and not any(h == head and m == "rebase" for h, m, *_ in marks(bodies, _HEAL)):
@@ -441,25 +456,55 @@ def outcome(go: bool, plan_why: str, regen: str, regen_why: str, fix: str, fix_w
 
 
 def report(repo: str, n: int, head: str, o: tuple[str, str, str, bool], checks: str, url: str, run_url: str,
-           write: Write, comments: Comments, page: Callable[[str, str, str], str]) -> int:
+           write: Write, comments: Comments, page: Callable[[str, str, str], str],
+           delivered: list[bool] | None = None) -> int:
+    """Post the `healed` record (and page once per head). Returns the errors. `delivered`, when
+    given, gets ONE bool: was the alarm delivered (no page owed, published now, or already
+    PUBLISHED at this head -- a DELIVERED marker, never the PAGED budget marker alone): what
+    `bystander_rc` needs before it may turn a red into a warning."""
     tier, result, what, should_page = o
+    ok = True
     lines = [HEALED.format(head=head, tier=tier, result=result),
              f"**heal ladder** at `{head[:12]}`: **{result}** (tier {tier}) -- {what}", f"[heal run]({run_url})"]
     errors = 0
     if should_page:
-        if any(h == head for h, _ in marks(comments(repo, n), _PAGED)):
-            lines.append("Already paged at this head.")
+        bodies = comments(repo, n)
+        if any(h == head for h, _ in marks(bodies, _PAGED)):
+            # a re-run: delivered only if that page was PUBLISHED (reviewer 946: the marker alone is
+            # written on a failed push too, so a re-run would turn an undelivered alarm green)
+            ok = any(h == head for (h,) in marks(bodies, _DELIVERED))
+            lines.append("Already paged at this head." if ok else
+                         "Already paged at this head, but that page was NOT delivered (no re-page: once per head).")
         else:
             title, body = page_text(repo, {"number": n, "title": ""}, checks, what, result)
             said = page(title, body, url)
-            lines.insert(1, PAGED.format(head=head, why=result))
+            ok = said.startswith("published")
+            lines.insert(1, PAGED.format(head=head, why=result) + (DELIVERED.format(head=head) if ok else ""))
             lines.append(f"Paged: {said}.")
     r = write("pr", "comment", str(n), "-R", repo, "--body-file", "-", input_text="\n".join(lines))
     if r.returncode:
         errors += 1
         print(f"::error::#{n}: the heal record comment failed: {(r.stderr or '').strip()[:300]}")
     print("\n".join(lines))
+    if delivered is not None:
+        delivered.append(ok)  # a failed record is already an error (returned above)
     return errors
+
+
+EVENT_PR_ENV = "CI_KIT_EVENT_PR"  # the PR whose event started this run ('' = a push / schedule / dispatch)
+
+
+def bystander_rc(result: str, n: int, event_pr: str, delivered: bool) -> int:
+    """The report job's exit for an outcome that reported cleanly. Red (1) for a failed or
+    cannot-start ladder, EXCEPT on a bystander's run with the alarm delivered (module docstring). Pure."""
+    if result not in ("failed", CANNOT_START):
+        return 0
+    ev = (event_pr or "").strip()
+    if ev and ev != str(n) and delivered:
+        print(f"::warning::heal of #{n}: {result} -- paged and recorded on #{n}; this run belongs to #{ev}'s "
+              f"event, so its check reports green there (a heal's red belongs to the PR it heals)")
+        return 0
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -504,8 +549,10 @@ def main(argv: list[str] | None = None) -> int:
     o = outcome(args.go == "true", args.plan_why, args.regen, args.regen_why, fix, fix_why, args.push,
                 args.push_why, args.claude == "true")
     output(result=o[1], tier=o[0])
-    return 1 if report(args.repo, args.pr, args.head, o, args.checks, args.url, args.run_url, write, comments_of, page) \
-        or o[1] in ("failed", CANNOT_START) else 0
+    delivered: list[bool] = []
+    if report(args.repo, args.pr, args.head, o, args.checks, args.url, args.run_url, write, comments_of, page, delivered):
+        return 1
+    return bystander_rc(o[1], args.pr, os.environ.get(EVENT_PR_ENV, ""), all(delivered))
 
 
 if __name__ == "__main__":
