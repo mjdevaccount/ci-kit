@@ -12,7 +12,7 @@ Per pass of pr-autoupdate (every push to main, every last required check, the ca
     head the updater and the scheduler use: the lowest-numbered armed same-repo non-draft PR into
     the default branch that CAN land -- not DIRTY, no required check red (failing or cancelled),
     except a parked or machinery red BEHIND main, whose fresh run is the queue's next update, and a
-    parked PR whose reds are all the queue's own cancels (v1.69.0), which the scheduler re-runs. A
+    parked PR whose reds are all the queue's own cancels (v1.70.0), which the scheduler re-runs. A
     red or conflicting PR as the head would freeze every merge into main until a human fixed it;
     skipped, it is the head again the moment its fix (or re-run) leaves it running or green, and
     whatever PR held success then goes back to pending;

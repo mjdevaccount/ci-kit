@@ -243,7 +243,7 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
         name), unless the PR is `eligible` (parked or machinery-red) AND behind main: then the
         queue's own update is its fresh run. Current with main, a re-run is owed that this token
         may not be able to make (no Actions write), so it is skipped until that run is going --
-        UNLESS it is `parked` and every red is CANCELLED (`only_cancelled`, v1.69.0): the queue
+        UNLESS it is `parked` and every red is CANCELLED (`only_cancelled`, v1.70.0): the queue
         cancelled it, and the scheduler re-runs the head's parked runs the pass it becomes head
         (pr_sched._refill; a refused re-run is a red pass, never silent). Skipped, a CURRENT
         parked PR waited for main to move (trade-data #3366/#3367, 2026-11-30 04:16Z: up to date,

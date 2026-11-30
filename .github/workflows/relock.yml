@@ -201,7 +201,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         if: steps.prepare.outputs.uv == 'true'
         with:
-          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.69.0)
+          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           python-version: ${{ inputs.python-version }}
       - uses: actions/setup-node@v7
         if: steps.prepare.outputs.node == 'true'

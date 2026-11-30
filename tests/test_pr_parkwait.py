@@ -1,4 +1,4 @@
-"""A parked review WAITS PENDING (v1.69.0) and is resumed in turn -- must fire, both directions.
+"""A parked review WAITS PENDING (v1.70.0) and is resumed in turn -- must fire, both directions.
 
 ci_kit/pr_parkwait.py reads a run waiting in `queue wait` and resumes it (cancel -> ended -> WHOLE
 re-run); ci_kit/pr_sched.py finds it as parked work, and neither `review_settled` nor

@@ -513,7 +513,7 @@ jobs:
 | `git-ssh-repos` | string | `''` | PRIVATE GitHub repos (`owner/name`, space- or newline-separated) the caller's `install` fetches by https URL; with the `git-ssh-key` secret they are routed to ssh for the Install step only (ci_kit/git_ssh.sh). |
 | `train-workflow` | string | `merge-train.yml` | the caller's merge-train workflow file: a `train/` PR passes only if its composition record names a run of THIS workflow that opened it (ci_kit/merge_train/github.composed) |
 | `queue-priority` | boolean | `false` | the PR scheduler's admission (v1.29.0, ci_kit/pr_sched.py): a full review of a PR numbered after the queue head is PARKED while the head needs the sealed pool, and re-run by pr-autoupdate (pass its `scarce-pools`). |
-| `queue-wait-label` | string | `ci-kit-queue-wait` | a parked review WAITS PENDING in job `queue wait` on `[self-hosted, <label>]`, a label no runner may serve (v1.69.0); '' = the old red park at `review deferred`. Never register a runner with it: a runner that takes the job fails it. |
+| `queue-wait-label` | string | `ci-kit-queue-wait` | a parked review WAITS PENDING in job `queue wait` on `[self-hosted, <label>]`, a label no runner may serve (v1.70.0); '' = the old red park at `review deferred`. Never register a runner with it: a runner that takes the job fails it. |
 | `secure-runner` | string | `''` | the secure pool's runs-on, a JSON label list ('' = the CI_SECURE_RUNNER switch, else hosted) -- docs/pr-ops/push-token.md |
 | `sealed-runner` | string | `''` | the sealed pool's runs-on, a JSON label list ('' = the CI_SEALED_RUNNER switch, else hosted) -- docs/pr-ops/push-token.md |
 

@@ -1,7 +1,7 @@
-"""A PARKED REVIEW THAT WAITS PENDING (v1.69.0): read it, and resume it when its turn comes.
+"""A PARKED REVIEW THAT WAITS PENDING (v1.70.0): read it, and resume it when its turn comes.
 
 Until v1.68.0 a parked review ended its run red (`review deferred`), so every PR behind the queue
-head showed failed checks and read as broken. Since v1.69.0 the review gate parks into job
+head showed failed checks and read as broken. Since v1.70.0 the review gate parks into job
 `queue wait`, whose runs-on names a self-hosted label no runner serves: the job stays QUEUED, the
 run stays active, and `verdict` + the caller's required `review gate` are not created -- pending,
 never green (the WHY and the GitHub measurements: the `wait` job in review-gate.yml).

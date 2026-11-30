@@ -1,4 +1,4 @@
-"""Every setup-uv step downloads uv from GitHub Releases, never the Astral mirror (v1.69.0).
+"""Every setup-uv step downloads uv from GitHub Releases, never the Astral mirror (v1.70.0).
 
 THE CASE: a consumer's pr-autoupdate pass 46349660068 (2026-11-30 03:52:58Z) hung 6 min in setup-uv
 on `releases.astral.sh` until its request timeout, then the retry straight from GitHub took 26 s.

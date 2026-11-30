@@ -127,7 +127,7 @@ wait` and the caller's pr-autoupdate re-runs it at its turn
 ([pr-ops/autoupdate.md](pr-ops/autoupdate.md#the-pr-scheduler)). ORDER AND TIMING ONLY: every PR is
 still reviewed in full, or carried, at its merging head.
 
-**A park is pending, not red** (v1.69.0). Until v1.68.0 a park ended its run red at `review
+**A park is pending, not red** (v1.70.0). Until v1.68.0 a park ended its run red at `review
 deferred`, so every PR behind the head showed `reviewer / verdict` and `review gate` FAILED and the
 queue read as broken. Now the park runs job `queue wait` with `runs-on: [self-hosted,
 <queue-wait-label>]` (default `ci-kit-queue-wait`), a label no runner serves: the job stays queued,

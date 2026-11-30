@@ -1,4 +1,4 @@
-"""A parked review WAITS PENDING in `queue wait` (v1.69.0) and can never pass -- must fire, both ways.
+"""A parked review WAITS PENDING in `queue wait` (v1.70.0) and can never pass -- must fire, both ways.
 
 THE CASE (trade-data, 2026-11-30 04:00Z): every PR behind the queue head showed `reviewer /
 verdict` and `review gate` FAILED -- the park's own `review deferred` red -- and the operator read

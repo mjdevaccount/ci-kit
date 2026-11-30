@@ -1,7 +1,7 @@
 name: ci-kit
 description: >-
   Run one ci_kit console script (ci-doc-lint, ci-secret-argv-lint, ci-hidden-unicode, ci-consumer-words, ci-pr-autoupdate, ci-pin-drift,
-  ci-manual-lint, ci-guard-selfproof, ci-declared-literal, ci-env-reads, ci-py-env-reads, ci-line-cap, ci-function-clones, ci-blind-parse, ci-quarantine, ci-test-standins, ci-guards-have-tests, ci-untested-modules, ci-http-clients, ci-migration-open-prs, ci-dep-closure, ci-cog, ci-image-pr-filter, ci-dup-code, ci-api-diff, ci-gitleaks, ci-tf-seed, ci-gate-lint, ci-version-tag, ci-green, ci-merge-train, ci-runners, ci-app-audit, ci-pr-token-check, or a SQL gate: ci-sql-casts, ci-pit-reads, ci-decimal-reads,
+  ci-manual-lint, ci-guard-selfproof, ci-declared-literal, ci-env-reads, ci-py-env-reads, ci-unread-fields, ci-line-cap, ci-function-clones, ci-blind-parse, ci-quarantine, ci-test-standins, ci-guards-have-tests, ci-untested-modules, ci-http-clients, ci-migration-open-prs, ci-dep-closure, ci-cog, ci-image-pr-filter, ci-dup-code, ci-api-diff, ci-gitleaks, ci-tf-seed, ci-gate-lint, ci-version-tag, ci-green, ci-merge-train, ci-runners, ci-app-audit, ci-pr-token-check, or a SQL gate: ci-sql-casts, ci-pit-reads, ci-decimal-reads,
   ci-phantom-columns, ci-column-comments, ci-sql-placement)
   against the caller's checkout, installed with uvx from THIS action's own download of ci-kit.
 
@@ -13,7 +13,7 @@ description: >-
 
 inputs:
   tool:
-    description: console script to run (ci-doc-lint | ci-secret-argv-lint | ci-hidden-unicode | ci-consumer-words | ci-pr-autoupdate | ci-pin-drift | ci-manual-lint | ci-guard-selfproof | ci-declared-literal | ci-env-reads | ci-py-env-reads | ci-line-cap | ci-function-clones | ci-blind-parse | ci-quarantine | ci-test-standins | ci-guards-have-tests | ci-untested-modules | ci-http-clients | ci-migration-open-prs | ci-dep-closure | ci-cog | ci-image-pr-filter | ci-dup-code | ci-api-diff | ci-gitleaks | ci-tf-seed | ci-gate-lint | ci-version-tag | ci-green | ci-merge-train | ci-runners | ci-app-audit | ci-pr-token-check | ci-sql-casts | ci-pit-reads | ci-decimal-reads | ci-phantom-columns | ci-column-comments | ci-sql-placement)
+    description: console script to run (ci-doc-lint | ci-secret-argv-lint | ci-hidden-unicode | ci-consumer-words | ci-pr-autoupdate | ci-pin-drift | ci-manual-lint | ci-guard-selfproof | ci-declared-literal | ci-env-reads | ci-py-env-reads | ci-unread-fields | ci-line-cap | ci-function-clones | ci-blind-parse | ci-quarantine | ci-test-standins | ci-guards-have-tests | ci-untested-modules | ci-http-clients | ci-migration-open-prs | ci-dep-closure | ci-cog | ci-image-pr-filter | ci-dup-code | ci-api-diff | ci-gitleaks | ci-tf-seed | ci-gate-lint | ci-version-tag | ci-green | ci-merge-train | ci-runners | ci-app-audit | ci-pr-token-check | ci-sql-casts | ci-pit-reads | ci-decimal-reads | ci-phantom-columns | ci-column-comments | ci-sql-placement)
     required: true
   args:
     description: arguments, word-split by the shell
@@ -31,7 +31,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # GITHUB RELEASES, NOT THE ASTRAL MIRROR (v1.69.0). The mirror (setup-uv's default) hung one
+    # GITHUB RELEASES, NOT THE ASTRAL MIRROR (v1.70.0). The mirror (setup-uv's default) hung one
     # download 6 min to its request timeout -- a consumer's pr-autoupdate pass 46349660068,
     # 2026-11-30 03:52:58-03:58:58Z -- then the retry straight from GitHub took 26 s. That pass is
     # the PR queue's advance: the merged head's successor waited the 6 min. A composite step takes
@@ -56,7 +56,7 @@ runs:
         # the `apps` extra (PyJWT, pyyaml); every
         # other tool is zero-dependency
         case "$TOOL" in
-          ci-doc-lint|ci-secret-argv-lint|ci-hidden-unicode|ci-consumer-words|ci-pr-autoupdate|ci-pin-drift|ci-queue-wait|ci-manual-lint|ci-guard-selfproof|ci-declared-literal|ci-env-reads|ci-py-env-reads|ci-line-cap|ci-function-clones|ci-blind-parse|ci-quarantine|ci-test-standins|ci-guards-have-tests|ci-untested-modules|ci-http-clients|ci-migration-open-prs|ci-dup-code|ci-api-diff|ci-gitleaks|ci-tf-seed|ci-version-tag|ci-green|ci-merge-train|ci-pr-token-check) from="$GITHUB_ACTION_PATH" ;;
+          ci-doc-lint|ci-secret-argv-lint|ci-hidden-unicode|ci-consumer-words|ci-pr-autoupdate|ci-pin-drift|ci-queue-wait|ci-manual-lint|ci-guard-selfproof|ci-declared-literal|ci-env-reads|ci-py-env-reads|ci-unread-fields|ci-line-cap|ci-function-clones|ci-blind-parse|ci-quarantine|ci-test-standins|ci-guards-have-tests|ci-untested-modules|ci-http-clients|ci-migration-open-prs|ci-dup-code|ci-api-diff|ci-gitleaks|ci-tf-seed|ci-version-tag|ci-green|ci-merge-train|ci-pr-token-check) from="$GITHUB_ACTION_PATH" ;;
           ci-sql-casts|ci-pit-reads|ci-decimal-reads|ci-phantom-columns|ci-column-comments|ci-sql-placement)
             from="ci-kit[sql] @ file://$GITHUB_ACTION_PATH" ;;
           ci-gate-lint|ci-image-pr-filter) from="ci-kit[workflow] @ file://$GITHUB_ACTION_PATH" ;;

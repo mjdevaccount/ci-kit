@@ -145,7 +145,7 @@ def pool_jobs(repo: str, read: Gh, capacity: dict[str, int], by_branch: dict[str
 def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     """(the PR's parked runs at its CURRENT head, anything still active there). A parked run is the
     newest run of its workflow at that head and is cancelled, or holds a failed `review deferred`,
-    or (v1.69.0) WAITS in `queue wait` -- active, so `waiting` (pr_parkwait.resume re-runs it). A
+    or (v1.70.0) WAITS in `queue wait` -- active, so `waiting` (pr_parkwait.resume re-runs it). A
     cancelled run that had reached `queue wait` re-runs WHOLE (`deferred`): `decide` must admit again."""
     sha = str(p.get("headRefOid") or "")
     got = _json(read, "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100")
@@ -207,7 +207,7 @@ def review_settled(repo: str, branch: str, read: Gh, sha: str = "") -> bool:
         jobs = run_jobs(repo, int(run["id"]), read)
         names = {_tail(j.get("name")): j for j in jobs}
         if PRE_JOB not in names or pr_parkwait.waiting(jobs):
-            continue  # not the review gate, or a park waiting its turn (v1.69.0): it owes no verdict
+            continue  # not the review gate, or a park waiting its turn (v1.70.0): it owes no verdict
         # since v1.35.0 both are steps of `verdict`: it completed (or was skipped: a carry) = settled
         done = [n for n in (RECORD_JOB, DEFERRED_JOB, VERDICT_JOB) if (names.get(n) or {}).get("status") == "completed"]
         if not done:

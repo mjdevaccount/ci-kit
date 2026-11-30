@@ -201,7 +201,7 @@ def test_the_record_step_records_a_carry_or_a_review_never_a_park() -> None:
 
 
 def test_the_jobs_and_so_the_check_names_are_exactly_four() -> None:
-    # `<caller> / review`, `<caller> / model review`, `<caller> / verdict`, and (a park only, v1.69.0)
+    # `<caller> / review`, `<caller> / model review`, `<caller> / verdict`, and (a park only, v1.70.0)
     # `<caller> / queue wait`; the caller's `review gate` (the REQUIRED check) aggregates the call and
     # is untouched (v1.35.0: two boots fewer)
     jobs = _wf()["jobs"]

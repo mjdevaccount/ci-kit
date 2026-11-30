@@ -52,7 +52,7 @@
 # above is what branch protection lists -- it keeps a pre-existing check name, and `record verdict`
 # (continue-on-error) can never turn it red.
 #
-# THREE JOBS, ONE VERDICT (v1.29.0; five until v1.35.0; a park adds `queue wait`, v1.69.0). `review` (job id `decide`, the SECURE
+# THREE JOBS, ONE VERDICT (v1.29.0; five until v1.35.0; a park adds `queue wait`, v1.70.0). `review` (job id `decide`, the SECURE
 # pool) runs everything that executes no PR code -- train, tier, carry, admission, siblings -- and
 # finishes a carry, a BLIND or a train itself. `model review` (the SEALED pool) runs only for a
 # full review. `verdict` is the in-workflow aggregate: a skipped `model review` passes only when
@@ -60,13 +60,13 @@
 # review) and `record verdict` (the carry record) were jobs of their own until v1.35.0 -- a runner
 # boot each for seconds of shell. A base-only update of a passed PR never waits for the one sealed
 # runner, and since v1.35.0 `decide` finishes that carry itself and `verdict` is skipped (below). Check names (caller job `reviewer`): `reviewer / review`, `reviewer / model review`,
-# `reviewer / queue wait` (a park only, v1.69.0), `reviewer / verdict`, and the caller's own
+# `reviewer / queue wait` (a park only, v1.70.0), `reviewer / verdict`, and the caller's own
 # `review gate` -- the REQUIRED one, unchanged.
 #
 # THE PR QUEUE (`queue-priority`, v1.29.0). The sealed pool is ONE runner. A PR numbered after
 # the queue head (the lowest-numbered armed PR, ci_kit/pr_queue.head) does not start a full
 # review while the head needs that pool; labelled `queue:parked`, its run WAITS PENDING in job
-# `queue wait` (v1.69.0; red at `review deferred` before, and still with queue-wait-label ''),
+# `queue wait` (v1.70.0; red at `review deferred` before, and still with queue-wait-label ''),
 # and the caller's pr-autoupdate re-runs it (ci_kit/pr_sched, ci_kit/pr_parkwait). ORDER AND
 # TIMING ONLY: every PR is still reviewed in full, or carried under the rule above, at its merging
 # head. While it waits, `verdict` and the caller's `review gate` do not exist: absent, never green.
@@ -186,7 +186,7 @@ on:
         default: false
       queue-wait-label:
         description: >-
-          a parked review WAITS, pending, in job `queue wait` (v1.69.0): runs-on
+          a parked review WAITS, pending, in job `queue wait` (v1.70.0): runs-on
           [self-hosted, <this label>], a label NO runner may serve, so the job stays queued and
           the run reads pending until pr-autoupdate cancels it and re-runs the whole run at its
           turn. '' = the old park: `verdict` ends red at `review deferred`. Never register a runner
@@ -614,7 +614,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         if: steps.admit.outputs.defer != 'true'
         with:
-          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.69.0)
+          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           python-version: ${{ inputs.python-version }}
           enable-cache: true
       # node for the caller's `install` and the CLI below: the hosted image ships it, the SEALED
@@ -776,7 +776,7 @@ jobs:
           esac
 
   wait:
-    # A PARKED REVIEW WAITS, PENDING (v1.69.0). Until v1.68.0 a park ended the run red at `review
+    # A PARKED REVIEW WAITS, PENDING (v1.70.0). Until v1.68.0 a park ended the run red at `review
     # deferred`, so every PR behind the queue head showed failed checks (`reviewer / verdict`,
     # `review gate`) and read as broken (trade-data 2026-11-30 04:00Z: "every trade data pr is
     # fucked"). Measured on GitHub (ci-kit scratch runs 46351246761 / 46351703258, 2026-11-30): a job
