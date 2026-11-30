@@ -92,6 +92,33 @@ code read differently from how it runs, because both are invisible in the diff. 
 Reusable workflow: `hidden-unicode.yml` (`args` for `--binary-suffix`). Pre-commit hook:
 `hidden-unicode`.
 
+## `ci-consumer-words`: a package names no consumer
+
+No tracked file under the given `--path` directories names a word on the caller's deny-list
+(v1.66.0): an application, host, account or domain name in a reusable package ties it to one
+consumer and leaks that consumer when the package is public. File names are checked too, and an
+email address outside the RFC 2606 / 6761 reserved TLDs or an IPv4 address outside loopback and the
+RFC 5737 documentation ranges is always refused.
+
+- **The deny file holds sha256 digests, never words** (`ci-consumer-words --digest WORD` prints
+  one), so a public repository can carry it. A finding prints `path:line: word sha256:<12>`,
+  never the word; an email or address is printed by kind only.
+- **Matching.** A word is checked whole, with `-`/`_` normalised and removed, and as every run of
+  up to four of its `-`/`_`/camelCase/digit pieces, case-folded: `ACMEChain`, `acme0x` and
+  `a_acme_b` hit `acme`; `acmex` does not. `denied_exact` digests match case-sensitively (a word
+  that is ordinary English in lower case). A fused two-word name has no boundary: list it fused too.
+- **Grants.** `own_subject` maps a digest to the path prefixes where that word is the package's own
+  subject. A grant not on `denied` is exit 2; a grant nothing under its prefix still uses is a
+  finding, so the grant list only shrinks.
+- **Blind is exit 2**: a broken deny file, a `--path` that yields no text file, a non-UTF-8 file
+  whose suffix is not declared binary (the hidden-Unicode gate's list plus `--binary-suffix`).
+
+```json
+{"denied": ["<sha256>"], "denied_exact": ["<sha256>"], "own_subject": {"<sha256>": ["src/adapters"]}}
+```
+
+Reusable workflow: `consumer-words.yml` (`args` required: `--deny FILE --path DIR ...`).
+
 ## `ci-declared-literal`: one value, one file
 
 A literal that must live in ONE declared file (an address range, a hostname, a port, an account

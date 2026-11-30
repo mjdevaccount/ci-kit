@@ -20,6 +20,7 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | [`secret-argv.yml`](#secret-argvyml) | `ci-secret-argv-lint` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`hidden-unicode.yml`](#hidden-unicodeyml) | `ci-hidden-unicode` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`declared-literal.yml`](#declared-literalyml) | `ci-declared-literal` + its selftest | [gates/secrets.md](gates/secrets.md) |
+| [`consumer-words.yml`](#consumer-wordsyml) | `ci-consumer-words` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`gitleaks.yml`](#gitleaksyml) | `ci-gitleaks` secret scan | [gates/secrets.md](gates/secrets.md) |
 | [`version-tag.yml`](#version-tagyml) | `ci-version-tag` | [versioning.md](versioning.md) |
 | [`major-tag.yml`](#major-tagyml) | moves the floating `vX` tag | [versioning.md](versioning.md) |
@@ -37,7 +38,7 @@ updater, [pr-ops/autoupdate.md](pr-ops/autoupdate.md#ci-kits-own-updater)) and `
 
 ## runs-on
 
-- **The lint workflows** (`doc-refs`, `dup-code`, `secret-argv`, `hidden-unicode`,
+- **The lint workflows** (`doc-refs`, `dup-code`, `secret-argv`, `hidden-unicode`, `consumer-words`,
   `declared-literal`) and `version-tag` take a `runner` input (a JSON label list), which wins;
   else the caller's `CI_RUNNER_LIGHT` repository variable, else `CI_RUNNER`, else `ubuntu-latest`.
   `gitleaks` has no `runner` input and reads `CI_RUNNER_LIGHT`, else `CI_RUNNER`, else
@@ -120,6 +121,24 @@ jobs:
 |---|---|---|---|
 | `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
 | `args` | string | `''` | extra ci-hidden-unicode flags (--binary-suffix .EXT, repeatable); none by default |
+
+## consumer-words.yml
+
+The consumer-word purity gate + its selftest; `args` (required) names the deny file and the paths
+to rule ([gates/secrets.md](gates/secrets.md)).
+
+```yaml
+jobs:
+  consumer-words:
+    uses: mjdevaccount/ci-kit/.github/workflows/consumer-words.yml@v1
+    with:
+      args: --deny ci/consumer-words.json --path src --path tests
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
+| `args` | string | required | ci-consumer-words flags (--deny FILE, --path DIR repeatable, --binary-suffix .EXT); required |
 
 ## declared-literal.yml
 

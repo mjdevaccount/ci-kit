@@ -1,0 +1,48 @@
+# consumer-words -- no tracked file under the given paths names a word on the caller's deny-list
+# (ci-consumer-words).
+#
+#   jobs:
+#     consumer-words:
+#       uses: mjdevaccount/ci-kit/.github/workflows/consumer-words.yml@v1
+#       with:
+#         args: --deny ci/consumer-words.json --path src --path tests
+#
+# Reports as "<caller job> / lint". The deny file holds sha256 digests, never the words
+# (`ci-consumer-words --digest WORD` prints one), so a public repository can carry its own
+# deny-list; a finding prints the digest prefix and the file:line, never the word.
+name: consumer-words
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which).
+        type: string
+        default: ""
+      args:
+        description: ci-consumer-words flags (--deny FILE, --path DIR repeatable, --binary-suffix .EXT); required
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # the gate first: a selftest-only run would be green while never looking at the tree
+      - name: no deny-listed consumer word under the given paths
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-consumer-words
+          args: ${{ inputs.args }}
+      - name: consumer-words selftest
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-consumer-words
+          args: --selftest

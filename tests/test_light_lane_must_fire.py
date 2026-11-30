@@ -14,7 +14,7 @@ import re
 import unittest
 
 _WF = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows"
-LINTS = ("doc-refs.yml", "dup-code.yml", "secret-argv.yml", "hidden-unicode.yml", "gitleaks.yml")
+LINTS = ("doc-refs.yml", "dup-code.yml", "secret-argv.yml", "hidden-unicode.yml", "consumer-words.yml", "gitleaks.yml")
 _LANES = ("inputs.runner", "vars.CI_RUNNER_LIGHT", "vars.CI_RUNNER", "'\"ubuntu-latest\"'")
 
 

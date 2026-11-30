@@ -96,6 +96,11 @@ jobs:
         uses: ./
         with:
           tool: ci-hidden-unicode
+      - name: consumer-words selftest (through the action; a digest-listed word fires and is never printed, a broken deny file or empty path is 2)
+        uses: ./
+        with:
+          tool: ci-consumer-words
+          args: --selftest
       - name: declared-literal selftest (through the action; planted literals fire, comments and the declared file pass, no rule is 2)
         uses: ./
         with:
