@@ -115,12 +115,18 @@ refused.
   `a_acme_b` hit `acme`; `acmex` does not. `denied_exact` digests match case-sensitively (a word
   that is ordinary English in lower case). A fused two-word name has no boundary: list it fused too.
 - **Grants.** `own_subject` maps a digest to the path prefixes where that word is the package's own
-  subject. A grant not on `denied`, or of the whole repository (`.`, `/`), is exit 2; a grant nothing under its prefix still uses is a
-  finding, so the grant list only shrinks.
-- **Blind is exit 2**: a broken deny file, a `--path` that yields no text file, a non-UTF-8 file
-  whose suffix is not declared binary (the hidden-Unicode gate's list plus `--binary-suffix`), or
-  a mode flag (`--selftest`, `--digest`) mixed with `--deny`/`--path`. A symlink or gitlink is
-  judged by name only.
+  subject. A grant not on `denied`, of the whole repository (`.`, `/`), or covering a whole
+  `--path` (the path itself or a parent of it) is exit 2: there, the word is off the list, not
+  granted. A narrow grant under `--path .` is fine. A grant that nothing under its prefix still uses
+  is a finding, so the grant list only shrinks.
+- **Blind is exit 2**: a broken deny file, a `--path` that yields no text file, a `--path` with a
+  `..` segment, a tracked file not on disk, a non-UTF-8 file whose suffix is not declared binary
+  (the hidden-Unicode gate's list plus `--binary-suffix`), git failing, or a mode flag
+  (`--selftest`, `--digest`) mixed with `--deny`/`--path`.
+- **Symlinks and gitlinks.** A symlink is judged by its name and its target string, which git
+  stores in the blob; the file it points at is not read. A gitlink is judged by name only.
+- **Keep the deny file outside every `--path`.** A short word made only of the letters a-f can
+  match inside its own hex digests.
 
 ```json
 {"denied": ["<sha256>"], "denied_exact": ["<sha256>"], "own_subject": {"<sha256>": ["src/adapters"]}}

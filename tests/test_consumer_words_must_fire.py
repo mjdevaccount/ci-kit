@@ -248,6 +248,30 @@ def test_grant_covering_a_whole_path_is_refused(new_repo, grant: str) -> None:
     assert res.returncode == 2 and "covers ALL of --path pkg/core" in res.stderr, res.stdout + res.stderr
 
 
+def test_a_narrow_grant_under_a_whole_repo_scan_is_a_grant(new_repo) -> None:
+    deny = {"denied": [D], "own_subject": {D: "pkg/adapters"}}
+    r = _repo(new_repo, {"pkg/adapters/z.py": WORD + NL, "pkg/core.py": "x" + NL}, deny)
+    res = _run(r, ".")
+    assert res.returncode == 0, res.stdout + res.stderr
+    write(r / "pkg" / "core.py", WORD + NL)  # the other direction: outside the grant it is still refused
+    git(r, "add", "-A")
+    res = _run(r, ".")
+    assert res.returncode == 1 and "pkg/core.py:1: word" in res.stdout, res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("path", ["pkg/../docs", "..", "pkg/..", "pkg\\..\\docs"])
+def test_a_path_with_a_dotdot_segment_is_refused(new_repo, path: str) -> None:
+    r = _repo(new_repo, {"pkg/a.py": "x" + NL, "docs/zebra.md": "x" + NL}, {"denied": [D]})
+    res = _run(r, path)
+    assert res.returncode == 2 and "`..` segment" in res.stderr, res.stdout + res.stderr
+
+
+def test_a_path_with_dots_in_a_name_is_not_dotdot(new_repo) -> None:
+    r = _repo(new_repo, {"pkg..v2/a.py": "x" + NL}, {"denied": [D]})
+    res = _run(r, "pkg..v2")
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
 def test_nested_path_read_under_its_parent_is_not_blind(new_repo) -> None:
     r = _repo(new_repo, {"pkg/a.py": "x" + NL, "pkg/sub/b.py": "y" + NL}, {"denied": [D]})
     for order in (("pkg", "pkg/sub"), ("pkg/sub", "pkg")):
@@ -255,18 +279,23 @@ def test_nested_path_read_under_its_parent_is_not_blind(new_repo) -> None:
         assert res.returncode == 0 and "2 tracked text file(s) clean" in res.stdout, (order, res.stdout + res.stderr)
 
 
-def test_symlink_is_judged_by_name_only(new_repo) -> None:
+@pytest.mark.parametrize("target, want", [("../elsewhere.txt", 0), (f"../../{WORD}/conf", 1)])
+def test_symlink_is_judged_by_name_and_target_string(new_repo, target: str, want: int) -> None:
+    """The file it points at is not read (it is another tracked file, or outside the repo), but the
+    target STRING is in the blob, so a consumer word there is published and refused."""
     r = new_repo()
     write(r / "pkg" / "a.py", "x" + NL)
     write(r / "elsewhere.txt", WORD + NL)
     try:
-        (r / "pkg" / "link.txt").symlink_to("../elsewhere.txt")
+        (r / "pkg" / "link.txt").symlink_to(target)
     except OSError:
         pytest.skip("this filesystem cannot make a symlink")
     write(r / "ci" / "deny.json", json.dumps({"denied": [D]}))
     git(r, "add", "-A")
     res = _run(r)
-    assert res.returncode == 0, res.stdout + res.stderr
+    assert res.returncode == want, res.stdout + res.stderr
+    if want:
+        assert "pkg/link.txt:link: word" in res.stdout, res.stdout
 
 
 @pytest.mark.parametrize("flag, word, note", [

@@ -54,7 +54,8 @@ jobs:
           RECEIPT: ${{ runner.temp }}/consumer-words.receipt
         run: |
           cat "$RECEIPT" 2>/dev/null || true
-          grep -Eq '^read=[1-9][0-9]* findings=0$' "$RECEIPT" 2>/dev/null             || { echo "::error::the gate step left no clean scan receipt: it exited without reading the tree"; exit 2; }
+          grep -Eq '^read=[1-9][0-9]* findings=0$' "$RECEIPT" 2>/dev/null \
+            || { echo "::error::the gate step left no clean scan receipt: it exited without reading the tree"; exit 2; }
       - name: consumer-words selftest
         uses: mjdevaccount/ci-kit@v1
         with:

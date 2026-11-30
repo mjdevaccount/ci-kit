@@ -35,7 +35,8 @@ GRANTS. `own_subject` maps a digest to the path prefixes where that word is the 
 subject (the vendor API it adapts); everywhere else it is still refused. A grant whose word is not
 on `denied` is a broken deny file (exit 2); a grant no scanned file under its prefix still uses is
 a finding -- the grant list only shrinks. A grant of `.` (or `/`, `./`) is exit 2: a whole-repo grant
-is the word off the list, not a grant.
+is the word off the list, not a grant. So is a grant that covers a whole `--path` (the path or one of
+its parents): inside that path the word would be off the list too.
 
 DENY FILE (JSON; keys starting `_` are comments):
 
@@ -43,12 +44,14 @@ DENY FILE (JSON; keys starting `_` are comments):
    "denied_exact": ["<sha256 of a case-sensitive token>", ...],
    "own_subject": {"<sha256 from denied>": ["path/prefix", ...]}}
 
-Every tracked regular file under each `--path` is read (a symlink or gitlink is judged by NAME
-only -- its target is another tracked file or another repository); each path must yield at least
-one text file of its own. A file
+Every tracked regular file under each `--path` is read (a symlink is judged by its NAME and its
+target STRING, which is in the blob; a gitlink by NAME); each path must yield at least one text
+file of its own. Keep the deny file outside every `--path`: its own hex digests can contain a short
+a-f word. A file
 that is not UTF-8 is exit 2 unless its suffix is declared binary (the hidden-Unicode gate's list
 plus `--binary-suffix`). Exit 0 clean, 1 findings, 2 could not look (bad deny file, a path with
-nothing to read, an unreadable file, git failed, or a mode flag -- `--selftest`, `--digest` --
+nothing to read, an unreadable file, a tracked file not on disk, a grant covering a whole
+`--path`, a `--path` with a `..` segment, git failed, or a mode flag -- `--selftest`, `--digest` --
 mixed with `--deny`/`--path`, which would exit 0 without ruling the tree). With
 `CI_KIT_CONSUMER_WORDS_RECEIPT` set, a finished scan writes `read=N findings=N` there; the reusable
 workflow requires it, so an exit 0 that never scanned (`-h` in args) is red.
@@ -261,7 +264,7 @@ def scan(root: pathlib.Path, deny: Deny, paths: Sequence[str], binary: frozenset
         f"grant sha256:{digest[:12]} -> {g} covers ALL of --path {d}: inside it the word is off the list, "
         f"not granted -- narrow the grant to the files that are its subject"
         for digest, prefixes in deny.grants.items() for g in prefixes for d in paths
-        if d == g or d.startswith(g + "/") or d == ".")
+        if d == g or d.startswith(g + "/"))
     for d in paths:
         read = 0
         for rel in discover.tracked((d,), suffix="", root=root):
@@ -271,7 +274,11 @@ def scan(root: pathlib.Path, deny: Deny, paths: Sequence[str], binary: frozenset
             seen.add(rel)
             _judge(rel, "name", rel if d == "." else rel[len(d) + 1:], deny, used, out)
             p = root / rel
-            if p.is_symlink() or p.is_dir():
+            if p.is_symlink():
+                with contextlib.suppress(OSError):  # the target STRING is in the blob, wherever it points
+                    _judge(rel, "link", os.readlink(p), deny, used, out)
+                continue
+            if p.is_dir():
                 continue
             if not p.is_file():
                 out.blind.append(f"{hu.escaped(rel)} is tracked but not on disk")
@@ -440,10 +447,12 @@ def _repo_fails(tmp: pathlib.Path) -> list[str]:
         "grant-root": ({"pkg/a.py": "zebra\n"}, ["pkg"], 2, "grants the whole repository"),
         "grant-bad-key": ({"pkg/a.py": "x\n"}, ["pkg"], 2, "not a lower-case sha256"),
         "grant-covers-path": ({"pkg/a.py": "zebra\n"}, ["pkg"], 2, "covers ALL of --path pkg"),
+        # a narrow grant under a whole-repo scan is still a grant, not the word off the list
+        "grant-under-root": ({"pkg/adapters/z.py": "zebra\n", "pkg/core.py": "x\n"}, ["."], 0, "clean"),
         # a nested --path whose text was read under its parent is NOT blind
         "nested-read": ({"pkg/a.py": "x\n", "pkg/sub/b.py": "y\n"}, ["pkg", "pkg/sub"], 0, "clean"),
     }
-    denies = {"granted": grant, "grant-elsewhere": grant, "grant-unused": grant,
+    denies = {"granted": grant, "grant-elsewhere": grant, "grant-unused": grant, "grant-under-root": grant,
               "stale-grant": json.dumps({"denied": [sha("x")], "own_subject": {zw: "pkg"}}),
               "empty-deny": json.dumps({"denied": []}),
               "grant-root": json.dumps({"denied": [zw], "own_subject": {zw: "./"}}),
@@ -531,6 +540,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("\n".join(out))
         return 0
     flags = ["--selftest"] if args.selftest else []
+    up = [p for p in args.path if ".." in re.split(r"[\\/]", p)]
+    if up:
+        print(f"{GATE}: --path {up[0]!r} has a `..` segment -- name the directory itself", file=sys.stderr)
+        return 2
     paths = [site_lint.norm_dir(p) for p in args.path]
     return _gate(flags, args.root, args.deny, paths, hu.BINARY_SUFFIXES | frozenset(args.binary_suffix))
 
