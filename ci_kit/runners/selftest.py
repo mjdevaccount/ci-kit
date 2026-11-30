@@ -140,6 +140,10 @@ ACCEPTS: dict[str, Callable[[], list[str]]] = {
     # 8192 - 1024 - 5120 = 2048 = pool a's peak
     "peak exactly fits the live room": _a(lambda: _with(good, lambda c: c["runners"].update(live_floor_mb=5120)),
                                           lambda c: True, "a peak that fits the live room"),
+    # the supervisor reads it from the render's top level (YOUNG_PCT): dropped, the discount is silently off
+    "young coincidence renders": _a(lambda: _with(good, lambda c: c["runners"].update(live_floor_mb=512, young_coincidence_pct=70)),
+                                    lambda c: _out(c).get("young_coincidence_pct") == 70,
+                                    "young_coincidence_pct did not reach the render"),
     "on_demand guest inside its reserve": _a(shared_reserve, lambda c: _out(c)["guests"]["seal"].get("state") == "on_demand",
                                              "an on_demand guest inside its reserve lost its state"),
     "scale from zero (min_idle 0)": _a(lambda: _with(good, lambda c: c["runners"]["pools"]["a"].update(min_idle=0)),
@@ -255,6 +259,9 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "mem_book_ratio over 2": (good, lambda c: c["runners"].update(mem_book_ratio=2.5, live_floor_mb=512)),
     "mem_book_ratio > 1 without live_floor_mb": (good, lambda c: c["runners"].update(mem_book_ratio=1.5)),
     "peak over the live room": (good, lambda c: c["runners"].update(live_floor_mb=5121)),
+    "young_coincidence_pct over 100": (good, lambda c: c["runners"].update(live_floor_mb=512, young_coincidence_pct=101)),
+    "young_coincidence_pct as a fraction": (good, lambda c: c["runners"].update(live_floor_mb=512, young_coincidence_pct=0.7)),
+    "young_coincidence_pct without live_floor_mb": (good, lambda c: c["runners"].update(young_coincidence_pct=70)),
     # the class pool's labels are a superset of a's: its runners would take a's light jobs
     "class pool nests its sibling": (good, lambda c: c["runners"]["pools"].update(
         {"a-heavy": {**_NEW_CLASS, "labels": ["self-hosted", "ci", "heavy"], "variable": "CI_RUNNER_HEAVY"}})),

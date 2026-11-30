@@ -1253,6 +1253,20 @@ YOUNG_S=300
 YOUNG_JSON="$(jq -c '[.pools[] | {(.repo): (.young_mb // .peak_mb)}] | add // {}' "${CONFIG}" 2>/dev/null)"
 [ -n "${YOUNG_JSON}" ] || YOUNG_JSON='{}'
 YOUNG_MAX="$(jq -r '[.pools[].peak_mb] | max // 0' "${CONFIG}" 2>/dev/null)"; isnum "${YOUNG_MAX}" || YOUNG_MAX=0
+# YOUNG COINCIDENCE (v1.80.0, the render's young_coincidence_pct: 1..100, anything else = 100 = off).
+# Every young runner charged its pool's p95 growth AT ONCE is a sum that does not happen: on one
+# consumer's VM, 7 days of clean 300s windows (no start, no runner ending) realized p95 0.69 and p50
+# 0 of the charged sum, while the full sum held pools back with GBs of MemAvailable never used. The
+# live cap charges pct% of the sum, never less than the largest single young charge (one runner
+# CAN reach its p95), and HARD GUARD: never discounted unless MemAvailable less live_floor_mb still
+# covers the WHOLE sum (in the re-decide, this pass's own starts included) -- so the young runners
+# ALONE can never take the VM under its floor, and a discount only widens a room already >= 0. The
+# worst case it buys (every young runner at its charge AND a new start at its peak at once) dips
+# under the floor by at most the discount, sum - charge <= (100-pct)% of the sum: live_floor_mb is
+# that margin, and the near-OOM / OOM alerts page it. A plain decimal without a leading 0 (bash
+# would read 070 as octal).
+YOUNG_PCT="$(jq -r '.young_coincidence_pct // empty' "${CONFIG}" 2>/dev/null)"
+{ [[ "${YOUNG_PCT}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "${YOUNG_PCT}" -le 100 ]; } || YOUNG_PCT=100
 young_charge() { # pool -> the MiB a not-yet-visible runner of it is charged
   local c
   c="$(jq -r --arg r "$1" '.[$r] // empty' <<<"${YOUNG_JSON}")"
@@ -1263,8 +1277,8 @@ young_charge() { # pool -> the MiB a not-yet-visible runner of it is charged
 # inside the refill window is under-charged by at most its pool's young_mb until the next tick --
 # inside live_floor_mb, and the near-OOM and OOM alerts page the cost. What was waived is
 # <prefix>runner_live_young_waived_bytes and the trace's young_waived_mb.
-young_of() { # listing [waived] -> MB still to come from runners younger than YOUNG_S (the refill re-decide too); "waived" = the MB the YOUNG WAIVER skipped instead
-  local now_s yrepo yname yws yt ypk sum=0 wsum=0
+young_of() { # listing [waived|both] -> MB still to come from runners younger than YOUNG_S (the refill re-decide too); "waived" = the MB the YOUNG WAIVER skipped instead; "both" = "<that MB> <the largest single charge in it>"
+  local now_s yrepo yname yws yt ypk sum=0 wsum=0 big=0
   now_s=$(date +%s)
   while read -r yrepo yname yws; do
     [ -n "${yname}" ] || continue
@@ -1274,17 +1288,30 @@ young_of() { # listing [waived] -> MB still to come from runners younger than YO
     isnum "${ypk}" || continue
     isnum "${yws}" && ypk=$(( ypk - yws / 1048576 ))
     [ "${ypk}" -gt 0 ] || continue
-    if [ -n "${YWAIVE[${yname}]:-}" ]; then wsum=$(( wsum + ypk )); else sum=$(( sum + ypk )); fi
+    if [ -n "${YWAIVE[${yname}]:-}" ]; then wsum=$(( wsum + ypk )); else sum=$(( sum + ypk )); big=$(( ypk > big ? ypk : big )); fi
   done <<<"$1"
-  if [ "${2:-}" = waived ]; then echo "${wsum}"; else echo "${sum}"; fi
+  case "${2:-}" in waived) echo "${wsum}" ;; both) echo "${sum} ${big}" ;; *) echo "${sum}" ;; esac
 }
-young_mb=0; young_waived_mb=0
-isnum "${LIVE_FLOOR_MB}" && young_mb="$(young_of "${live}")" && young_waived_mb="$(young_of "${live}" waived)"
+young_live() { # young_sum largest_single avail_mb -> the MB the live cap charges the young runners (YOUNG COINCIDENCE)
+  local s="$1" m="$2" a="$3" c
+  # anything unreadable (an avail may be negative: the re-decide's less its pass starts) = no discount
+  if [ "${YOUNG_PCT}" -ge 100 ] || ! isnum "${s}" || ! isnum "${m}" || ! [[ "${a}" =~ ^-?[0-9]+$ ]] \
+     || [ $(( a - LIVE_FLOOR_MB )) -lt "${s}" ]; then echo "${s:-0}"; return 0; fi
+  c=$(( (s * YOUNG_PCT + 99) / 100 ))
+  echo $(( c > m ? c : m ))
+}
+young_mb=0; young_waived_mb=0; young_raw_mb=0; young_big_mb=0
+isnum "${LIVE_FLOOR_MB}" && read -r young_raw_mb young_big_mb <<<"$(young_of "${live}" both)" \
+  && young_waived_mb="$(young_of "${live}" waived)" && young_mb="${young_raw_mb}"
 live_free=null
 if isnum "${LIVE_FLOOR_MB}" && [ "${vm_read:-0}" = 1 ]; then
+  young_mb="$(young_live "${young_raw_mb}" "${young_big_mb}" $(( vm_avail / 1048576 )))"
   live_free=$(( vm_avail / 1048576 - LIVE_FLOOR_MB - young_mb ))
   emit "${MP}runner_live_free_bytes $(( live_free * 1048576 ))"
   emit "${MP}runner_live_young_bytes $(( young_mb * 1048576 ))"
+  # the undiscounted sum beside the charge: the YOUNG COINCIDENCE's effect, and its setting
+  emit "${MP}runner_live_young_raw_bytes $(( young_raw_mb * 1048576 ))"
+  emit "${MP}runner_young_coincidence_pct ${YOUNG_PCT}"
   emit "${MP}runner_live_young_waived_bytes $(( young_waived_mb * 1048576 ))"
 fi
 isnum "${LIVE_FLOOR_MB}" && emit "${MP}runner_live_cap_blind $([ "${live_free}" = null ] && echo 1 || echo 0)"
@@ -1313,8 +1340,8 @@ TRACE="${RUN}/alloc_trace.jsonl"
 # WAIVER skipped -- without them a held tick could not say how much of its shortfall was young.
 { jq -c --argjson ts "${now}" --arg ph "${prev_head}" --argjson in "${state}" \
     --argjson m "${MEM_BUDGET_MB}" --argjson base "${MEM_BASE_MB}" --argjson live "${live_free}" \
-    --argjson y "${young_mb}" --argjson yw "${young_waived_mb}" \
-    '{ts: $ts, prev_head: $ph, mem_budget_mb: $m, mem_base_mb: $base, live_free_mb: $live, young_mb: $y, young_waived_mb: $yw, in: $in, out: .}' \
+    --argjson y "${young_mb}" --argjson yw "${young_waived_mb}" --argjson yr "${young_raw_mb}" \
+    '{ts: $ts, prev_head: $ph, mem_budget_mb: $m, mem_base_mb: $base, live_free_mb: $live, young_mb: $y, young_raw_mb: $yr, young_waived_mb: $yw, in: $in, out: .}' \
     <<<"${plan}" >> "${TRACE}" \
   && tail -n 600 "${TRACE}" > "${TRACE}.tmp" && mv -f "${TRACE}.tmp" "${TRACE}"; } 2>/dev/null \
   || echo "ci-runner-supervisor: cannot write ${TRACE} (this run is not traced)" >&2
@@ -1507,7 +1534,7 @@ refill_more() { # -> 0 while a pool the tick could see has queued jobs this run 
 declare -A PASSN RDSTARTS
 RDSKIP=0
 redecide() { # live listing (PASSN = this pass's top-up starts) -> starts what the allocator grants
-  local mem lf over rstate rplan el now_r repo n left o b rstart rdesired pk want=0
+  local mem lf over rstate rplan el now_r repo n left o b rstart rdesired pk yr ym pc want=0
   [ "${REDECIDE}" = 1 ] || return 0
   # nothing left that the tick saw queued: no decision to make (and no guest call to pay for)
   for repo in ${REPOS}; do
@@ -1519,16 +1546,21 @@ redecide() { # live listing (PASSN = this pass's top-up starts) -> starts what t
     # shellcheck disable=SC2016  # expands in the guest
     mem="$(guest 10 awk '/^MemAvailable:/ {print $2 * 1024}' /proc/meminfo)" || { RDSKIP=$(( RDSKIP + 1 )); return 0; }
     isnum "${mem}" || { RDSKIP=$(( RDSKIP + 1 )); return 0; }
-    lf=$(( mem / 1048576 - LIVE_FLOOR_MB - $(young_of "$1") ))
     # the top-up's starts THIS pass are in neither the listing (taken before them) nor
     # MemAvailable yet (a container milliseconds old): charge each its pool's YOUNG CHARGE (the
     # runner is young: young_of charges it the same from the next listing on), or the re-decide
-    # admits the same room twice (a reviewer's finding, reproduced in a stub harness)
+    # admits the same room twice (a reviewer's finding, reproduced in a stub harness). In FULL,
+    # and inside the YOUNG COINCIDENCE's guard: the listing's young runners are discounted only
+    # while MemAvailable less the floor covers them AND these starts, as the next tick will see it
+    # (a reviewer's finding: guarding the listing alone discounted where the tick refuses).
+    pc=0
     for repo in ${REPOS}; do
       [ "${PASSN[${repo}]:-0}" -gt 0 ] || continue
       pk="$(young_charge "${repo}")"
-      lf=$(( lf - PASSN[${repo}] * pk ))
+      pc=$(( pc + PASSN[${repo}] * pk ))
     done
+    read -r yr ym <<<"$(young_of "$1" both)"
+    lf=$(( mem / 1048576 - LIVE_FLOOR_MB - pc - $(young_live "${yr}" "${ym}" $(( mem / 1048576 - pc ))) ))
   fi
   now_r=$(date +%s); el=$(( now_r - now ))
   over="{}"

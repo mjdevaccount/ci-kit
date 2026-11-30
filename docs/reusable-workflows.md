@@ -301,9 +301,10 @@ jobs:
 | `relock` | boolean | `false` | the caller relocks lockfile-only conflicts from the `relock` output |
 | `label` | string | `conflict` | the conflict label (the page dedup) |
 | `max-in-flight` | number | `0` | armed PRs tested against current main at once, lowest PR number first (0 = update every armed PR). Under strict protection only one PR merges per main sha. |
-| `required-checks` | string | `''` | comma-separated check names the queue reads (your branch protection's required contexts; '' = every check) |
+| `required-checks` | string | `''` | comma-separated check names the queue reads (your branch protection's required contexts; '' = every check). A comma inside `( )` belongs to the name, so a matrix job is listed as GitHub reports it: `pytest (ubuntu-latest, 3.12)` (v1.79.1) |
 | `rerun-limit` | number | `2` | smart auto-merge (ci_kit/pr_heal.py): a red on an armed PR that is MACHINERY (a lost runner, a cancelled run, a setup step's network error) is rerun at most this many times per head; a JUDGMENT red gets one PR comment and is never rerun. 0 = off. |
 | `scarce-pools` | string | `''` | the PR scheduler (ci_kit/pr_sched.py): a JSON object of the caller's scarce runner pool labels -> capacity, e.g. {"home-sealed": 1, "home-heavy": 1}. '' = off (parked work is still re-run). |
+| `review-pool` | string | `''` | the scarce pool (a key of scarce-pools) the review gate's parked job runs on, e.g. home-sealed: a parked REVIEW is re-run when THAT pool has room, not only when every scarce pool is empty (v1.79.0). '' = unknown: a review park waits for every pool |
 | `preempt-after-minutes` | number | `3` | a non-head job on a scarce pool is parked for a waiting head only if it started less than this ago |
 | `head-stall-minutes` | number | `15` | the queue head waiting this long on a pool a non-head job holds turns the run red (queue-head-starved); twice this, the next parked non-head is PARKED STARVED (named every pass and paged once per head, the run stays green, v1.35.0) |
 | `train-workflow` | string | `''` | the caller's merge-train workflow file (e.g. merge-train.yml): each pass dispatches it when the train would find work (ci_kit/train_kick.py), so its cron can be an hourly backstop. '' = off. |
@@ -464,7 +465,7 @@ jobs:
 | input | type | default | what |
 |---|---|---|---|
 | `base` | string | `main` | the branch trains land on |
-| `required-checks` | string | `''` | comma-separated required check names (branch protection's contexts; '' = every check) |
+| `required-checks` | string | `''` | comma-separated required check names (branch protection's contexts; '' = every check); a comma inside `( )` is part of a name (v1.79.1) |
 | `max-batch` | number | `8` | at most this many PRs per train, lowest PR number first |
 | `min-batch` | number | `2` | a train runs only with at least this many ready PRs (>= 2; one PR is auto-merge's) |
 | `stale-minutes` | number | `90` | a train whose checks are still pending after this long is closed and recomposed; also the bound on how long an open train holds the queue head (v1.35.0): set pr-autoupdate's `train-stale-minutes` to the same value |
