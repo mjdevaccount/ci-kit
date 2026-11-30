@@ -8,6 +8,7 @@ small CLI, with the same 0/1/2 contract and a `--selftest`.
 | `ci-blind-parse` | `ci_kit/blind_parse.py` | a parse-failure handler that answers with a clean file's value |
 | `ci-quarantine` | `ci_kit/quarantine.py` | a quarantined test with no reason, issue, or unexpired date |
 | `ci-gate-lint` | `ci_kit/ci_gate.py` | a workflow whose skippable jobs do not funnel into one always-running aggregate; a reusable caller whose `permissions:` lack a read it needs |
+| `ci-setup-uv` | `ci_kit/setup_uv.py` | a setup-uv step that resolves `latest`, has no Renovate annotation, uses the mirror, or disagrees with another step's uv |
 | `ci-api-diff` | `ci_kit/api_diff.py` | a breaking change to a committed OpenAPI contract (oasdiff) |
 | `ci-image-pr-filter` | `ci_kit/image_pr_filter.py` | a Dockerfile COPY that the PR build's paths-filter does not list |
 | `ci-migration-open-prs` | `ci_kit/migration_open_prs.py` | a migration number already taken on the base or by an older open PR |
@@ -152,4 +153,25 @@ not JSON, or empty.
 
 ```
 ci-claude-permissions --routine ci/permissions_routine.txt --destructive ci/permissions_destructive.txt
+```
+
+## `ci-setup-uv`
+
+With no `version:` input `astral-sh/setup-uv` resolves `latest` by fetching a versions manifest
+on every job, before it consults the runner's tool cache, so a slow network hop fails a job that
+had nothing to do with uv. An exact `X.Y.Z` skips the manifest and a tool-cache hit skips the
+download. The rule set, per setup-uv step in every tracked `.github/**.yml|yaml` and a root
+`action.yml`:
+
+- `unpinned`: no exact `version:` (`latest`, a range and an expression are all refused)
+- `unannotated`: the pin lacks `# renovate: datasource=github-releases depName=astral-sh/uv`
+  directly above it, so the shared preset's annotation manager cannot bump it
+- `mirror`: `download-from-astral-mirror` is not `false`
+- `split`: two steps pin different versions (Renovate moves one depName in one PR)
+
+Exit 2 when git cannot list the tree, a file is not YAML, or no setup-uv step exists at all (a
+repo that runs this gate has one, so zero means it looked in the wrong place).
+
+```
+ci-setup-uv            # from the repo root, or --root DIR
 ```
