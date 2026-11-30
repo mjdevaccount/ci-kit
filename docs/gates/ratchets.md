@@ -124,7 +124,7 @@ on purpose. Per-file count ratchet (`--baseline`), `--exempt` the reader itself,
 
 ## `ci-py-env-reads`
 
-A python module may not ADD a raw environment read (v1.65.0): `os.environ.get/pop/setdefault`,
+A python module may not ADD a raw environment read (v1.65.1): `os.environ.get/pop/setdefault`,
 `os.getenv`, `os.environ[K]` (load only), `K in os.environ`, and the bare `environ` / `getenv`
 imports, found by AST. A write and a whole-environment copy (`dict(os.environ)`, `env=os.environ`)
 are plumbing, not reads. The config surface is `--exempt` (a file, or a `dir/` prefix). Per-file
