@@ -1,6 +1,6 @@
 """ci-py-env-reads: raw `os.environ` / `os.getenv` reads in python may not GROW outside the config surface.
 
-MOVED FROM a consumer (v1.65.0). There, a typed settings layer existed -- one declared place per
+MOVED FROM a consumer (v1.65.1). There, a typed settings layer existed -- one declared place per
 environment variable, validated at boot -- and a third, undeclared surface kept growing beside it:
 a bare `os.environ.get(...)` wherever a module wanted a knob. A raw read is a value nobody
 validates, a default duplicated per call site (one variable was read raw in nine places), and an
