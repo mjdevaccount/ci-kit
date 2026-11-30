@@ -42,6 +42,18 @@ kind. The record says `result=cannot-start`, with a page titled
 been recorded as that PR's `failed`). A cannot-start head keeps its once-per-head dispatch and does
 not count toward `heal-claude-per-pr`: the next head, on a runner that works, still gets tier 3.
 
+**A heal's red belongs to the PR it heals (v1.74.1).** The heal jobs run inside the pass that found
+the work, and GitHub shows a run's checks on the PR whose event started it: one consumer's pass,
+started by #3374's `pull_request_target`, healed #3373, tier 3 could not start, and untouched #3374
+wore a red `heal (3373, ...) / report (tier 4)` (2026-11-30). The report job now reads the event's PR
+(`CI_KIT_EVENT_PR`, set by `pr-heal.yml`): a `failed` / `cannot-start` outcome is still RED on the
+healed PR's own run and on a run with no PR (push, schedule), and is a `::warning::` with exit 0 on a
+bystander's run -- only once the alarm is delivered (page published now, or a `page-delivered`
+marker at this head from an earlier attempt; `healed` record written on the healed PR). The
+`paged` marker alone is the once-per-head budget, written on a failed push too, so it never counts
+as delivered on a re-run. An undelivered page keeps the red wherever it lands
+(`pr_ladder.bystander_rc`).
+
 ### `pr-heal.yml`: six jobs, one trust boundary each
 
 The reusable runs the ladder's tiers 1-4 for ONE PR, called per row of pr-autoupdate's `heal`

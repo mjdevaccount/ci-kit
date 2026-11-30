@@ -59,7 +59,8 @@
 #           merge, takes only the tier's files, re-checks their scope (ci_kit/pr_apply.py), commits
 #           a merge or fix commit and pushes it fast-forward. Never --force, never a rebase.
 #   report  SECURE pool. The `healed` marker comment, and tier 4: ONE page per head when nothing
-#           was pushed (ci_kit/pr_ladder.py outcome/report). Red when the ladder itself failed.
+#           was pushed (ci_kit/pr_ladder.py outcome/report). Red when the ladder itself failed -- on the
+#           healed PR's own run; a bystander's run gets a warning once the page is delivered.
 #
 # What it never does: push to a fork, a draft, an unarmed or `autoland-off` PR; run Claude on a
 # Renovate major or the database group; change a test to pass, touch .github/, or widen the PR;
@@ -529,6 +530,10 @@ jobs:
           CLAIM_ATTEMPT: ${{ needs.claim.outputs.attempt }}
           URL: ${{ needs.plan.outputs.url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # the PR whose event started this run ('' for push/schedule/dispatch): a heal's red belongs to
+          # the PR it heals, never a bystander's (ci_kit/pr_ladder.py bystander_rc, v1.74.1). An env
+          # var, never a flag: an older kit tool would refuse a flag it does not know
+          CI_KIT_EVENT_PR: ${{ github.event.pull_request.number || '' }}
         run: >-
           python3 -m ci_kit.pr_ladder report --repo "$GITHUB_REPOSITORY" --pr "$PR" --head "$HEAD" --checks "$CHECKS"
           --go "$GO" --plan-why "$PLAN_WHY" --regen "$REGEN" --regen-why "$REGEN_WHY" --fix "$FIX" --fix-why "$FIX_WHY"
