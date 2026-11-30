@@ -150,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"group(s) over {len(cur)} file(s), none new{tail}")
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: seen.files,
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: seen.files,
         scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, floor=1, gained="a structural twin of a function in another file",
         advice=("Import the existing function instead of copying it. A deliberate copy (a sealed "

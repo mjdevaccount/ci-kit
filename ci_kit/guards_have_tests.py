@@ -148,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return chr(10).join(lines)
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: seen.tests,
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: seen.tests,
         scan_dirs=list(floors), ratchet=RatchetSet(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, gained="guards", floor=1, ok=ok,
         header=lambda n: f"{GATE}: {n} NEW guard(s) that no test names outside prose:",

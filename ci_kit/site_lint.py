@@ -3,8 +3,8 @@ CLI for a PASS/FAIL gate that has no baseline at all.
 
 A site lint is a predicate `findings_in(source, origin) -> [line]` plus mechanics every such gate
 shares: a per-file count ratchet (`RatchetCount`) or a set-of-keys one (`RatchetSet`),
-`{bad,good}.py` fixtures with `# BAD` markers, and exit 0 clean / 1 grown / 2 could not look. A second site lint written as a copy of the
-first is what a clone gate refuses, so the mechanics live here and
+`{bad,good}.py` fixtures with `# BAD` markers, and exit 0 clean / 1 grown or slack / 2 could not
+look. A second site lint written as a copy of the first is what a clone gate refuses, so the mechanics live here and
 each lint keeps its predicate, its baseline header and its voice (the advice printed on a
 regression).
 
@@ -148,7 +148,32 @@ def gate_parser(prog: str, doc: str | None, *, baseline: str | None = None,
     if baseline is not None:
         ap.add_argument("--baseline", type=pathlib.Path, default=pathlib.Path(baseline))
         ap.add_argument("--write-baseline", "--write", action="store_true", dest="write")
+        ap.add_argument("--slack-ok", default=None, metavar="REASON", dest="slack_ok",
+                        help="let a baseline row stay looser than the tree; the REASON is required")
     return ap
+
+
+def ratchet_argv(a: argparse.Namespace) -> list[str]:
+    """The flags a `gate_parser` CLI forwards to `run` (v1.80.0): `--write`, `--slack-ok REASON`."""
+    out = ["--write"] if getattr(a, "write", False) else []
+    reason = getattr(a, "slack_ok", None)
+    return out + (["--slack-ok", reason] if reason is not None else [])
+
+
+def _slack_reason(argv: Sequence[str], slack_ok: str | None, *, gate: str) -> str | None:
+    """The reason slack is allowed: `--slack-ok REASON` in argv, else the `slack_ok` kwarg, else
+    None (slack fails). A reason under 8 characters is exit 2: an opt-out that costs nothing to
+    write is the loose baseline it waives (the `waived_lines` rule)."""
+    reason = slack_ok
+    for i, arg in enumerate(argv):
+        if arg == "--slack-ok":
+            reason = argv[i + 1] if i + 1 < len(argv) else ""
+        elif arg.startswith("--slack-ok="):
+            reason = arg.split("=", 1)[1]
+    if reason is not None and len(reason.lstrip(_WAIVER_LEAD).strip()) < 8:
+        print(f"{gate}: --slack-ok needs a reason of 8+ characters, got {reason!r}", file=sys.stderr)
+        raise SystemExit(2)
+    return reason
 
 
 def parse_gate(ap: argparse.ArgumentParser, argv: Sequence[str] | None, *, gate: str,
@@ -216,8 +241,15 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
         header: Callable[[int], str] | None = None, describe: Callable[..., str] | None = None,
         ok: Callable[[Any, list[Any]], str] | None = None,
         written: Callable[[Any], str] | None = None,
-        hard: Callable[[Any], list[str]] | None = None) -> int:
+        hard: Callable[[Any], list[str]] | None = None, slack_ok: str | None = None) -> int:
     """The CLI: `--selftest`, `--write`, or check. Exit 0 clean - 1 findings - 2 could not look.
+
+    SLACK FAILS (v1.80.0). A baseline row looser than the tree (a count above the file's sites, a
+    key no longer found) leaves the gate armed at the OLD height: the file can regrow to it and
+    pass. So slack is a finding and the row tightens in the same PR (the write flag). A gate whose
+    baseline may stay loose says why: `--slack-ok REASON` in argv (`gate_parser` adds it and
+    `ratchet_argv` forwards it), or `slack_ok=` for a gate whose `hard()` already reports slack in
+    its own words. A reason under 8 characters is exit 2.
 
     `floor` is the fewest files the scan must have read (see `discover.require_scanned`); 100 is
     what the first two site lints over a `service/` tree shipped with.
@@ -246,6 +278,7 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
             print(f"  SELFTEST FAIL: {f}")
         print(f"{gate}: selftest {'FAILED' if fails else 'OK'}")
         return selftest_fail if fails else 0
+    slack_reason = _slack_reason(argv, slack_ok, gate=gate)
     try:
         current = scan()
     except Exception as e:                              # noqa: BLE001 - exit 2 IS the report
@@ -266,7 +299,8 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
         grown = ratchet.regressions(current)  # type: ignore[arg-type]
         slack = ratchet.shrunk(current)  # type: ignore[arg-type,union-attr]
     unbaselined = hard(current) if hard else []
-    if grown or unbaselined:
+    loose = slack if slack_reason is None else []
+    if grown or unbaselined or loose:
         if grown:
             print(header(len(grown)) if header else (
                 f"{gate}: {len(grown)} new {gained} the baseline does not list:" if is_set
@@ -275,11 +309,23 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
             print(f"  {_describe(row, describe, is_set=is_set)}")
         for line in unbaselined:
             print(f"  {line}")
-        for line in advice:
-            print(f"  {line}")
+        if grown or unbaselined:
+            for line in advice:
+                print(f"  {line}")
+        if loose:
+            print(_slack_header(gate, len(loose), ratchet.path.name, write_flags, is_set=is_set))
+            for row in loose:
+                print(f"  {row}" if is_set else f"  {row[0]}: {row[1]} site(s), baseline {row[2]}")
         return 1
     print(ok(current, slack) if ok else _ok(gate, scanned(), current, slack, write_flags[0], is_set=is_set))
     return 0
+
+
+def _slack_header(gate: str, n: int, baseline: str, write_flags: Sequence[str], *, is_set: bool) -> str:
+    what = "key(s) no longer found" if is_set else "row(s) above the file's count"
+    fix = f"run {write_flags[0]}" if write_flags else f"delete or lower the row(s) in {baseline}"
+    return (f"{gate}: {n} baseline {what} -- the gate stays armed at the old height until it "
+            f"tightens; {fix} in the same PR (or pass --slack-ok REASON):")
 
 
 def _written(gate: str, n: int, current: Any, *, is_set: bool) -> str:

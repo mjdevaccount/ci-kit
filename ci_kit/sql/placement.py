@@ -166,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"file(s), none grown; {scanned[0]} file(s) read{note})")
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: scanned[0],
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: scanned[0],
         scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, floor=1, gained="SQL site(s) outside the repositories", describe=describe, ok=ok,
         advice=(f"SQL lives under {', '.join(a.owner)}: put the statement behind a repository method.",))

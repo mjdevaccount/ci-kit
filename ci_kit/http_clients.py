@@ -127,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return f"GREW: {rel} now {now} hand-built HTTP client(s), baseline {base}. It may not gain any."
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: scanned[0],
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: scanned[0],
         scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, floor=1, gained="hand-built HTTP client(s) off the seam", describe=describe,
         advice=(f"The seam: {a.use}.",))

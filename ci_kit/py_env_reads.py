@@ -153,7 +153,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return counts
 
     return site_lint.run(
-        ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: scanned[0],
+        site_lint.ratchet_argv(a), gate=GATE, scan=scan, scanned=lambda: scanned[0],
         scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
         selftest=selftest, gained="raw env read(s)", floor=min(floors.values()), advice=(
             "Declare the variable in the config surface (an --exempt path) and read it from there:",
