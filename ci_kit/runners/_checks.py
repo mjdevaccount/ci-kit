@@ -34,8 +34,11 @@ KEYS = {
     #   cap while MemAvailable cannot see its growth yet (default peak_mb; <= peak_mb)
     # starve_s: this pool's own STARVE_S -- how long its oldest job waits, held without a
     #   reservation, before the allocator drains for it (default 300)
+    # head_start_s: seconds ADDED to this pool's oldest wait when a one-job-per-boot supervisor picks
+    #   which pool's job takes its one VM (default 0 = pure oldest-wait). Bounded: a rival that has
+    #   waited head_start_s longer still goes first, so a head start cannot starve a pool forever.
     "pool": {"enabled", "min_idle", "max_runners", "cpus", "memory_mb", "pids", "labels", "peak_mb", "repo",
-             "variable", "young_mb", "starve_s"},
+             "variable", "young_mb", "starve_s", "head_start_s"},
 }
 
 

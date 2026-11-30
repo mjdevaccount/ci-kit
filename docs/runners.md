@@ -22,6 +22,12 @@ Each pool has `min_idle`, optional `max_runners` (absent = derived from admissio
 `peak_mb`, optional `young_mb` / `starve_s`, and, for a second pool of one repo by job class,
 `repo` + its own `labels` + its own `variable`.
 
+A pool in a `one_job_per_boot` block may also declare `head_start_s` (0..3600, default 0): seconds
+added to its oldest job's wait when that block's supervisor picks which pool's job takes the one
+VM. Pure oldest-wait is the default; a head start lets a serial lane (a PR queue's head) go first
+without starving a rival, which still wins once it has waited `head_start_s` longer. Declared on
+any other block it is refused: nothing there picks between pools, so the number would fire nowhere.
+
 ## The kit (`runners-kit.yml`)
 
 What the domain decides once. These are its extension points:
