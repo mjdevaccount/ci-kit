@@ -156,7 +156,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
-<summary><b>Structure and contracts</b> (6)</summary>
+<summary><b>Structure and contracts</b> (7)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
@@ -166,6 +166,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-api-diff` | a committed OpenAPI contract may grow, never break (oasdiff) | [gates/structure](docs/gates/structure.md) |
 | `ci-image-pr-filter` | every Dockerfile COPY is listed in the image PR build's paths-filter (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-migration-open-prs` | a migration number is not already taken on the base or by an older open PR | [gates/structure](docs/gates/structure.md) |
+| `ci-stage-imports` | every import an image stage's entrypoints can reach, function scope included, is installed in that stage (`lock` extra; `--installed` is stdlib-only) | [gates/structure](docs/gates/structure.md#ci-stage-imports) |
 
 </details>
 

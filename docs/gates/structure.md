@@ -11,6 +11,7 @@ small CLI, with the same 0/1/2 contract and a `--selftest`.
 | `ci-api-diff` | `ci_kit/api_diff.py` | a breaking change to a committed OpenAPI contract (oasdiff) |
 | `ci-image-pr-filter` | `ci_kit/image_pr_filter.py` | a Dockerfile COPY that the PR build's paths-filter does not list |
 | `ci-migration-open-prs` | `ci_kit/migration_open_prs.py` | a migration number already taken on the base or by an older open PR |
+| `ci-stage-imports` | `ci_kit/stage_imports.py` | an import a stage's entrypoints can reach that the stage does not install |
 
 ## `ci-blind-parse`
 
@@ -106,3 +107,31 @@ no row. A newer PR holding the same number is that PR's finding: whoever opened 
   `GITHUB_TOKEN` / `gh auth token`). `--prs-json` replays a saved list.
 - No token or unreachable is exit 2; so is a pattern that matches nothing on the base or the
   branch (a repo with no migrations yet included: a mistyped `--dir` must not pass).
+
+## `ci-stage-imports`
+
+Every import an image stage's containers can REACH must resolve in that stage's install (v1.73.0).
+Moving a package into a dependency group only one stage syncs breaks a FUNCTION-SCOPE import of
+it in code another stage runs, and only when that code fires: boot smoke tests stay green. The
+walk (`ci_kit/import_closure.py`, stdlib only) follows every `import` / `from ... import` /
+literal `import_module(...)` from each `--entry STAGE=MODULE` through every `--first-party`
+module it reaches, and reports the chain that reaches each finding.
+
+- Not a requirement, each counted: `if TYPE_CHECKING:`; a `try:` whose handler catches
+  `ImportError` without re-raising (`guarded`); a non-root module's `__main__` block.
+- A COMPUTED `import_module(var)` widens the walk to the importer's whole package; a string
+  constant naming a first-party module (`pkg.x.y:Cls`) is an edge (a registry loads it later).
+  `--dynamic GLOB` roots files no AST can find; `--entry-points` roots `[project.entry-points]`;
+  `--script-dir DIR` follows bare-name sibling imports a script's own `sys.path[0]` makes work.
+- LOCK mode (default, every PR, the `lock` extra): each reached import's providing dist, read
+  from the RUNNING venv's metadata, must be in the stage's closure from `ci_kit.lock_closure`
+  (the reader `ci-dep-closure` shares, same `--python` / `--arch` / `--glibc` target). Files
+  come from `git ls-files`.
+- `--installed --stage S` (a RUN in each final image stage): `importlib.util.find_spec` inside
+  the built venv. Stdlib only, so it runs with the kit on `PYTHONPATH` beside a `--no-dev` venv;
+  files come from the filesystem (an image has no `.git`).
+- `--acknowledged FILE`: `STAGE|* MODULE PACKAGE  # reason`, the reason required. Shrink-only:
+  in lock mode an entry no finding uses is STALE, exit 1 (a `*` row only once every stage ran).
+- Exit 2: no `--first-party` or `--entry`, an entrypoint module that does not exist, an
+  unreadable or unparseable input, a reason-less acknowledgement, an unknown `--stage`, lock
+  mode without `--python`.
