@@ -8,8 +8,13 @@ never earned.
 
 A RATCHET, NOT A BAN. A gate that fails on day one is bypassed on day one, so the baseline is the
 current count of every module already over, and only GROWTH fails: a new module over the cap, or
-a grandfathered one getting longer. Shrinking is never a failure; the OK line says how much slack
-the baseline can give back (`--write-baseline` in the same PR).
+a grandfathered one getting longer.
+
+SLACK FAILS TOO (v1.78.0). A module that shrank, or dropped under the cap, or is gone, while its
+baseline row still says the old number, leaves the gate armed at the OLD height: the module can
+grow back to it and pass. Measured in the first consumer: one module shrank from 621 lines to 341
+and its row stayed at 621 for weeks, so 280 lines of regrowth would have gone green. Shrinking is
+always welcome; the baseline tightens in the SAME PR (`--write-baseline`).
 
 PHYSICAL LINES, not statements and not lines-minus-comments: the cap exists so a module stays
 readable in one sitting, and counting only code would make documentation a way to dodge it.
@@ -27,7 +32,7 @@ declare itself. Omit every `--unruled` and this check is off.
               [--baseline ci/line_cap_baseline.txt] [--write-baseline] [--root DIR] [--selftest]
   (`@FILE` reads one argument per line; `--write` is an alias of `--write-baseline`.)
 
-Exit 0 clean, 1 grown or new, 2 could not look (a ruled dir under its floor, an unruled one).
+Exit 0 clean, 1 grown, new or slack, 2 could not look (a ruled dir under its floor, an unruled one).
 """
 
 from __future__ import annotations
@@ -80,6 +85,16 @@ def _unruled(values: Sequence[str]) -> dict[str, str]:
     return out
 
 
+def slack_findings(ratchet: RatchetCount, current: Mapping[str, int], cap: int) -> list[str]:
+    """One line per baseline row above the module's length now: the gate would let it regrow."""
+    out = []
+    for rel, now, base in ratchet.shrunk(dict(current)):
+        state = f"{now} lines" if now else f"under the {cap}-line cap or gone"
+        out.append(f"SLACK: {rel} is {state}, baseline {base}. Tighten the baseline in this PR "
+                   f"(--write-baseline), or {base - now} line(s) of regrowth would pass.")
+    return out
+
+
 def selftest() -> list[str]:
     import contextlib
     import io
@@ -100,6 +115,10 @@ def selftest() -> list[str]:
             fails.append("a NEW module over the cap was not a regression")
         if base.shrunk({"service/big.py": 420}) != [("service/big.py", 420, 450)]:
             fails.append("a shrunk module was not reported as slack")
+        if len(slack_findings(base, {"service/big.py": 420}, 400)) != 1 or slack_findings(base, {"service/big.py": 450}, 400):
+            fails.append("slack was not a finding, or a module AT its baseline was one")
+        if "under the 400-line cap or gone" not in "".join(slack_findings(base, {}, 400)):
+            fails.append("a module that left the over-cap set kept its row silently")
     if unruled_dirs(["flows/h.py", "service/x.py", "tests/t.py", "setup.py"], ["service"],
                     {"tests": "why", ".": "why"}) != ["flows"]:
         fails.append("a python file under a new top-level dir was not reported as unruled")
@@ -120,6 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     a, root, floors = site_lint.parse_gate(ap, argv, gate=GATE, selftest=selftest)
     unruled = _unruled(a.unruled)
     baseline = site_lint.under(root, a.baseline)
+    ratchet = RatchetCount(baseline, kept_header(baseline, HEADER))
     seen: dict[str, int] = {}
 
     def scan() -> dict[str, int]:
@@ -149,7 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     return site_lint.run(
         ["--write"] if a.write else [], gate=GATE, scan=scan, scanned=lambda: seen.get("total", 0),
-        scan_dirs=list(floors), ratchet=RatchetCount(baseline, kept_header(baseline, HEADER)),
+        scan_dirs=list(floors), ratchet=ratchet, hard=lambda cur: slack_findings(ratchet, cur, a.cap),
         selftest=selftest, gained="lines over the cap", advice=(), floor=1, describe=describe, ok=ok,
         header=lambda n: f"{GATE}: {n} module(s) over the {a.cap}-line cap and growing ({seen['total']} scanned)",
         written=lambda c: (f"{GATE}: baseline written with {len(c)} module(s) over the {a.cap}-line cap, "
