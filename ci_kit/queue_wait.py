@@ -35,6 +35,12 @@ never matched (a typo); one whose newest run is older (a renamed branch, a remov
 used to be right, and IDLE would hide it forever); runs read with no wait in any (a startup_failure
 has no jobs). A widened sample under `--min-runs` is still judged: over a limit exits 1.
 
+A PARK IS NOT A RUNNER WAIT (v1.75.0). A job the PR queue parked (its runs-on is
+pr_parkwait.WAIT_LABEL, which no runner serves: the review gate's `queue wait`, a CI admission's
+deferred job) waits for its TURN, not for a runner; scored, a parked `unit tests` cancelled after
+40 min behind the head is a 40-min censored wait and the p95 gate goes red on the queue working.
+It is excluded from both units (`_parked`); the queue's own wait is head-to-merge, measured apart.
+
 Exit 0 = measured and every given limit (`--max-p90`, `--max-p95`) held, or IDLE; 1 = over one;
 2 = could not measure (any exception, a stale or never-matching filter, runs with nothing to
 measure, a sample under `--min-runs` within the limits -- a gate that measured nothing has verified
@@ -48,6 +54,8 @@ import json
 import os
 import subprocess
 import sys
+
+from ci_kit.pr_parkwait import WAIT_LABEL
 
 Wait = tuple[int, float, bool]  # (run id, seconds, censored)
 
@@ -63,6 +71,11 @@ def _api(path: str) -> dict:
     return json.loads(r.stdout)
 
 
+def _parked(j: dict) -> bool:
+    """A job the PR queue parked on the wait label: it waited for its turn, never for a runner."""
+    return WAIT_LABEL in (j.get("labels") or [])
+
+
 def _ran(j: dict) -> bool:
     """Did a runner pick this job up? (A job cancelled while QUEUED has started_at = created_at and
     no runner_name; skipped jobs never had a runner either.)"""
@@ -71,7 +84,7 @@ def _ran(j: dict) -> bool:
 
 def _queued_out(j: dict) -> bool:
     """A job that waited and ended without a runner: cancelled/timed out while queued."""
-    return (not _ran(j) and j.get("conclusion") != "skipped"
+    return (not _ran(j) and not _parked(j) and j.get("conclusion") != "skipped"
             and bool(j.get("created_at")) and bool(j.get("completed_at")))
 
 

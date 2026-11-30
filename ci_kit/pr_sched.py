@@ -160,8 +160,8 @@ def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     out = []
     for r in newest.values():
         if r.get("status") != "completed":
-            if pr_parkwait.waiting(run_jobs(repo, int(r["id"]), read)):
-                out.append({**r, "deferred": True, "waiting": True})
+            if pr_parkwait.waiting(jobs := run_jobs(repo, int(r["id"]), read)):
+                out.append({**r, "deferred": True, "waiting": True, "whole": pr_parkwait.whole(jobs)})
             continue
         if r.get("conclusion") == "cancelled":
             out.append({**r, "deferred": True} if pr_parkwait.held(run_jobs(repo, int(r["id"]), read)) else r)
@@ -309,12 +309,37 @@ def _grant(msg: str) -> str:
     return msg
 
 
+def reparkable(r: dict) -> bool:
+    """A preempted REVIEW park that may be re-run WHOLE at once, pool or no pool: its run was cancelled
+    before `queue wait` was skipped (held -> `deferred`), it has ENDED, and the re-run is still an
+    attempt admission may park (< MAX_ATTEMPT). Re-run, `decide` defers it into `queue wait` (pending, holding
+    no scarce runner) or admits it to queue on the pool -- pending either way. Left cancelled, the
+    caller's always-run `review gate` reads RED until the pools have room: measured on a consumer
+    2026-11-30 (pass 46368981397, run 46368535494). Never inside the preempting pass: the cancelled run
+    took 175 s to end (its `review gate` waited for a runner), past any wait a pass can afford
+    (reviewer 947). Cost, accepted (reviewer 948): the re-park and its later resume are TWO attempts of
+    the no-starving budget, and a preemption at attempt MAX_ATTEMPT-1 still reads red until room
+    (docs/pr-ops/autoupdate.md § CI admission)."""
+    return (bool(r.get("deferred")) and not r.get("waiting") and r.get("conclusion") == "cancelled"
+            and int(r.get("run_attempt") or 1) + 1 < MAX_ATTEMPT)
+
+
+def _repark(repo: str, n: int, parks: list[dict], read: Gh, write: Gh, summary: list[str]) -> int:
+    """Re-run each `reparkable` run WHOLE. 1 if any re-run was refused (the label stays), else 0."""
+    errs = [e for e in (rerun(repo, x, write, read) for x in parks) if e]
+    summary.append(f"#{n}: preempted review re-run whole to wait pending ({len(parks)} run(s))"
+                   + (f": REFUSED: {'; '.join(errs)}" if errs else ""))
+    if errs:
+        print(f"::error::#{n}: re-park refused: {'; '.join(errs)}")
+    return int(bool(errs))
+
+
 def rerun(repo: str, r: dict, write: Gh, read: Gh | None = None) -> str:
     """'' on success. A parked review re-runs WHOLE (its `pre` job must decide again); a preempted
     run re-runs its cancelled jobs (finished ones are kept); a park WAITING in `queue wait` is
     cancelled first, then re-run whole (pr_parkwait.resume: an active run cannot be re-run)."""
     if r.get("waiting"):
-        return _grant(pr_parkwait.resume(repo, int(r["id"]), read or write, write))
+        return _grant(pr_parkwait.resume(repo, int(r["id"]), read or write, write, whole=r.get("whole", True)))
     verb = "rerun" if r.get("deferred") else "rerun-failed-jobs"
     got = write("api", "-X", "POST", f"repos/{repo}/actions/runs/{r['id']}/{verb}")
     return "" if got.returncode == 0 else _grant((got.stderr or got.stdout or "").strip()[-300:])
@@ -397,7 +422,7 @@ def pass_(repo: str, prs: list[dict], capacity: dict[str, int], read: Gh, write:
         print(f"::warning::queue-head-starved {line}")
         summary.append(f"HEAD STARVED: {line}")
     preempt = [] if off else s.preempt
-    errors += _park(repo, preempt, write, summary)
+    errors += _park(repo, preempt, write, summary, read, {int(p['number']): str(p.get('headRefOid') or '') for p in same})
     room = not any(j.status == "queued" for j in jobs) and not s.demand
     errors += _refill(repo, same, hn, Refill({j.pr for j, _ in preempt}, set(updated), room, now, 2 * stall_s,
                                              comments), read, write, summary, behind)
@@ -450,17 +475,46 @@ def _starved(repo: str, p: dict, line: str, write: Gh, comments: Comments | None
     return f"page {note}", 0
 
 
-def _park(repo: str, preempt: list[tuple[pr_queue.Job, str]], write: Gh, summary: list[str]) -> int:
+def _readmittable(repo: str, j: pr_queue.Job, read: Gh, heads: dict[int, str]) -> int | None:
+    """The run's finished `queue admit` job id when the run is at the PR's CURRENT head, else None
+    (a plain cancel). A superseded run re-run would start in the caller's concurrency group and
+    cancel the new head's run (reviewer F3, 2026-11-30); an unreadable run is no proof either."""
+    admit = pr_parkwait.admit_job(run_jobs(repo, j.run, read))
+    if admit is None:
+        return None
+    got = _json(read, "api", f"repos/{repo}/actions/runs/{j.run}")
+    sha = str((got or {}).get("head_sha") or "") if isinstance(got, dict) else ""
+    return admit if sha and sha == heads.get(j.pr) else None
+
+
+def _park(repo: str, preempt: list[tuple[pr_queue.Job, str]], write: Gh, summary: list[str],
+          read: Gh | None = None, heads: dict[int, str] | None = None) -> int:
     """Label each PR `schedule` named, THEN cancel its run. Returns the errors.
 
     Label first: `_refill` finds parked work by the label, so a run cancelled on an unlabelled PR
-    would be stranded. No label, no cancel -- the job keeps the pool and runs to its end."""
+    would be stranded. No label, no cancel -- the job keeps the pool and runs to its end.
+
+    A run with a finished `queue admit` job (a CI workflow's admission, v1.75.0) is RE-ADMITTED
+    instead (pr_parkwait.readmit: cancel -> ended -> re-run that job): deferred, its scarce job waits
+    PENDING on the wait label rather than reading red (`gh pr checks` prints cancelled as `fail`)
+    until the refill. A refused re-admission is an error and leaves the plain preemption."""
     errors = 0
     for j, why in preempt:
         if not _label(repo, j.pr, write, True):
             errors += 1
             print(f"::error::#{j.pr}: could not add `{PARKED}`, so run {j.run} was NOT parked")
             summary.append(f"#{j.pr}: park of run {j.run} skipped: `{PARKED}` could not be added")
+            continue
+        admit = _readmittable(repo, j, read, heads or {}) if read else None
+        if admit is not None:
+            err = _grant(pr_parkwait.readmit(repo, j.run, admit, read, write, parked=j.name,
+                                             jobs_of=lambda run=j.run: run_jobs(repo, run, read)))
+            if err:
+                errors += 1
+                print(f"::error::#{j.pr}: run {j.run} parked, NOT re-admitted: {err}")
+                summary.append(f"#{j.pr}: PARKED run {j.run} ({j.name}), re-admission FAILED: {err}")
+            else:
+                summary.append(f"#{j.pr}: PARKED run {j.run} ({j.name}) -> re-admitted, waits pending: {why}")
             continue
         got = write("api", "-X", "POST", f"repos/{repo}/actions/runs/{j.run}/cancel")
         if got.returncode:
@@ -520,6 +574,10 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
             summary.append(f"#{n}: head, parked and behind main -> the queue's update is its fresh run")
             continue
         if not is_head and (refilled or not r.room):
+            if parks := [x for x in runs if reparkable(x)]:
+                errors += _repark(repo, n, parks, read, write, summary)
+                first = False  # it is the next in line: the ones behind it still wait for it
+                continue
             since = min((_ts(x.get("updated_at")) or r.now) for x in runs)
             line = f"#{n}: parked ({len(runs)} run(s)) {(r.now - since) / 60:.0f} min, waits for a free pool" + (
                 f" (red outside its parked run(s): {', '.join(beyond[n][:3])} -- refills after every PR that can land)"
