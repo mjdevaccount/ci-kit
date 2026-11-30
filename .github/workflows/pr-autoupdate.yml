@@ -210,6 +210,11 @@ on:
           token's Actions: Read and write
         type: string
         default: ""
+      train-tests:
+        description: >-
+          the merge train's own `train-tests` (so this pass wakes the train on the same candidates): comma-separated required checks the TRAIN proves on its own merge commit (v1.74.0, bors' rule): a PR boards with them pending, parked by the PR queue or cancelled at its head -- never FAILED -- and the train still needs every required check green to land. Each must be in required-checks (else a red run). '' = off: a rider needs every required check green at its head
+        type: string
+        default: ""
       train-min-batch:
         description: the train's own min-batch (dispatch only with at least this many candidates)
         type: number
@@ -387,6 +392,7 @@ jobs:
       # env vars, never flags (the older-@v1-tool reason above)
       CI_KIT_TRAIN_WORKFLOW: ${{ inputs.train-workflow }}
       CI_KIT_TRAIN_MIN_BATCH: ${{ inputs.train-min-batch }}
+      CI_KIT_TRAIN_TESTS: ${{ inputs.train-tests }}
       CI_KIT_TRAIN_STALE_MIN: ${{ inputs.train-stale-minutes }}
       CI_KIT_CANCEL_DOOMED: ${{ inputs.cancel-doomed-runs }}
       # the heal ladder: env vars, never flags (an older @v1 tool refuses a flag it does not know)

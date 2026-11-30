@@ -7,6 +7,18 @@ A CANDIDATE is an open PR that would land on its own the moment it were up to da
   * `mergeable` is not CONFLICTING;
   * every required check present on its head and green. The up-to-date requirement is the one
     thing NOT asked: being behind main is exactly what the train fixes.
+
+TRAIN-TESTED CHECKS (v1.74.0, `train-tests`; bors' "not rocket science" rule). A serial queue that
+PARKS every non-head's scarce-pool job (pr_sched, CI admission) never lets a waiting PR's `unit
+tests` go green at its head, so no PR behind the head was ever a candidate: measured on a consumer
+2026-11-30, every pass said `0 candidate(s)` while two PRs waited with their review PASSED. A check
+named in `tested` is one the TRAIN itself proves -- it runs on the train's merge commit (main + every
+rider), which is what bors tests and what strict protection's up-to-date run exists to approximate.
+A rider may board with it PENDING, PARKED or CANCELLED (no evidence either way); a FAILURE at its
+head still keeps it out (the PR's own red). Everything else -- the review gate first -- stays green
+at the rider's head, and the train PR needs EVERY required check green, `tested` included, before
+it lands; a `tested` check that ends SKIPPED or NEUTRAL there is phase `unproven`. A `tested` name
+the caller does not require would be proven by nothing: `bad_tested` refuses it, and the pass is red.
 The caller's review gate is a required check, so "green" includes its verdict at that head; the
 compose step asks the gate's own runs again (github.review_passed) before a PR rides.
 
@@ -122,8 +134,39 @@ def rider_gate(bodies: list[str], head: str) -> tuple[str, str]:
     return "ride", ""
 
 
-def why_not(pr: dict, required: tuple[str, ...], base: str = "main") -> str:
-    """'' when the PR may ride a train, else why not (the summary prints it)."""
+TESTS_ENV = "CI_KIT_TRAIN_TESTS"
+
+
+def tested_from(raw: str | None) -> tuple[str, ...]:
+    """The `train-tests` names from their comma-separated input (env TESTS_ENV). Pure."""
+    return tuple(s.strip() for s in str(raw or "").split(",") if s.strip())
+
+
+def bad_tested(tested: tuple[str, ...], required: tuple[str, ...]) -> str:
+    """'' when every train-tested name is a required check, else
+    WHY: a check the train does not require proves nothing, so a rider skipping it would land unrun.
+    Refused too: `tested` with NO required checks (checks() then reads only the checks PRESENT, so a
+    train whose `unit tests` never reported would read green -- reviewer 944 F1), and `tested`
+    covering EVERY required check (nothing -- the review gate first -- would be asked at the
+    rider's own head, 944 F4)."""
+    if tested and not required:
+        return ("train-tests needs required-checks: with none, a train-tested check that never reports "
+                "reads as absent, not pending, and the train could land without it")
+    if tested and set(tested) >= set(required) - {QUEUE_STATUS}:  # checks() never reads the queue hold
+        return (f"train-tests covers every required check ({', '.join(required)}): nothing would be "
+                "asked green at a rider's own head (its review verdict first) -- name only the checks the train proves")
+    missing = [t for t in tested if t not in required]
+    if missing:
+        return (f"train-tests names {', '.join(missing)}, not in required-checks ({', '.join(required)}): "
+                "the train would never run it, so a rider could land without it -- list it in required-checks")
+    if QUEUE_STATUS in tested:
+        return f"train-tests may not name {QUEUE_STATUS} (the queue hold is order, not a check)"
+    return ""
+
+
+def why_not(pr: dict, required: tuple[str, ...], base: str = "main", tested: tuple[str, ...] = ()) -> str:
+    """'' when the PR may ride a train, else why not (the summary prints it). `tested` = the checks
+    the train proves (module docstring): pending / parked / cancelled at the rider's head is no bar."""
     if pr.get("isCrossRepository"):
         return "a fork"
     if is_train(pr):
@@ -142,31 +185,51 @@ def why_not(pr: dict, required: tuple[str, ...], base: str = "main") -> str:
     if (pr.get("mergeable") or "").upper() == "CONFLICTING":
         return "conflicts with main"
     state, names = checks(pr.get("statusCheckRollup"), required)
+    if state == "pending" and tested and set(names) <= set(tested):
+        return ""  # only train-tested checks still to come: the train's own run proves them
     if state != "green":
         return f"checks {state} ({', '.join(names[:4])})"
     return ""
 
 
 def candidates(prs: list[dict], required: tuple[str, ...], base: str = "main",
-               exclude: frozenset[int] = frozenset()) -> tuple[list[dict], list[tuple[dict, str]]]:
+               exclude: frozenset[int] = frozenset(),
+               tested: tuple[str, ...] = ()) -> tuple[list[dict], list[tuple[dict, str]]]:
     """(candidates lowest PR number first, [(pr, why not)]). `exclude` = numbers ejected this run."""
     ok, no = [], []
     for p in sorted(prs, key=landing_order):
-        why = "ejected from a train this run" if p.get("number") in exclude else why_not(p, required, base)
+        why = "ejected from a train this run" if p.get("number") in exclude else why_not(p, required, base, tested)
         (no.append((p, why)) if why else ok.append(p))
     return ok, no
 
 
+def unproven(rollup: list[dict] | None, tested: tuple[str, ...]) -> list[str]:
+    """The train-tested names NOT concluded SUCCESS on the train (944 F6). checks() counts SKIPPED and
+    NEUTRAL as a pass; for a check a rider boarded WITHOUT, the train's run is the only proof there
+    is, so a skip is no proof. A name reported twice needs SUCCESS on every report. Pure."""
+    seen: dict[str, bool] = {}
+    for c in rollup or []:
+        name = c.get("name") or c.get("context") or ""
+        if name in tested:
+            ok = ((c.get("state") or "").upper() == "SUCCESS" if "state" in c and "status" not in c
+                  else (c.get("conclusion") or "").upper() == "SUCCESS")
+            seen[name] = seen.get(name, True) and ok
+    return sorted(t for t in tested if not seen.get(t))
+
+
 def phase(train: dict, root: str, main_sha: str, age_min: float, stale_minutes: float,
-          required: tuple[str, ...]) -> tuple[str, list[str]]:
+          required: tuple[str, ...], tested: tuple[str, ...] = ()) -> tuple[str, list[str]]:
     """(phase, names) of an OPEN train PR -- see the module docstring. `root` is the main commit
-    the train was composed on."""
+    the train was composed on. Every required check green but a train-tested one SKIPPED/NEUTRAL
+    is `unproven`: the train cannot land, and nothing says any rider is at fault (reviewer 945)."""
     if root != main_sha:
         return "stale", [f"main moved {root[:12]} -> {main_sha[:12]}"]
     state, names = checks(train.get("statusCheckRollup"), required)
     if state == "red":
         return "red", names
     if state == "green":
+        if bad := unproven(train.get("statusCheckRollup"), tested):
+            return "unproven", bad  # no evidence against a rider: phases.judge releases, never bisects
         return "green", []
     if age_min > stale_minutes:
         return "stuck", names

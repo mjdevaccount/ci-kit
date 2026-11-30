@@ -249,7 +249,7 @@ def judge(o: Opts, p: Pass, d: Path, train: dict, main_sha: str) -> tuple[bool, 
     root = tgit.out(d, "merge-base", main_sha, head)
     rode = tgit.riders_of(d, root, head)
     numbers = [n for n, _, _ in rode]
-    ph, names = policy.phase(train, root, main_sha, age_min(train.get("createdAt")), o.stale_minutes, o.required)
+    ph, names = policy.phase(train, root, main_sha, age_min(train.get("createdAt")), o.stale_minutes, o.required, o.tested)
     p.say(f"train #{m} ({len(rode)} PRs: {', '.join('#' + str(n) for n in numbers)}): {ph}"
           + (f" -- {', '.join(names[:6])}" if names else ""))
     if ph == "pending":
@@ -257,6 +257,16 @@ def judge(o: Opts, p: Pass, d: Path, train: dict, main_sha: str) -> tuple[bool, 
     if ph == "green":
         return land(o, p, train, rode)
     checks = ", ".join(names[:6])
+    if ph == "unproven":
+        # every required check green, a train-tested one SKIPPED/NEUTRAL: the train cannot land and no
+        # rider is at fault -- release for a retry (RETRY_LIMIT holds a head), never bisect (reviewer 945)
+        why = f"{checks} did not RUN on the train (a train-tested check must conclude SUCCESS; never job-skip it)"
+        _release(o, p, m, rode, "retry", f"Merge train #{m} could not prove its riders: {why}. No evidence "
+                                         "against any PR: this PR is recomposed into a fresh train.")
+        comment(o, p, m, f"Closed: {why}. Its PRs are recomposed, none ejected.")
+        close_train(o, p, train)
+        p.error(f"train #{m}: {why}; riders released for a retry (held after {policy.RETRY_LIMIT} at one head)")
+        return False, set(), frozenset()
     if ph == "red":
         said = _gate_said(o.repo, m)
         lost = "" if said else machinery(o, p, train)

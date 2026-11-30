@@ -800,3 +800,45 @@ def test_an_unreadable_app_identity_fails_the_pass_never_guesses(
     monkeypatch.delenv("CI_KIT_TOKEN_LOGIN", raising=False)
     with pytest.raises(subprocess.CalledProcessError):
         ops.me()
+
+
+PARKED_UNIT = [{"__typename": "CheckRun", "name": "unit tests", "status": "COMPLETED", "conclusion": "CANCELLED"},
+               GREEN[1]]
+
+
+def test_train_tests_board_riders_the_queue_parked_and_the_train_needs_their_unit_tests(world) -> None:
+    """v1.74.0, end to end: riders whose `unit tests` the queue CANCELLED (review passed) board a
+    train only with train-tests naming it; the open train is NOT green until its own unit tests are."""
+    repo, fake = world
+    for i in (1, 2):
+        fake.add(i, repo.pr(i, {f"f{i}.txt": f"{i}\n"}), statusCheckRollup=PARKED_UNIT)
+    p = cli.Pass()
+    assert cli.run(_opts(), p) == 0 and not fake.wrote("create"), p.summary   # off: the measured 0
+    p = cli.Pass()
+    assert cli.run(_opts(tested=("unit tests",)), p) == 0, p.summary
+    train = fake.prs[100]
+    assert train["title"] == "merge train: #1 #2"
+    train["statusCheckRollup"] = [{**GREEN[0], "conclusion": "CANCELLED"}, GREEN[1]]
+    fake.calls.clear()
+    assert cli.run(_opts(tested=("unit tests",)), cli.Pass()) == 0
+    assert not fake.wrote("merge"), "a train whose own unit tests did not pass must never land"
+
+
+@pytest.mark.parametrize("concl", ["SKIPPED", "NEUTRAL"])
+def test_a_train_that_never_ran_its_train_tested_check_releases_its_riders_never_ejects_must_fire(world, concl) -> None:
+    """Reviewer 945 #1, end to end: every required check green on the train but its train-tested
+    `unit tests` SKIPPED -- nothing proved the riders and nothing says one is at fault. The train
+    closes unmerged, the riders are RELEASED (no `train-ejected`), and the pass is RED."""
+    repo, fake = world
+    for i in (1, 2):
+        fake.add(i, repo.pr(i, {f"f{i}.txt": f"{i}\n"}), statusCheckRollup=PARKED_UNIT)
+    assert cli.run(_opts(tested=("unit tests",)), cli.Pass()) == 0
+    train = fake.prs[100]
+    train["statusCheckRollup"] = [{**g, "conclusion": concl} if g["name"] == "unit tests" else g for g in GREEN]
+    p = cli.Pass()
+    assert cli.run(_opts(tested=("unit tests",)), p) == 1, p.summary
+    assert not fake.wrote("merge"), "a train that never ran a train-tested check must never land"
+    assert fake.prs[100]["state"] == "closed"
+    assert not any(EJECTED in fake.prs[n]["labels"] for n in (1, 2)), "no evidence against a rider: never ejected"
+    # released as a RETRY (counted per head, RETRY_LIMIT holds it), so the same pass recomposes them
+    assert all("why=retry" in " ".join(fake.comments.get(n, [])) for n in (1, 2)), fake.comments

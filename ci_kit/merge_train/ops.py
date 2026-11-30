@@ -19,6 +19,7 @@ class Opts:
     repo: str
     base: str = "main"
     required: tuple[str, ...] = ()
+    tested: tuple[str, ...] = ()  # `train-tests`: checks the train proves (policy, TRAIN-TESTED)
     max_batch: int = 8
     min_batch: int = 2
     stale_minutes: float = 90
