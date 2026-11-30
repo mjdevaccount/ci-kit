@@ -27,6 +27,11 @@ def pool_findings(cfg: dict, kit: Kit, block: str) -> list[str]:
         if not isinstance(p, dict):
             continue
         f += _one_pool(where, repo, {**defaults, **p}, p, r, block)
+        # only a one-job-per-boot supervisor PICKS between pools; anywhere else the number would be
+        # read by nothing -- a priority that exists where it cannot fire
+        if "head_start_s" in p and not meta.one_job_per_boot:
+            f.append(f"{where}.head_start_s is read only by a one_job_per_boot block's supervisor; "
+                     f"{block} is not one")
     if f:
         return f
     for repo in ps:
@@ -79,6 +84,8 @@ def _one_pool(where: str, repo, p: dict, raw: dict, r: dict, block: str) -> list
                  f"p95 working set (a charge over the peak only ever holds the queue)")
     if "starve_s" in p and not (_nonneg_int(p["starve_s"]) and p["starve_s"] <= 3600):
         f.append(f"{where}.starve_s must be an integer 0..3600 (s a held job waits before the drain)")
+    if "head_start_s" in p and not (_nonneg_int(p["head_start_s"]) and p["head_start_s"] <= 3600):
+        f.append(f"{where}.head_start_s must be an integer 0..3600 (s added to its oldest wait)")
     if _nonneg_int(p.get("min_idle")) and _pos(p.get("max_runners")):
         if p["min_idle"] > p["max_runners"]:
             f.append(f"{where}: min_idle {p['min_idle']} > max_runners {p['max_runners']}")

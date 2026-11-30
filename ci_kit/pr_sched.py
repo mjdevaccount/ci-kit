@@ -44,7 +44,7 @@ import re
 import subprocess
 from collections.abc import Callable
 
-from ci_kit import pr_queue, redclass
+from ci_kit import pr_parkwait, pr_queue, redclass
 from ci_kit.ntfy import page, recent
 from ci_kit.pr_heal import PARKED  # ONE name; pr_heal reads it too
 
@@ -144,7 +144,9 @@ def pool_jobs(repo: str, read: Gh, capacity: dict[str, int], by_branch: dict[str
 
 def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     """(the PR's parked runs at its CURRENT head, anything still active there). A parked run is the
-    newest run of its workflow at that head and is cancelled, or holds a failed `review deferred`."""
+    newest run of its workflow at that head and is cancelled, or holds a failed `review deferred`,
+    or (v1.70.0) WAITS in `queue wait` -- active, so `waiting` (pr_parkwait.resume re-runs it). A
+    cancelled run that had reached `queue wait` re-runs WHOLE (`deferred`): `decide` must admit again."""
     sha = str(p.get("headRefOid") or "")
     got = _json(read, "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100")
     runs = (got or {}).get("workflow_runs") or [] if isinstance(got, dict) else []
@@ -157,9 +159,11 @@ def parked_runs(repo: str, p: dict, read: Gh) -> tuple[list[dict], bool]:
     out = []
     for r in newest.values():
         if r.get("status") != "completed":
+            if pr_parkwait.waiting(run_jobs(repo, int(r["id"]), read)):
+                out.append({**r, "deferred": True, "waiting": True})
             continue
         if r.get("conclusion") == "cancelled":
-            out.append(r)
+            out.append({**r, "deferred": True} if pr_parkwait.held(run_jobs(repo, int(r["id"]), read)) else r)
         elif r.get("conclusion") == "failure" and any(_deferred(j) for j in run_jobs(repo, int(r["id"]), read)):
             out.append({**r, "deferred": True})
     return out, active
@@ -191,18 +195,29 @@ def _at(run: dict, sha: str) -> bool:
     return not sha or str(run.get("head_sha") or sha) == sha
 
 
+def _owing_review_runs(repo: str, branch: str, read: Gh, sha: str = ""):
+    """Each active REVIEW-GATE run on this branch (at `sha`, when given) that can still owe a
+    verdict, as {job tail name: job}. Skipped: a run that is not the review gate, and a park waiting
+    its turn (v1.70.0, `pr_parkwait.waiting`) -- it reviews nothing, so it owes no verdict and an
+    update throws none away. Without that skip the model-admit park (`model review` completed
+    SUCCESS, its steps skipped) read as "the verdict is being recorded" and a BEHIND parked head was
+    held for a verdict never coming."""
+    for run in active_runs(repo, read, branch):
+        if not _at(run, sha):
+            continue
+        jobs = run_jobs(repo, int(run["id"]), read)
+        names = {_tail(j.get("name")): j for j in jobs}
+        if PRE_JOB in names and not pr_parkwait.waiting(jobs):
+            yield names
+
+
 def review_settled(repo: str, branch: str, read: Gh, sha: str = "") -> bool:
     """No review run on this branch still owes a verdict: each active run of the review gate has
     finished `record verdict` (or parked) -- since v1.35.0 its `verdict` job, which holds both.
     An update now cancels only the gate's tail, and the next
     run can carry -- the 03:58Z case: head #3073 BEHIND, verdict recorded, update held for the tail.
     With `sha` (the PR's head), only the runs AT that head are read (`_at`)."""
-    for run in active_runs(repo, read, branch):
-        if not _at(run, sha):
-            continue
-        names = {_tail(j.get("name")): j for j in run_jobs(repo, int(run["id"]), read)}
-        if PRE_JOB not in names:
-            continue  # not the review gate
+    for names in _owing_review_runs(repo, branch, read, sha):
         # since v1.35.0 both are steps of `verdict`: it completed (or was skipped: a carry) = settled
         done = [n for n in (RECORD_JOB, DEFERRED_JOB, VERDICT_JOB) if (names.get(n) or {}).get("status") == "completed"]
         if not done:
@@ -232,12 +247,7 @@ def review_young(repo: str, branch: str, read: Gh, now: float, young_s: float, s
     verdict is about to be recorded -- then the review is worth more than the minutes its CI burns
     at the stale head, and the head waits for the verdict as before (`review_settled`).
     With `sha` (the PR's head), only the runs AT that head are read (`_at`)."""
-    for run in active_runs(repo, read, branch):
-        if not _at(run, sha):
-            continue
-        names = {_tail(j.get("name")): j for j in run_jobs(repo, int(run["id"]), read)}
-        if PRE_JOB not in names:
-            continue  # not the review gate
+    for names in _owing_review_runs(repo, branch, read, sha):
         model = names.get(MODEL_JOB) or {}
         status = str(model.get("status") or "")
         if status == "completed" and model.get("conclusion") != "skipped":
@@ -298,9 +308,12 @@ def _grant(msg: str) -> str:
     return msg
 
 
-def rerun(repo: str, r: dict, write: Gh) -> str:
+def rerun(repo: str, r: dict, write: Gh, read: Gh | None = None) -> str:
     """'' on success. A parked review re-runs WHOLE (its `pre` job must decide again); a preempted
-    run re-runs its cancelled jobs (finished ones are kept)."""
+    run re-runs its cancelled jobs (finished ones are kept); a park WAITING in `queue wait` is
+    cancelled first, then re-run whole (pr_parkwait.resume: an active run cannot be re-run)."""
+    if r.get("waiting"):
+        return _grant(pr_parkwait.resume(repo, int(r["id"]), read or write, write))
     verb = "rerun" if r.get("deferred") else "rerun-failed-jobs"
     got = write("api", "-X", "POST", f"repos/{repo}/actions/runs/{r['id']}/{verb}")
     return "" if got.returncode == 0 else _grant((got.stderr or got.stdout or "").strip()[-300:])
@@ -513,7 +526,7 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
             continue
         # no budget needed here: admission and preemption stop parking a run at its MAX_ATTEMPT-th
         # attempt, so a re-run is the last one that can be parked
-        errs = [e for e in (rerun(repo, r, write) for r in runs) if e]
+        errs = [e for e in (rerun(repo, r, write, read) for r in runs) if e]
         if errs:
             errors += 1
             print(f"::error::#{n}: re-run refused: {'; '.join(errs)}")

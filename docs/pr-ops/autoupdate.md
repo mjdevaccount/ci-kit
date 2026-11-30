@@ -162,7 +162,11 @@ TIMING only. Nothing is skipped; a parked run is red until re-run. Inputs `scarc
 The review gate's `queue-priority` admission (`python -m ci_kit.pr_admit`) parks a later PR's full
 review while the head needs the sealed runner; it fails OPEN (a failed look reviews) and never
 parks a 4th attempt. `redclass` reads `review deferred` (a job until v1.35.0, a step of `verdict`
-since) as PARKED: `pr_heal` leaves it to the scheduler.
+since) as PARKED: `pr_heal` leaves it to the scheduler. Since v1.70.0 a park WAITS PENDING in the
+gate's `queue wait` job instead of ending red (docs/review-gate.md): `parked_runs` finds the active
+run as `waiting`, `rerun` releases it through `ci_kit/pr_parkwait.resume` (cancel, wait for the
+end, re-run WHOLE), and `review_settled` / `review_young` read a waiting run as owing no verdict, so
+a BEHIND parked head is updated rather than held.
 
 X=3 / N=15 come from one consumer repo's 2026-11-07..11-14 runs: sealed wait p90 12.7 min, run p50
 1.7; heavy wait p90 36.5, run p50 6.1; 85/90 sealed and 196/245 heavy inversions were inside 5 min
