@@ -12,6 +12,7 @@ small CLI, with the same 0/1/2 contract and a `--selftest`.
 | `ci-image-pr-filter` | `ci_kit/image_pr_filter.py` | a Dockerfile COPY that the PR build's paths-filter does not list |
 | `ci-migration-open-prs` | `ci_kit/migration_open_prs.py` | a migration number already taken on the base or by an older open PR |
 | `ci-stage-imports` | `ci_kit/stage_imports.py` | an import a stage's entrypoints can reach that the stage does not install |
+| `ci-claude-permissions` | `ci_kit/claude_permissions.py` | a Claude Code deny list that swallows a routine command or misses a destructive one |
 
 ## `ci-blind-parse`
 
@@ -136,3 +137,19 @@ module it reaches, and reports the chain that reaches each finding.
 - Exit 2: no `--first-party` or `--entry`, an entrypoint module that does not exist, an
   unreadable or unparseable input, a reason-less acknowledgement, an unknown `--stage`, lock
   mode without `--python`.
+
+## `ci-claude-permissions`
+
+Moved from a consumer (v1.76.0). Emulates Claude Code's documented permission matcher over a
+`.claude/settings.json` `permissions.deny` list (`--settings`): `Bash(prefix:*)` is a raw prefix,
+otherwise `*` matches any run of characters (spaces included), and a non-`Bash(...)` rule matches no
+shell command. Two command lists the repo keeps (`--routine FILE`, `--destructive FILE`, one command
+per line, `#` comments) are the contract: no deny rule may match a routine command, and every
+destructive command must meet one. The real matcher is not installable in CI, so this is an
+emulation; `prefix:*` is read with no word boundary, which errs toward the routine side (a
+destructive entry must not rely on it). Exit 2 when the settings file or either list is missing,
+not JSON, or empty.
+
+```
+ci-claude-permissions --routine ci/permissions_routine.txt --destructive ci/permissions_destructive.txt
+```

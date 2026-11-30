@@ -9,8 +9,8 @@ gate must prove it can fire, and the dependency policy. Everything else is a ref
 |---|---|
 | [gates/docs.md](gates/docs.md) | `ci-doc-lint`, `ci-manual-lint`, `ci-cog` |
 | [gates/secrets.md](gates/secrets.md) | `ci-secret-argv-lint`, `ci-gitleaks`, `ci-hidden-unicode`, `ci-declared-literal`, `ci-consumer-words` |
-| [gates/ratchets.md](gates/ratchets.md) | `ci-line-cap`, `ci-function-clones`, `ci-dup-code`, `ci-test-standins`, `ci-untested-modules`, `ci-guards-have-tests`, `ci-http-clients`, `ci-sql-placement`, `ci-env-reads`, `ci-py-env-reads`, `ci-unread-fields`, `ci-guard-selfproof` |
-| [gates/structure.md](gates/structure.md) | `ci-blind-parse`, `ci-quarantine`, `ci-gate-lint`, `ci-api-diff`, `ci-image-pr-filter`, `ci-migration-open-prs`, `ci-stage-imports` |
+| [gates/ratchets.md](gates/ratchets.md) | `ci-line-cap`, `ci-function-clones`, `ci-dup-code`, `ci-test-standins`, `ci-untested-modules`, `ci-guards-have-tests`, `ci-http-clients`, `ci-sql-placement`, `ci-env-reads`, `ci-py-env-reads`, `ci-unread-fields`, `ci-guard-selfproof`, `ci-scaffold-coverage` |
+| [gates/structure.md](gates/structure.md) | `ci-blind-parse`, `ci-quarantine`, `ci-gate-lint`, `ci-api-diff`, `ci-image-pr-filter`, `ci-migration-open-prs`, `ci-stage-imports`, `ci-claude-permissions` |
 | [gates/sql.md](gates/sql.md) | `ci-sql-casts`, `ci-pit-reads`, `ci-decimal-reads`, `ci-phantom-columns`, `ci-column-comments` (the `sql` extra) |
 | [gates/supply-chain.md](gates/supply-chain.md) | `ci-pin-drift`, `ci-green`, `ci-tf-seed`, `ci-queue-wait`, `release_bin`, `git_ssh.sh`, the shared Renovate preset |
 

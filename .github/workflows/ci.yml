@@ -205,6 +205,16 @@ jobs:
         with:
           tool: ci-stage-imports
           args: --selftest
+      - name: scaffold-coverage selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-scaffold-coverage
+          args: --selftest
+      - name: claude-permissions selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-claude-permissions
+          args: --selftest
       - name: test-standins selftest (through the action)
         uses: ./
         with:

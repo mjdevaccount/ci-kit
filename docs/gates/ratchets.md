@@ -20,6 +20,7 @@ these gates are a predicate on `ci_kit/site_lint.py`'s shared scan and CLI
 | `ci-env-reads` | `ci_kit/env_reads.py` | hand pipelines reading a `.env` file | `ci/env_reads_baseline.txt` |
 | `ci-py-env-reads` | `ci_kit/py_env_reads.py` | raw python environment reads outside the config surface | `ci/py_env_reads_baseline.txt` |
 | `ci-unread-fields` | `ci_kit/unread_fields.py` | declared config fields nothing reads | `ci/unread_fields_baseline.txt` |
+| `ci-scaffold-coverage` | `ci_kit/scaffold_coverage.py` | gate scripts that hand-roll their CLI | `ci/scaffold_coverage_baseline.txt` (hand-edited, `# why:` per key) |
 | `ci-dep-closure` | `ci_kit/dep_closure.py` | an image stage's dependency set or wheel bytes, either direction | none (`--baseline` required) |
 | `ci-guard-selfproof` | `ci_kit/guard_selfproof.py` | guard scripts with no selftest | `<scripts>/guard_selfproof_baseline.txt` |
 
@@ -183,3 +184,15 @@ The case that made it standing: an adversarial audit (2026-08-17) found three ra
 not fire (a warning budget running a bare `npx` that reported "0 warning(s), baseline 54", a route
 lint blind to 25 of 98 routes, a lint ruleset outside the CI change filter). All three were green
 and all three had passed human review.
+
+## `ci-scaffold-coverage`
+
+Moved from a consumer (v1.76.0). Counts the gate scripts matching `--gates GLOB` (fnmatch over
+tracked paths, e.g. `scripts/lint_*.py`) whose CLI does not run on `site_lint.run` / `check`. Read
+from the AST: the call must sit in `def main`, the `__main__` block, or a module-level function
+they reach by name; a mention, an uncalled import or a selftest-only call does not count. A wrapper
+whose CLI calls a kit module's `main` counts when that INSTALLED module calls `run` / `check`
+itself (one hop; a module that will not resolve is exit 2). The baseline is a SET of file stems,
+each under a `# why:` line, HAND-EDITED and shrink-only: there is no write flag, a bare key is a
+finding, and a key the scan no longer reports must be deleted. `--exclude STEM` leaves a gate out
+while another change owns it.

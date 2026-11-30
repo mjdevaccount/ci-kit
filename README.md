@@ -135,7 +135,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
-<summary><b>Code-shape ratchets</b> (10)</summary>
+<summary><b>Code-shape ratchets</b> (14)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
@@ -152,11 +152,12 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-unread-fields` | a declared config field nothing reads may not be added | [gates/ratchets](docs/gates/ratchets.md#ci-unread-fields) |
 | `ci-dep-closure` | each image stage's uv.lock dependency closure (dist set, wheel bytes) equals its baseline (`lock` extra) | [gates/ratchets](docs/gates/ratchets.md) |
 | `ci-guard-selfproof` | every guard script proves it can fail (`selftest()`) | [gates/ratchets](docs/gates/ratchets.md) |
+| `ci-scaffold-coverage` | no new gate script hand-rolls its CLI instead of `site_lint.run` / `check` | [gates/ratchets](docs/gates/ratchets.md#ci-scaffold-coverage) |
 
 </details>
 
 <details>
-<summary><b>Structure and contracts</b> (7)</summary>
+<summary><b>Structure and contracts</b> (8)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
@@ -167,6 +168,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-image-pr-filter` | every Dockerfile COPY is listed in the image PR build's paths-filter (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-migration-open-prs` | a migration number is not already taken on the base or by an older open PR | [gates/structure](docs/gates/structure.md) |
 | `ci-stage-imports` | every import an image stage's entrypoints can reach, function scope included, is installed in that stage (`lock` extra; `--installed` is stdlib-only) | [gates/structure](docs/gates/structure.md#ci-stage-imports) |
+| `ci-claude-permissions` | a Claude Code `permissions.deny` list denies every listed destructive command and no routine one | [gates/structure](docs/gates/structure.md#ci-claude-permissions) |
 
 </details>
 
