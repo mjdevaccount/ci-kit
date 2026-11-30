@@ -168,6 +168,36 @@ run as `waiting`, `rerun` releases it through `ci_kit/pr_parkwait.resume` (cance
 end, re-run WHOLE), and `review_settled` / `review_young` read a waiting run as owing no verdict, so
 a BEHIND parked head is updated rather than held.
 
+**CI admission** (v1.75.0). A preemption CANCELLED a non-head's CI run, and `gh pr checks` prints a
+cancelled job as `fail`: every PR behind the head showed red `unit tests` (and whatever else was
+running) until the refill. A CI workflow opts in with a job named `queue admit` that runs
+`python -m ci_kit.pr_admit --pool <the scarce job's runs-on> --attempt $GITHUB_RUN_ATTEMPT`, and
+gives the scarce job `runs-on: <the wait label>` while `defer == 'true' && attempt ==
+github.run_attempt` (else its real pool), plus a first step that fails if it ever runs deferred.
+Deferred, that job sits QUEUED on a label no runner serves: pending, holding nothing, the other
+jobs running as ever. THE ATTEMPT RULE makes every re-run that did not re-run `queue admit`
+(`rerun-failed-jobs` from the refill, pr_heal, a button) ignore the stale park, so nothing strands.
+The scheduler resumes a waiting CI park by cancel + `rerun-failed-jobs` (finished jobs kept), and
+preempts an ADMITTED run by cancel + re-running its `queue admit` JOB (`pr_parkwait.readmit`):
+admission decides again, and deferred, the job waits pending instead of reading red. A cancel that
+also caught a light job still running (`lint`, an image build) re-runs the run WHOLE instead, so no
+job is left cancelled; only a run at the PR's CURRENT head is re-admitted (a superseded run re-run
+would cancel the new head's run through the caller's concurrency group). A preempted REVIEW
+run (cancelled before `queue wait` was skipped: `held`) has no admission job: once it has ENDED
+the refill re-runs it WHOLE at once, pool or no pool (`pr_sched.reparkable`) -- `decide` defers it
+into `queue wait` or admits it to queue on the pool, pending either way (a whole re-run hides the
+earlier attempt's checks from the rollup, measured on scratch runs 2026-11-30), where left cancelled
+the caller's always-run `review gate` read red until the pools had room. Never inside the
+preempting pass: that run took 175 s to end, its `review gate` waiting for a runner. COST, accepted:
+a re-park and its later resume are TWO attempts of the no-starving budget (MAX_ATTEMPT), so a
+non-head can now be preempted fewer times before it can no longer be parked, and a preemption at
+attempt MAX_ATTEMPT-1 still reads red until room, as before -- its re-run would be attempt
+MAX_ATTEMPT, which admission never parks, so it would race the head for the runner it freed. Each re-park is
+one `decide` boot on the caller's secure pool, at most two per head. A push landing mid-pass can
+make a superseded run look re-parkable; its re-run then cancels the new head's run once, and the
+next pass recovers it. Admission never parks a merge train. `ci-queue-wait` does not score a
+parked job (it waited for its turn, not a runner). GitHub behaviour measured on scratch run 46361676129: `ci_kit/pr_parkwait.py`.
+
 X=3 / N=15 come from one consumer repo's 2026-11-07..11-14 runs: sealed wait p90 12.7 min, run p50
 1.7; heavy wait p90 36.5, run p50 6.1; 85/90 sealed and 196/245 heavy inversions were inside 5 min
 of the holder starting.

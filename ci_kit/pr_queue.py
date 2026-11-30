@@ -316,6 +316,11 @@ def admit(me: dict, head_pr: dict | None, head_demand: bool) -> tuple[bool, str]
     order (a fixed red, about to be head), and every PR when the head needs nothing all run."""
     if head_pr is None:
         return False, "no queue head"
+    if str(me.get("headRefName") or "").startswith("train/"):
+        # a merge train is no queue member (`member`), so it has no place in landing order to wait
+        # for: it IS how the queue lands its riders (v1.75.0, CI admission; the review gate's
+        # `decide` never asks for a train, whose mode is `train`)
+        return False, "a merge train is never parked: it is how the queue lands"
     if int(me["number"]) == int(head_pr["number"]):
         return False, "this PR is the queue head"
     if int(me["number"]) < int(head_pr["number"]):

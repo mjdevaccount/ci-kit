@@ -4,8 +4,10 @@
 .github/workflows/review-gate.yml (`queue-priority`): in `decide` (with --pending: a head whose
 review is still deciding counts as demand) and as the first step of `model review`, before the PR
 is checked out (GitHub hands a freed runner to any queued job, often not the oldest). Writes
-`defer=true|false`, `head=`, `why=` to GITHUB_OUTPUT. The policy is pr_queue.admit (pure); the
-scheduler that re-runs what this parks is ci_kit/pr_sched.py.
+`attempt=`, `defer=true|false`, `head=`, `why=` to GITHUB_OUTPUT. The policy is pr_queue.admit
+(pure); the scheduler that re-runs what this parks is ci_kit/pr_sched.py. Since v1.75.0 a CI
+workflow runs it too, as its job `queue admit`, and parks its scarce job on the wait label only
+while `attempt` equals github.run_attempt (pr_parkwait, "THE ATTEMPT RULE").
 
 FAILS OPEN: a look that fails, a label that cannot be added (the label is how pr-autoupdate FINDS
 parked work), or a run already re-run MAX_ATTEMPT times -- all REVIEW now. A park is never blind.
@@ -141,10 +143,13 @@ def admit_main(argv: list[str] | None = None) -> int:
         defer, why = False, f"admission could not look ({e}); running"
         print(f"::warning::{why}")
     why = " ".join(why.split())  # one line: it is a GITHUB_OUTPUT value
-    print(f"defer={str(defer).lower()} head={hn}: {why}")
+    print(f"defer={str(defer).lower()} head={hn} attempt={args.attempt}: {why}")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-            fh.write(f"defer={str(defer).lower()}\nhead={hn}\nwhy={why}\n")
+            # `attempt` = the run attempt this decision is FOR (v1.75.0): a CI job parks only while
+            # it equals github.run_attempt, so a re-run that did not re-run the admission ignores a
+            # stale park instead of waiting forever (pr_parkwait, "THE ATTEMPT RULE")
+            fh.write(f"attempt={args.attempt}\ndefer={str(defer).lower()}\nhead={hn}\nwhy={why}\n")
     return 0
 
 
