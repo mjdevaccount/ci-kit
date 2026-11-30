@@ -65,6 +65,9 @@ file every agent session loads, where a wrong pointer is followed rather than re
 - It checks `CLAUDE.md` (`--manual` for another) and nothing else unless asked. Optional checks,
   each a flag: stale migration ranges, a line budget, empty placeholder packages, reference-doc
   dirs plus a freshness stamp, and a total index (`--index docs/README.md`: every doc listed).
+- A file written at RUNTIME and correctly never tracked is `--artifact NAME=FILE`: exempt only
+  while the tracked producer `FILE` still contains `NAME`, so the exemption lapses with the producer
+  instead of outliving it (1.65.0; ported from the per-repo `doc_rot.py` copies it replaces).
 - Commit the flags in an args file and run `ci-manual-lint @scripts/manual_lint.args`, so CI and
   a workstation sweep read the same rules.
 - It replaced four per-repo copies of the same script that had drifted to 0.46-0.53 similarity.

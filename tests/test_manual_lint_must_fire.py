@@ -127,6 +127,24 @@ def test_exempt_prefix(new_repo) -> None:
     assert _lint(r, "--exempt-prefix", "service/flows/").returncode == 0
 
 
+def test_artifact_exempt_only_while_its_producer_still_names_it(new_repo) -> None:
+    """A runtime artifact (written on the box, never tracked) is not rot while its tracked
+    producer still writes it; the exemption LAPSES when the producer drops the name or goes."""
+    manual = "The index is `CATALOG.md`.\n"
+    r = _repo(new_repo, manual, {"scripts/indexer.py": "OUT = 'CATALOG.md'\n"})
+    assert _lint(r).returncode == 1                                   # no flag: a broken pointer
+    ok = _lint(r, "--artifact", "CATALOG.md=scripts/indexer.py")
+    assert ok.returncode == 0, ok.stdout
+    write(r / "scripts/indexer.py", "OUT = 'INDEX.md'\n")            # producer stopped writing it
+    git(r, "commit", "-qam", "rename")
+    lapsed = _lint(r, "--artifact", "CATALOG.md=scripts/indexer.py")
+    assert lapsed.returncode == 1 and "`CATALOG.md` is named" in lapsed.stdout, lapsed.stdout
+    gone = _lint(r, "--artifact", "CATALOG.md=scripts/nope.py")      # producer not tracked
+    assert gone.returncode == 1, gone.stdout
+    bad = _lint(r, "--artifact", "CATALOG.md")                        # not NAME=FILE
+    assert bad.returncode == 2, bad.stdout + bad.stderr
+
+
 def test_sibling_present_is_checked_absent_is_silent(new_repo, tmp_path: Path) -> None:
     manual = "Schema card: `other/docs/CARD.md`.\n"
     r = _repo(new_repo, manual)
