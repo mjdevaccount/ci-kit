@@ -190,11 +190,17 @@ def take_lane(o: Opts, p: Pass, prs: list[dict], train: str) -> list[tuple[dict,
 
 def queue_now(o: Opts, prs: list[dict]) -> dict[int, tuple[str, str]]:
     """What `queue/position` each PR should read with NO train open: pr_hold.desired over `prs`,
-    skipping pr_queue.blocked (the same head pr-autoupdate's hold derives, minus the parked /
-    machinery sets only it reads -- a PR it would also skip simply waits for its next pass)."""
+    skipping pr_queue.blocked (the same head pr-autoupdate's hold derives, minus the machinery set
+    only it reads -- a PR it would also skip simply waits for its next pass). The PARKED set it
+    reads too, from the same `queue:parked` label (v1.72.0): a CURRENT parked PR red only from the
+    queue's cancels is the hold's head, and a train that skipped it would give the lane to a later
+    PR while the hold's head still held it -- two lane holders (reviewer, ledger 941 F1-3). A read
+    without labels is an empty set: the old head, never a wider one."""
     from ci_kit import pr_queue
+    from ci_kit.pr_heal import PARKED
     from ci_kit.pr_hold import desired
-    return desired(prs, o.base, pr_queue.blocked(prs, o.required, base=o.base))
+    parked = frozenset(int(p["number"]) for p in prs if any(lb.get("name") == PARKED for lb in p.get("labels") or []))
+    return desired(prs, o.base, pr_queue.blocked(prs, o.required, base=o.base, parked=parked))
 
 
 def _restore(o: Opts, p: Pass, n: int, sha: str, state: str, desc: str, what: str) -> None:

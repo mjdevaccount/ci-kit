@@ -4,7 +4,8 @@ Must fire both ways. The fixture is the live shape of trade-data #3367 at 2026-1
 (`gh pr view 3367 --json statusCheckRollup`): up to date with main, labelled `queue:parked`,
 `review gate` SUCCESS, `lint + doc checks` and `unit tests` CANCELLED by the scheduler's
 preemption (run 46350412550), `image-pr-build` SKIPPED. Before, `pr_queue.blocked` skipped it
-until main moved, while the scheduler only re-runs a parked PR's runs once it is the head.
+until main moved: the scheduler re-runs the head's parked runs at once, but a skipped PR is never
+the head, and a non-head is re-run only when the pools have room.
 """
 from __future__ import annotations
 
@@ -93,3 +94,16 @@ def test_every_head_pr_autoupdate_computes_passes_the_parked_set() -> None:
     assert len(calls) == 2
     for c in calls:
         assert len(c.args) == 5 and isinstance(c.args[4], ast.Name) and c.args[4].id == "parked", ast.unparse(c)
+
+
+def test_the_merge_train_gives_the_lane_back_to_the_same_head_must_fire() -> None:
+    """merge_train.ops.queue_now (the lane given back after a train) reads the same `queue:parked`
+    label, so it names the head pr-autoupdate's hold names -- never two lane holders."""
+    from ci_kit.merge_train import ops
+    p = _pr(_live_3367())
+    q = _pr(_live_3367(**{"lint + doc checks": "SUCCESS", "unit tests": "SUCCESS"}), n=N + 3)
+    want = ops.queue_now(ops.Opts(repo="o/r", required=REQ), [p, q])
+    assert want[N][0] == "success" and want[N + 3][0] == "pending"
+    unlabelled = {**p, "labels": []}
+    want = ops.queue_now(ops.Opts(repo="o/r", required=REQ), [unlabelled, q])
+    assert want[N][0] == "pending" and want[N + 3][0] == "success"

@@ -531,6 +531,14 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
             errors += 1
             print(f"::error::#{n}: re-run refused: {'; '.join(errs)}")
             summary.append(f"#{n}: parked re-run REFUSED: {'; '.join(errs)}")
+            if is_head:
+                # pr_queue.blocked lets a CURRENT parked PR red only from the queue's cancels be the
+                # head (v1.72.0) BECAUSE this pass re-runs it. Refused, it would be the head again
+                # next pass, and the pass after: every merge into main frozen behind a re-run that
+                # never comes (reviewer, ledger 941 F1-1). Unlabelled, the next pass skips it as any
+                # cancelled red, and pr_heal owns its retry: one pass lost, never the queue.
+                _label(repo, n, write, False)
+                summary.append(f"#{n}: head re-run refused -> `{PARKED}` removed; skipped from the next pass, pr_heal retries it")
             continue
         refilled |= not is_head
         _label(repo, n, write, False)

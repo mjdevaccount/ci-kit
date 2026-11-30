@@ -233,11 +233,13 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
         may not be able to make (no Actions write), so it is skipped until that run is going --
         UNLESS it is `parked` (the scheduler's `queue:parked` label) and every red is CANCELLED
         (redclass.cancelled_only, v1.72.0): the queue's own preemption, which the scheduler re-runs
-        the pass the PR becomes head (pr_sched._refill: "the head's now"; a refused re-run is a red
-        pass, never silent). Skipped, a CURRENT parked PR waited for main to move: trade-data #3367,
-        2026-11-30 04:57Z -- `review gate` SUCCESS, `lint + doc checks` / `unit tests` CANCELLED by
-        the queue, up to date, labelled parked. A parked PR whose `review gate` reads FAILURE (an
-        alls-green over a cancelled review run) is still skipped: a FAILURE is never presumed ours;
+        the pass the PR becomes head (pr_sched._refill: "the head's now"). A REFUSED head re-run
+        drops the label in that pass, so the next pass skips it again: a persistent refusal costs
+        one pass, never freezes main behind a head that cannot re-run. Skipped, a CURRENT parked
+        PR waited for main to move: trade-data #3367, 2026-11-30 04:57Z -- `review gate` SUCCESS,
+        `lint + doc checks` / `unit tests` CANCELLED by the queue, up to date, labelled parked.
+        A parked PR whose `review gate` reads FAILURE (an alls-green over a cancelled review run)
+        is still skipped: a FAILURE is never presumed ours;
       * stacked: into a branch other than `base` (the default branch; None = unknown, none).
     WHY: the queue hold (ci_kit/pr_hold.py) gives `queue/position` success to ONE PR; were that one
     unable to land, nothing could merge into main (review of the hold, finding 1). A skipped PR is
