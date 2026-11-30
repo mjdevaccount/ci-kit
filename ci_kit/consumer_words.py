@@ -8,11 +8,11 @@ packages held to one deny-list); every other repository that wanted it would hav
 lives in the kit and the WORDS stay the caller's.
 
 THE DENY FILE HOLDS DIGESTS, NEVER WORDS. A public repository cannot carry the words it refuses,
-so the caller's deny file lists sha256 digests of them (`--digest WORD` prints one), and a line
-finding prints the digest prefix, never the word. That is why this is not a gitleaks / semgrep
+so the caller's deny file lists sha256 digests of them (`--digest WORD` prints one), and a
+finding prints the digest prefix in place of the word. That is why this is not a gitleaks / semgrep
 custom rule: both take their patterns as plain text in a config file the repository has to commit.
-A NAME finding prints the path -- which spells the word, but that path is already public in the
-tree it names, and the fix is renaming it.
+Every finding prints its repo-relative path, which can spell a word (a NAME hit always does) --
+that path is already public in the tree it names, and the fix is the rename.
 `--digest` refuses (exit 2) a word no scanned token can ever produce -- a `.`, a space, a leading
 or doubled separator -- because a digest that cannot match is a deny entry that refuses nothing
 while the gate reports OK; it hashes the form the matcher checks (lower-case, `_` read as `-`) and
@@ -125,6 +125,20 @@ def digest_of(word: str, *, exact: bool = False) -> tuple[str, str]:
     form = re.sub(r"[-_]", "-", word.lower())
     assert form in candidates(form)
     return sha(form), form
+
+
+def digest_reach(word: str, *, exact: bool = False) -> str | None:
+    """Where a valid entry for WORD is NARROWER than a reader would assume, the sentence saying so."""
+    if exact:
+        if len(_PIECE.findall(word)) > 1:
+            return ("an exact multi-piece token matches only as a whole `-`/`_` part, never inside a longer "
+                    "camelCase token -- list its pieces too, or use --digest")
+        return None
+    n = len([q for part in re.split(r"[-_]", word) for q in _PIECE.findall(part)])
+    if n > _MAX_RUN:
+        return (f"{n} pieces > {_MAX_RUN}: it matches only as a whole token, never inside a longer one "
+                f"-- list a shorter run of its pieces too")
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -243,6 +257,11 @@ def _judge(rel: str, where: str, text: str, deny: Deny, used: set[tuple[str, str
 
 def scan(root: pathlib.Path, deny: Deny, paths: Sequence[str], binary: frozenset[str]) -> Scan:
     out, used, seen, texts = Scan(), set(), set(), set()
+    out.blind.extend(
+        f"grant sha256:{digest[:12]} -> {g} covers ALL of --path {d}: inside it the word is off the list, "
+        f"not granted -- narrow the grant to the files that are its subject"
+        for digest, prefixes in deny.grants.items() for g in prefixes for d in paths
+        if d == g or d.startswith(g + "/") or d == ".")
     for d in paths:
         read = 0
         for rel in discover.tracked((d,), suffix="", root=root):
@@ -420,12 +439,16 @@ def _repo_fails(tmp: pathlib.Path) -> list[str]:
                          "--path pkg/sub holds no"),
         "grant-root": ({"pkg/a.py": "zebra\n"}, ["pkg"], 2, "grants the whole repository"),
         "grant-bad-key": ({"pkg/a.py": "x\n"}, ["pkg"], 2, "not a lower-case sha256"),
+        "grant-covers-path": ({"pkg/a.py": "zebra\n"}, ["pkg"], 2, "covers ALL of --path pkg"),
+        # a nested --path whose text was read under its parent is NOT blind
+        "nested-read": ({"pkg/a.py": "x\n", "pkg/sub/b.py": "y\n"}, ["pkg", "pkg/sub"], 0, "clean"),
     }
     denies = {"granted": grant, "grant-elsewhere": grant, "grant-unused": grant,
               "stale-grant": json.dumps({"denied": [sha("x")], "own_subject": {zw: "pkg"}}),
               "empty-deny": json.dumps({"denied": []}),
               "grant-root": json.dumps({"denied": [zw], "own_subject": {zw: "./"}}),
-              "grant-bad-key": json.dumps({"denied": [zw], "own_subject": {"Q" * 64: "pkg"}})}
+              "grant-bad-key": json.dumps({"denied": [zw], "own_subject": {"Q" * 64: "pkg"}}),
+              "grant-covers-path": json.dumps({"denied": [zw], "own_subject": {zw: "pkg"}})}
     fails: list[str] = []
     for name, (files, paths, want, needle) in cases.items():
         root = tmp / name
@@ -446,13 +469,18 @@ def _repo_fails(tmp: pathlib.Path) -> list[str]:
 
 
 def selftest() -> list[str]:
-    fails = _predicate_fails()
-    with tempfile.TemporaryDirectory() as d:
-        try:
-            fails += _repo_fails(pathlib.Path(d))
-        except (OSError, subprocess.CalledProcessError) as exc:
-            fails.append(f"could not build the selftest repos: {type(exc).__name__}: {exc}")
-    return fails
+    receipt = os.environ.pop(RECEIPT_ENV, None)   # the proof's inner scans must never write a receipt
+    try:
+        fails = _predicate_fails()
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                fails += _repo_fails(pathlib.Path(d))
+            except (OSError, subprocess.CalledProcessError) as exc:
+                fails.append(f"could not build the selftest repos: {type(exc).__name__}: {exc}")
+        return fails
+    finally:
+        if receipt is not None:
+            os.environ[RECEIPT_ENV] = receipt
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -473,7 +501,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="print the case-sensitive `denied_exact` digest of TOKEN and exit")
     ap.add_argument("--selftest", action="store_true", help="prove the gate fires and stays quiet")
     args = ap.parse_args(argv)
-    modes = [f for f, on in (("--digest", args.digest), ("--digest-exact", args.digest_exact),
+    modes = [f for f, on in (("--digest/--digest-exact", args.digest or args.digest_exact),
                              ("--selftest", args.selftest)) if on]
     if modes and (args.deny is not None or args.path) or len(modes) > 1:
         print(f"{GATE}: {' + '.join(modes)} with {'--deny/--path' if len(modes) == 1 else 'each other'} "
@@ -494,6 +522,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if form != word:
                 print(f"{GATE}: entry {len(out) + bad + 1} hashed as its matched form (lower-case, `_` "
                       f"read as `-`); for a case-sensitive token use --digest-exact", file=sys.stderr)
+            reach = digest_reach(word, exact=exact)
+            if reach:
+                print(f"{GATE}: entry {len(out) + bad + 1}: {reach}", file=sys.stderr)
             out.append(digest)
         if bad:
             return 2

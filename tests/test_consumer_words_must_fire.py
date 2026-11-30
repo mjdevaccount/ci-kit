@@ -220,3 +220,59 @@ def test_reserved_domains_netmasks_and_scp_remotes(new_repo) -> None:
     remote = "git" + "@" + "corp.io:o/r.git" + NL
     res = _run(_repo(lambda: new_repo("r2"), {"pkg/a.md": remote}, {"denied": [D]}))
     assert res.returncode == 1 and "pkg/a.md:1: scp-style remote" in res.stdout and "corp.io" not in res.stdout
+
+
+# ---- review round 2
+
+
+def test_selftest_never_writes_the_callers_receipt(new_repo, monkeypatch, tmp_path: Path) -> None:
+    """`args: --selftest` in the reusable must not pass its receipt step: the proof's inner scans are
+    real scans, and each would otherwise write `read=1 findings=0`."""
+    receipt = tmp_path / "r.txt"
+    monkeypatch.setenv(cw.RECEIPT_ENV, str(receipt))
+    res = run_tool("consumer_words", new_repo(), "--selftest")
+    assert res.returncode == 0 and not receipt.exists(), res.stdout + res.stderr
+
+
+def test_receipt_counts_findings_on_exit_1(new_repo, monkeypatch, tmp_path: Path) -> None:
+    receipt = tmp_path / "r.txt"
+    monkeypatch.setenv(cw.RECEIPT_ENV, str(receipt))
+    r = _repo(new_repo, {"pkg/a.py": WORD + NL + WORD + "Client" + NL}, {"denied": [D]})
+    assert _run(r).returncode == 1 and receipt.read_text(encoding="utf-8") == "read=1 findings=2\n"
+
+
+@pytest.mark.parametrize("grant", ["pkg", "pkg/", "pkg/core"])
+def test_grant_covering_a_whole_path_is_refused(new_repo, grant: str) -> None:
+    deny = {"denied": [D], "own_subject": {D: grant}}
+    res = _run(_repo(new_repo, {"pkg/b.py": WORD + NL, "pkg/core/a.py": WORD + NL}, deny), "pkg/core")
+    assert res.returncode == 2 and "covers ALL of --path pkg/core" in res.stderr, res.stdout + res.stderr
+
+
+def test_nested_path_read_under_its_parent_is_not_blind(new_repo) -> None:
+    r = _repo(new_repo, {"pkg/a.py": "x" + NL, "pkg/sub/b.py": "y" + NL}, {"denied": [D]})
+    for order in (("pkg", "pkg/sub"), ("pkg/sub", "pkg")):
+        res = _run(r, *order)
+        assert res.returncode == 0 and "2 tracked text file(s) clean" in res.stdout, (order, res.stdout + res.stderr)
+
+
+def test_symlink_is_judged_by_name_only(new_repo) -> None:
+    r = new_repo()
+    write(r / "pkg" / "a.py", "x" + NL)
+    write(r / "elsewhere.txt", WORD + NL)
+    try:
+        (r / "pkg" / "link.txt").symlink_to("../elsewhere.txt")
+    except OSError:
+        pytest.skip("this filesystem cannot make a symlink")
+    write(r / "ci" / "deny.json", json.dumps({"denied": [D]}))
+    git(r, "add", "-A")
+    res = _run(r)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("flag, word, note", [
+    ("--digest-exact", "FooBar", "never inside a longer camelCase token"),
+    ("--digest", "ab-cd-ef-gh-ij", "5 pieces > 4"),
+])
+def test_digest_says_when_an_entry_reaches_less(new_repo, flag: str, word: str, note: str) -> None:
+    res = run_tool("consumer_words", new_repo(), flag, word, "--digest", WORD)
+    assert res.returncode == 0 and note in res.stderr and len(res.stdout.split()) == 2, res.stdout + res.stderr

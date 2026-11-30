@@ -101,6 +101,27 @@ jobs:
         with:
           tool: ci-consumer-words
           args: --selftest
+      - name: consumer-words deny file for the receipt check (digest of a word assembled at run time)
+        run: |
+          d=$(printf '%s' "ZQ$((6 + 1))XJ" | sha256sum | cut -c1-64)
+          printf '{"denied": ["%s"]}\n' "$d" > "$RUNNER_TEMP/cw.json"
+          printf -- '--deny\n%s\n--path\ndocs\n--path\n.github\n' "$RUNNER_TEMP/cw.json" > "$RUNNER_TEMP/cw.args"
+      - name: consumer-words gate through the action leaves a scan receipt
+        uses: ./
+        env:
+          CI_KIT_CONSUMER_WORDS_RECEIPT: ${{ runner.temp }}/cw.receipt
+        with:
+          tool: ci-consumer-words
+          args: "@${{ runner.temp }}/cw.args"
+      - name: consumer-words receipt says it read files, and a selftest alone writes none
+        env:
+          CI_KIT_CONSUMER_WORDS_RECEIPT: ${{ runner.temp }}/cw-selftest.receipt
+        run: |
+          cat "$RUNNER_TEMP/cw.receipt"
+          grep -Eq '^read=[1-9][0-9]* findings=0$' "$RUNNER_TEMP/cw.receipt"
+          uvx --quiet --from . ci-consumer-words --selftest
+          [ ! -e "$RUNNER_TEMP/cw-selftest.receipt" ] \
+            || { echo "::error::--selftest wrote a scan receipt: args: --selftest would pass the reusable unscanned"; exit 1; }
       - name: declared-literal selftest (through the action; planted literals fire, comments and the declared file pass, no rule is 2)
         uses: ./
         with:
