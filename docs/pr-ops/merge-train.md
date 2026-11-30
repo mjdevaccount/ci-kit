@@ -61,6 +61,48 @@ bypasses protection: it is NOT armed; the pass merges it (rebase, `--match-head-
 its required checks are green AND every rider re-verifies, and GitHub still enforces protection on
 that merge.
 
+## Train-tested checks (`train-tests`, v1.74.0)
+
+A serial queue that parks every non-head PR's scarce-pool job (the scheduler, CI admission) never
+lets a waiting PR's `unit tests` go green at its head, so no PR behind the head was a candidate:
+one consumer, 2026-11-30, every pass `merge train: not woken, 0 candidate(s)` while two PRs waited
+with their review PASSED, ten trains in sixteen days against ~50 merges a day. `train-tests` (on
+BOTH `merge-train.yml` and `pr-autoupdate.yml`, so the wake decision sees the same candidates) names
+the required checks the TRAIN proves on its own merge commit -- bors' "not rocket science" rule:
+test main + the riders as one commit, so no rider needs its own up-to-date run.
+
+- A rider boards with a train-tested check PENDING, PARKED (queued on the wait label), CANCELLED
+  or absent at its head. A FAILURE there still keeps it out: that is the PR's own red.
+- Every other required check -- the review gate first -- must be green at the rider's head, and the
+  compose step still asks the gate's own runs (`review_passed`) before a PR rides. A train never
+  lands an unreviewed PR.
+- The train itself needs EVERY required check green, train-tested ones included, before it lands
+  (a train-tested check that is not SUCCESS there is phase `unproven`, below); a red train
+  bisects as before.
+- A train-tested name that is not in `required-checks` would be proven by nothing: refused (below).
+  `queue/position` is refused too.
+- A train-tested check must conclude SUCCESS on the train: SKIPPED or NEUTRAL there is no proof for a
+  rider that boarded without it. Phase `unproven` (`policy.unproven`): the train closes unmerged and
+  its riders are RELEASED for a retry (`RETRY_LIMIT` holds a head), never bisected or ejected --
+  nothing says a rider is at fault -- and the pass is RED. So never name a check that can job-skip
+  on a PR (one consumer's `image-pr-build` skips on a no-image diff); skip its STEPS instead.
+- Enable it with CI admission in place (whole-run re-admit): the queue's run-level park can cancel
+  the light checks too, and a rider with any NON-train-tested check cancelled still stays out.
+- Refused as well: `train-tests` with no `required-checks` (an absent check would read green), and
+  `train-tests` naming EVERY required check, `queue/position` aside (nothing left to ask at a
+  rider's head). merge-train exits 2; pr-autoupdate turns only its train KICK off, keeps the queue
+  running and ends the pass red naming it.
+- The scheduler skips a rider's parked runs only while a train is OPEN: a stray `in-train` label
+  (crashed train) never strands a PR.
+- The scheduler never re-runs a RIDER's parked run (`pr_sched._refill`, label `in-train`):
+  the train runs it, so the heavy slot is not spent twice.
+- The two inputs are COPIES and must agree: `merge-train.yml`'s decides who boards, pr-autoupdate's
+  who wakes the train. Each wake decision prints `[train-tests: ...]` in the pr-autoupdate summary;
+  a wake followed by a train pass with `0 candidate(s)` is the disagreement.
+- `''` (the default) = off: the old rule, a rider green at its head.
+
+Budget: one train run of the scarce job lands 2..`max-batch` PRs, where the serial head lands one.
+
 ## Woken by the queue
 
 `ci_kit/train_kick.py` (v1.34.0). With pr-autoupdate's `train-workflow` set, each pass dispatches

@@ -115,7 +115,7 @@ def run(o: Opts, p: Pass) -> int:
             return 1 if p.errors else 0
     for n in policy.stray_riders(prs, riding):
         label(o, p, n, remove=RIDING)
-    cands, no = policy.candidates(prs, o.required, o.base, exclude)
+    cands, no = policy.candidates(prs, o.required, o.base, exclude, o.tested)
     p.say(f"{len(cands)} candidate(s) of {len(prs)} open PR(s)"
           + (f": {', '.join('#' + str(c['number']) for c in cands)}" if cands else ""))
     for x, why in no:
@@ -161,7 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.min_batch < 2:
         ap.error("--min-batch must be >= 2 (one PR is what auto-merge is for)")
-    o = Opts(repo=a.repo, base=a.base, required=tuple(s.strip() for s in a.required_checks.split(",") if s.strip()),
+    required = tuple(s.strip() for s in a.required_checks.split(",") if s.strip())
+    tested = policy.tested_from(os.environ.get(policy.TESTS_ENV))  # env, never a flag: an older @v1 refuses one
+    if why := policy.bad_tested(tested, required):
+        ap.error(why)
+    o = Opts(repo=a.repo, base=a.base, required=required, tested=tested,
              max_batch=a.max_batch, min_batch=a.min_batch, stale_minutes=a.stale_minutes,
              review_workflow=a.review_workflow, train_workflow=a.train_workflow, run_id=a.run_id,
              dry_run=a.dry_run)

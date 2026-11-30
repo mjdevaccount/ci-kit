@@ -204,14 +204,16 @@ def _wire(monkeypatch: pytest.MonkeyPatch, seen: list) -> None:
         "data": {"repository": {"pullRequests": {"nodes": []}}}})) if a[:2] == ("api", "graphql")
         else _Done(0, json.dumps({"default_branch": "trunk"})))
     monkeypatch.setattr(upd.pr_heal, "assess_armed", lambda *a, **k: ({}, 0))
-    monkeypatch.setattr(train_kick, "kick", lambda repo, wf, prs, req, base, gh, summary, mb: seen.append((wf, base, mb)) or 0)
+    monkeypatch.setattr(train_kick, "kick", lambda repo, wf, prs, req, base, gh, summary, mb, tested=():
+                        seen.append((wf, base, mb, tested)) or 0)
 
 
 def test_run_kicks_the_named_train_workflow_on_the_default_branch(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list = []
     _wire(monkeypatch, seen)
-    assert upd.run("o/r", [], [], Options(train_workflow="merge-train.yml", train_min_batch=3)) == 0
-    assert seen == [("merge-train.yml", "trunk", 3)]
+    assert upd.run("o/r", [], [], Options(train_workflow="merge-train.yml", train_min_batch=3,
+                                          train_tests=("unit tests",))) == 0
+    assert seen == [("merge-train.yml", "trunk", 3, ("unit tests",))]  # 944 F2: train-tests reaches the kick
 
 
 def test_run_without_a_train_workflow_never_kicks(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,7 +237,7 @@ def test_a_train_workflow_never_changes_the_queue_plans_base(monkeypatch: pytest
                         lambda prs, req, skip, base, parked=frozenset(): blocked.append(base) or real(prs, req, skip, base, parked))
     assert upd.run("o/r", [], [], Options(train_workflow="merge-train.yml")) == 0
     assert blocked == [None]
-    assert seen == [("merge-train.yml", "trunk", 2)]
+    assert seen == [("merge-train.yml", "trunk", 2, ())]
     reads.clear()
     assert upd.run("o/r", [], [], Options()) == 0
     assert ("api", "repos/o/r") not in reads

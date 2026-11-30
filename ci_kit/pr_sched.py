@@ -45,6 +45,7 @@ import subprocess
 from collections.abc import Callable
 
 from ci_kit import pr_parkwait, pr_queue, redclass
+from ci_kit.merge_train import RIDING, TRAIN_PREFIX
 from ci_kit.ntfy import page, recent
 from ci_kit.pr_heal import PARKED  # ONE name; pr_heal reads it too
 
@@ -481,11 +482,19 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
     per head (`_starved`); waiting is NOT an error, an undelivered page is. Returns the errors."""
     errors, refilled, first = 0, False, True
     looked: list[tuple[dict, list[dict]]] = []
+    train_open = any(str(p.get("headRefName") or "").startswith(TRAIN_PREFIX) for p in prs)
     for p in sorted((p for p in prs if any(lb.get("name") == PARKED for lb in p.get("labels") or [])),
                     key=pr_queue.landing_order):
         n = int(p["number"])
         if n in r.parked:
             continue  # parked this pass
+        if train_open and any(lb.get("name") == RIDING for lb in p.get("labels") or []):
+            # 944 F5: a rider's parked run is the check its TRAIN proves (merge_train `train-tests`);
+            # re-running it at the rider's head spends the one heavy slot on a result nothing reads.
+            # The label stays: the train lands the PR (closing it) or releases it (label off -> next pass).
+            # Only while a train is OPEN: a stray label (crashed train) must not strand the PR (945 #5).
+            summary.append(f"#{n}: rides a merge train; its parked run(s) stay parked (the train runs them)")
+            continue
         if n in r.updated:  # the update's push is its fresh run: nothing at the new head is parked
             _label(repo, n, write, False)
             summary.append(f"#{n}: updated this run; `{PARKED}` removed")

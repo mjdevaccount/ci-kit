@@ -97,14 +97,14 @@ def passes(runs: list[dict]) -> list[dict]:
 
 
 def decide(prs: list[dict], required: tuple[str, ...], base: str, runs: list[dict],
-           min_batch: int = MIN_BATCH) -> tuple[bool, str]:
+           min_batch: int = MIN_BATCH, tested: tuple[str, ...] = ()) -> tuple[bool, str]:
     """(dispatch?, why). `runs` = the train workflow's newest runs (GitHub's `workflow_runs`, any
     event: only `passes` count). Pure."""
     trains = [p for p in prs if str(p.get("headRefName") or "").startswith(TRAIN_PREFIX)
               and not p.get("isCrossRepository")]
     if trains:
         return False, f"train #{trains[-1]['number']} is open (its own checks wake its pass)"
-    cands, _ = policy.candidates(prs, required, base)
+    cands, _ = policy.candidates(prs, required, base, tested=tested)
     if len(cands) < min_batch:
         return False, f"{len(cands)} candidate(s), fewer than {min_batch}"
     names = ", ".join(f"#{p['number']}" for p in cands)
@@ -126,7 +126,7 @@ def decide(prs: list[dict], required: tuple[str, ...], base: str, runs: list[dic
 
 
 def kick(repo: str, workflow: str, prs: list[dict], required: tuple[str, ...], base: str,
-         gh: Gh, summary: list[str], min_batch: int = MIN_BATCH) -> int:
+         gh: Gh, summary: list[str], min_batch: int = MIN_BATCH, tested: tuple[str, ...] = ()) -> int:
     """One decision, and the dispatch when it says so. Returns the errors (0 or 1)."""
     runs: list[dict] = []
     try:
@@ -141,7 +141,10 @@ def kick(repo: str, workflow: str, prs: list[dict], required: tuple[str, ...], b
                        f"workflow FILE in .github/workflows (a 404 is usually a wrong name)")
         print(f"::error::merge train: could not read {workflow}'s runs: {e}")
         return 1
-    go, why = decide(prs, required, base, runs, min_batch)
+    go, why = decide(prs, required, base, runs, min_batch, tested)
+    # 944 F7: this rule is pr-autoupdate's COPY of the train's `train-tests`; print it every pass so a
+    # disagreement with merge-train.yml's input (a wake the train then finds 0 candidates for) is readable
+    why += f" [train-tests: {', '.join(tested) or 'off'}]"
     if not go:
         summary.append(f"merge train: not woken, {why}")
         return 0

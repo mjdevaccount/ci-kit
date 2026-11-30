@@ -63,6 +63,7 @@ from dataclasses import dataclass
 
 from ci_kit import doomed_runs, pr_baseretry, pr_heal, pr_held, pr_hold, pr_ladder, pr_list, pr_queue, pr_renovate, pr_sched, train_kick
 from ci_kit.merge_train import EJECTED, NEEDS_UPDATE, RIDING, TRAIN_PREFIX
+from ci_kit.merge_train import policy as train_policy
 from ci_kit.ntfy import page  # noqa: F401 -- re-exported: _update_one pages through this name
 
 LABEL = "conflict"
@@ -91,6 +92,8 @@ class Options:
     # the caller's merge-train workflow file, dispatched when this pass sees work for it (train_kick); '' = off
     train_workflow: str = ""
     train_min_batch: int = train_kick.MIN_BATCH
+    # `train-tests`: checks the train proves, so a rider boards with them parked (merge_train.policy)
+    train_tests: tuple[str, ...] = ()
     # the merge train's own `stale-minutes`: an open train holds the queue head at most this long (pr_hold)
     train_stale_min: float = 90.0
     # cancel the `pull_request` runs at heads that cannot merge under strict protection (doomed_runs)
@@ -430,7 +433,7 @@ def run(repo: str, summary: list[str], relock: list[int], opts: Options, healing
         # a PR this pass just updated is no longer green at its new head: never count it ready. The
         # default branch is read HERE only, so a caller without hold/scarce sees exactly the old plan.
         errors += train_kick.kick(repo, opts.train_workflow, [p for p in prs if p["number"] not in updated],
-                                  opts.required, default(), _gh, summary, opts.train_min_batch)
+                                  opts.required, default(), _gh, summary, opts.train_min_batch, opts.train_tests)
     # LAST, contained: it never reaches `errors` (pr_held.py)
     _held_last(repo, prs, q, opts, summary, later, skip, bool(relock or healing))
     return 1 if errors else 0
@@ -900,6 +903,18 @@ def base_retry_warning(bots: tuple[str, ...], cap: int, max_in_flight: int) -> s
     return f"base-retry-bot-authors is set ({', '.join(bots)}) but {off}: the no-author case is OFF"
 
 
+def _train_tests(required_checks: str) -> tuple[tuple[str, ...], str]:
+    """(train-tests, why refused). A bad train-only input stops the TRAIN KICK, never the queue
+    (reviewer 945 #3): the scheduler, hold, heal and labels keep running and the run ends red naming
+    it (main); merge-train refuses the same value on its own."""
+    tested = train_policy.tested_from(os.environ.get(train_policy.TESTS_ENV))
+    bad = train_policy.bad_tested(tested, tuple(s.strip() for s in required_checks.split(",") if s.strip()))
+    if bad:
+        print(f"::error::train-tests refused, the train kick is OFF this pass: {bad}")
+        return (), bad
+    return tested, ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ci-pr-autoupdate", description=__doc__.split("\n", 1)[0])
     ap.add_argument("--repo", required=True)
@@ -937,6 +952,7 @@ def main(argv: list[str] | None = None) -> int:
     if warn := base_retry_warning(bots, cap, args.max_in_flight):
         print(f"::warning::{warn}")
     fail_fast = os.environ.get("CI_KIT_HEAD_FAIL_FAST", "true").strip().lower() not in ("false", "0", "no")
+    train_tests, train_bad = _train_tests(args.required_checks)
     opts = Options(review_workflow=args.review_workflow, tracker=args.tracker, relock=args.relock,
                    label=args.label, max_in_flight=args.max_in_flight,
                    required=tuple(s.strip() for s in args.required_checks.split(",") if s.strip()),
@@ -949,8 +965,9 @@ def main(argv: list[str] | None = None) -> int:
                    sha=os.environ.get("CI_KIT_SHA", "") if os.environ.get("CI_KIT_EVENT") == "push" else "",
                    hold=os.environ.get("CI_KIT_QUEUE_HOLD", "").strip().lower() in ("1", "true"),
                    # env vars, never flags: an older @v1 tool would refuse a flag it does not know
-                   train_workflow=os.environ.get("CI_KIT_TRAIN_WORKFLOW", "").strip(),
+                   train_workflow="" if train_bad else os.environ.get("CI_KIT_TRAIN_WORKFLOW", "").strip(),
                    train_min_batch=int(os.environ.get("CI_KIT_TRAIN_MIN_BATCH", "").strip() or train_kick.MIN_BATCH),
+                   train_tests=train_tests,
                    train_stale_min=float(os.environ.get("CI_KIT_TRAIN_STALE_MIN", "").strip() or 90),
                    cancel_doomed=os.environ.get("CI_KIT_CANCEL_DOOMED", "true").strip().lower() not in ("false", "0", "no"),
                    ladder=pr_ladder.Config.from_env(),
@@ -970,6 +987,9 @@ def main(argv: list[str] | None = None) -> int:
         # it. Only with both off is the call the five-argument one
         rc = run(args.repo, summary, relock, opts, healing, later) if opts.update_held or opts.head_wait_s > 0 else \
             run(args.repo, summary, relock, opts, healing)
+        if train_bad:
+            summary.append(f"merge train: NOT KICKED, train-tests refused: {train_bad}")
+            rc = max(rc, 1)
     except (subprocess.CalledProcessError, ValueError, KeyError) as e:
         # gh's stderr is the only place the cause is named (a token scope, a GraphQL limit);
         # without it the run says only "returned non-zero exit status 1" (2026-10-24)
