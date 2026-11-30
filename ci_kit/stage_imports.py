@@ -349,11 +349,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _root(arg: Path | None) -> Path:
-    if arg:
-        return arg.resolve()
-    if os.environ.get("CI_KIT_ROOT"):
-        return Path(os.environ["CI_KIT_ROOT"]).resolve()
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    if arg or os.environ.get("CI_KIT_ROOT"):
+        return Path(arg or os.environ["CI_KIT_ROOT"]).resolve()
+    try:  # a built image has no `.git` and often no git binary: both mean the cwd, as documented
+        r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    except OSError:
+        return Path.cwd().resolve()
     return Path(r.stdout.strip()).resolve() if r.returncode == 0 else Path.cwd().resolve()
 
 
