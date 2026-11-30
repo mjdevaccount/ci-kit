@@ -221,6 +221,21 @@ def head(prs: list[dict], skip: frozenset[int] = frozenset()) -> dict | None:
     return min(members, key=landing_order) if members else None
 
 
+def trains(prs: list[dict]) -> list[dict]:
+    """Every open same-repo merge-train PR (a `train/` branch), lowest number first. Pure. A train is
+    no queue member (`member`), but while it is open it IS how the queue lands, so its demand on a
+    scarce pool outranks every PR's but the member head's (`admit`, pr_sched.pass_). ALL of them, in
+    admission and the pass alike: a stale train left open beside a live one must not make the two
+    disagree (one admitting what the other preempts, burning attempts)."""
+    return sorted((p for p in prs if not p.get("isCrossRepository") and str(p.get("headRefName") or "").startswith("train/")),
+                  key=lambda p: int(p["number"]))
+
+
+def train(prs: list[dict]) -> dict | None:
+    """The merge train in flight: the lowest-numbered open train (`trains`), or None. Pure."""
+    return next(iter(trains(prs)), None)
+
+
 def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset[int] = frozenset(),
             base: str | None = None, parked: frozenset[int] = frozenset()) -> frozenset[int]:
     """The PRs that cannot land AS THEY STAND -- never the head, for the hold, the updater and the
@@ -310,17 +325,31 @@ def schedule(head_pr: int | None, jobs: list[Job], capacity: dict[str, int], now
     return out
 
 
-def admit(me: dict, head_pr: dict | None, head_demand: bool) -> tuple[bool, str]:
+def admit(me: dict, head_pr: dict | None, head_demand: bool,
+          train_pr: dict | None = None, train_demand: bool = False) -> tuple[bool, str]:
     """(park?, why) for one PR's job about to take a scarce pool. Pure. Parks ONLY a PR numbered
     after the head while the head has demand there: the head itself, a PR ahead of it in landing
-    order (a fixed red, about to be head), and every PR when the head needs nothing all run."""
-    if head_pr is None:
-        return False, "no queue head"
+    order (a fixed red, about to be head), and every PR when the head needs nothing all run.
+
+    A MERGE TRAIN WAITING ON THE POOL PARKS EVERY OTHER PR (v1.79.0). The train is no member, so
+    the member head -- riding the train, its own runs parked -- reads "needs nothing" while the
+    train's job sits queued: a consumer's train #3423 `unit tests` (home-heavy, 2 runners) queued
+    20:13Z 2026-11-30 behind six non-head PRs' heavy jobs, each admitted "queue head #3409 needs
+    nothing on this pool (work-conserving)". The train lands the queue, so its demand is the queue's."""
     if str(me.get("headRefName") or "").startswith("train/"):
         # a merge train is no queue member (`member`), so it has no place in landing order to wait
         # for: it IS how the queue lands its riders (v1.75.0, CI admission; the review gate's
         # `decide` never asks for a train, whose mode is `train`)
         return False, "a merge train is never parked: it is how the queue lands"
+    # NEVER the member head (reviewer 1130 F1/F3): parked for the train, its re-run would spend its
+    # no-starving attempts (MAX_ATTEMPT) on every train, and its review would wait while a later PR's
+    # took the review pool. It rides the train, or is the next PR to land after it.
+    is_head = head_pr is not None and int(me["number"]) == int(head_pr["number"])
+    if train_pr is not None and train_demand and not is_head:
+        return True, (f"parked: merge train #{train_pr['number']} needs this pool (it lands the queue); "
+                      "re-run automatically when it is free")
+    if head_pr is None:
+        return False, "no queue head"
     if int(me["number"]) == int(head_pr["number"]):
         return False, "this PR is the queue head"
     if int(me["number"]) < int(head_pr["number"]):

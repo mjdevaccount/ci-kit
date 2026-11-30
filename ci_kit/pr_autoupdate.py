@@ -84,6 +84,7 @@ class Options:
     rerun_limit: int = pr_heal.LIMIT  # machinery reruns per head (pr_heal); 0 = no smart auto-merge
     # the PR scheduler (ci_kit/pr_sched.py): scarce pool label -> capacity; {} = off
     scarce: tuple[tuple[str, int], ...] = ()
+    review_pool: str = ""  # the scarce pool the review gate's parked job needs (pr_sched per-pool refill); '' = unknown
     preempt_after_min: float = 3.0
     head_stall_min: float = 15.0
     before: str = ""  # a push to main's previous sha (the out-of-queue merge check)
@@ -427,7 +428,8 @@ def run(repo: str, summary: list[str], relock: list[int], opts: Options, healing
             repo, prs, dict(opts.scarce), _gh_read, pr_heal.write, summary,
             preempt_after_s=opts.preempt_after_min * 60, stall_s=opts.head_stall_min * 60,
             behind=lambda p: (p.get("mergeStateStatus") or "UNKNOWN").upper() in ("BEHIND", "UNKNOWN"),
-            before=opts.before, sha=opts.sha, updated=frozenset(int(n) for n in updated), skip=skip)
+            before=opts.before, sha=opts.sha, updated=frozenset(int(n) for n in updated), skip=skip,
+            review_pool=opts.review_pool)
     errors += unlabel_resolved(repo, prs, attempted, opts, summary)
     if opts.train_workflow:
         # a PR this pass just updated is no longer green at its new head: never count it ready. The
@@ -915,6 +917,24 @@ def _train_tests(required_checks: str) -> tuple[tuple[str, ...], str]:
     return tested, ""
 
 
+def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParser, review_workflow: str) -> str:
+    """CI_KIT_REVIEW_POOL: an env var, never a flag (an older @v1 tool refuses a flag it does not
+    know). It must name a scarce pool: a misspelt one would leave every review park waiting on all
+    pools, silently -- refused instead (exit 2, argparse). UNSET beside a scheduler and a review
+    workflow is legal but is the pre-v1.79.0 wait, so every pass says so (a ::notice). EMPTY
+    scarce-pools is the documented scheduler off-switch: there a set review-pool means nothing and is
+    ignored -- refusing it would stop every update, train kick and heal with the scheduler."""
+    pool = os.environ.get("CI_KIT_REVIEW_POOL", "").strip()
+    if not scarce:
+        return ""
+    if pool and pool not in dict(scarce):
+        ap.error(f"review-pool {pool!r} is not one of the scarce pools {sorted(dict(scarce))}")
+    if not pool and scarce and review_workflow:
+        print("::notice::review-pool is unset: a parked review waits until EVERY scarce pool is empty, so BEHIND "
+              "PRs' reviews (and merge-train candidates) can stall behind a busy pool -- set `review-pool`")
+    return pool
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ci-pr-autoupdate", description=__doc__.split("\n", 1)[0])
     ap.add_argument("--repo", required=True)
@@ -957,7 +977,7 @@ def main(argv: list[str] | None = None) -> int:
                    label=args.label, max_in_flight=args.max_in_flight,
                    required=tuple(s.strip() for s in args.required_checks.split(",") if s.strip()),
                    rerun_limit=args.rerun_limit,
-                   scarce=scarce,
+                   scarce=scarce, review_pool=_review_pool(scarce, ap, args.review_workflow),
                    preempt_after_min=args.preempt_after_min, head_stall_min=args.head_stall_min,
                    # both are a PUSH's: another event's `before` is not main's previous sha (a
                    # `synchronize` carries the PR's previous HEAD), whatever the caller's env says
