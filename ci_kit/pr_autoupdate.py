@@ -910,7 +910,7 @@ def _train_tests(required_checks: str) -> tuple[tuple[str, ...], str]:
     (reviewer 945 #3): the scheduler, hold, heal and labels keep running and the run ends red naming
     it (main); merge-train refuses the same value on its own."""
     tested = train_policy.tested_from(os.environ.get(train_policy.TESTS_ENV))
-    bad = train_policy.bad_tested(tested, tuple(s.strip() for s in required_checks.split(",") if s.strip()))
+    bad = train_policy.bad_tested(tested, pr_queue.check_names(required_checks))
     if bad:
         print(f"::error::train-tests refused, the train kick is OFF this pass: {bad}")
         return (), bad
@@ -975,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:
     train_tests, train_bad = _train_tests(args.required_checks)
     opts = Options(review_workflow=args.review_workflow, tracker=args.tracker, relock=args.relock,
                    label=args.label, max_in_flight=args.max_in_flight,
-                   required=tuple(s.strip() for s in args.required_checks.split(",") if s.strip()),
+                   required=pr_queue.check_names(args.required_checks),
                    rerun_limit=args.rerun_limit,
                    scarce=scarce, review_pool=_review_pool(scarce, ap, args.review_workflow),
                    preempt_after_min=args.preempt_after_min, head_stall_min=args.head_stall_min,

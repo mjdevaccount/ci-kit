@@ -56,7 +56,7 @@ from __future__ import annotations
 import re
 
 from ci_kit.merge_train import EJECTED, OPT_OUT, RIDING, TRAIN_PREFIX
-from ci_kit.pr_queue import landing_order
+from ci_kit.pr_queue import check_names, landing_order
 from ci_kit.redclass import FAIL, PASS, QUEUE_STATUS, rollup_infra
 
 # PASS / FAIL / INFRA and the machinery-vs-verdict test live in ci_kit/redclass.py, shared with
@@ -139,7 +139,7 @@ TESTS_ENV = "CI_KIT_TRAIN_TESTS"
 
 def tested_from(raw: str | None) -> tuple[str, ...]:
     """The `train-tests` names from their comma-separated input (env TESTS_ENV). Pure."""
-    return tuple(s.strip() for s in str(raw or "").split(",") if s.strip())
+    return check_names(raw)
 
 
 def bad_tested(tested: tuple[str, ...], required: tuple[str, ...]) -> str:
