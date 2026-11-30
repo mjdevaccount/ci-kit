@@ -27,12 +27,11 @@ class Gh:
     def read(self, *args: str) -> subprocess.CompletedProcess:
         path = next(a for a in args if a.startswith("repos/"))
         self.calls.append(f"GET {path}")
-        if path in self.seq and self.seq[path]:
-            return subprocess.CompletedProcess(args, 0, json.dumps(self.seq[path].pop(0)), "")
-        for key, val in self.routes.items():
-            if path.startswith(key):
-                return subprocess.CompletedProcess(args, 0, json.dumps(val), "")
-        return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": [], "jobs": []}), "")
+        if self.seq.get(path):
+            val = self.seq[path].pop(0)
+        else:
+            val = next((v for k, v in self.routes.items() if path.startswith(k)), {"workflow_runs": [], "jobs": []})
+        return subprocess.CompletedProcess(args, 0, json.dumps(val), "")
 
     def write(self, *args: str, **_: object) -> subprocess.CompletedProcess:
         line = " ".join(args)

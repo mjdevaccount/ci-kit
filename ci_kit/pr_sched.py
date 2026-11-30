@@ -195,19 +195,29 @@ def _at(run: dict, sha: str) -> bool:
     return not sha or str(run.get("head_sha") or sha) == sha
 
 
+def _owing_review_runs(repo: str, branch: str, read: Gh, sha: str = ""):
+    """Each active REVIEW-GATE run on this branch (at `sha`, when given) that can still owe a
+    verdict, as {job tail name: job}. Skipped: a run that is not the review gate, and a park waiting
+    its turn (v1.70.0, `pr_parkwait.waiting`) -- it reviews nothing, so it owes no verdict and an
+    update throws none away. Without that skip the model-admit park (`model review` completed
+    SUCCESS, its steps skipped) read as "the verdict is being recorded" and a BEHIND parked head was
+    held for a verdict never coming."""
+    for run in active_runs(repo, read, branch):
+        if not _at(run, sha):
+            continue
+        jobs = run_jobs(repo, int(run["id"]), read)
+        names = {_tail(j.get("name")): j for j in jobs}
+        if PRE_JOB in names and not pr_parkwait.waiting(jobs):
+            yield names
+
+
 def review_settled(repo: str, branch: str, read: Gh, sha: str = "") -> bool:
     """No review run on this branch still owes a verdict: each active run of the review gate has
     finished `record verdict` (or parked) -- since v1.35.0 its `verdict` job, which holds both.
     An update now cancels only the gate's tail, and the next
     run can carry -- the 03:58Z case: head #3073 BEHIND, verdict recorded, update held for the tail.
     With `sha` (the PR's head), only the runs AT that head are read (`_at`)."""
-    for run in active_runs(repo, read, branch):
-        if not _at(run, sha):
-            continue
-        jobs = run_jobs(repo, int(run["id"]), read)
-        names = {_tail(j.get("name")): j for j in jobs}
-        if PRE_JOB not in names or pr_parkwait.waiting(jobs):
-            continue  # not the review gate, or a park waiting its turn (v1.70.0): it owes no verdict
+    for names in _owing_review_runs(repo, branch, read, sha):
         # since v1.35.0 both are steps of `verdict`: it completed (or was skipped: a carry) = settled
         done = [n for n in (RECORD_JOB, DEFERRED_JOB, VERDICT_JOB) if (names.get(n) or {}).get("status") == "completed"]
         if not done:
@@ -237,16 +247,7 @@ def review_young(repo: str, branch: str, read: Gh, now: float, young_s: float, s
     verdict is about to be recorded -- then the review is worth more than the minutes its CI burns
     at the stale head, and the head waits for the verdict as before (`review_settled`).
     With `sha` (the PR's head), only the runs AT that head are read (`_at`)."""
-    for run in active_runs(repo, read, branch):
-        if not _at(run, sha):
-            continue
-        jobs = run_jobs(repo, int(run["id"]), read)
-        names = {_tail(j.get("name")): j for j in jobs}
-        if PRE_JOB not in names or pr_parkwait.waiting(jobs):
-            # a park waiting its turn reviews nothing: an update throws none away. Without this, the
-            # model-admit park (`model review` completed SUCCESS, its steps skipped) read as "the
-            # verdict is being recorded" and a BEHIND parked head was held for a verdict never coming
-            continue
+    for names in _owing_review_runs(repo, branch, read, sha):
         model = names.get(MODEL_JOB) or {}
         status = str(model.get("status") or "")
         if status == "completed" and model.get("conclusion") != "skipped":
