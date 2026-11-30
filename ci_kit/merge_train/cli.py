@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.min_batch < 2:
         ap.error("--min-batch must be >= 2 (one PR is what auto-merge is for)")
-    required = tuple(s.strip() for s in a.required_checks.split(",") if s.strip())
+    required = policy.check_names(a.required_checks)
     tested = policy.tested_from(os.environ.get(policy.TESTS_ENV))  # env, never a flag: an older @v1 refuses one
     if why := policy.bad_tested(tested, required):
         ap.error(why)

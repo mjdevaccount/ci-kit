@@ -187,6 +187,106 @@ def test_young_of_splits_as_bash_read_does(tmp_path):
     assert got[0] == str(ymax) and got[3] == "100"  # "a\fq" is no pool's name; tabs do separate
 
 
+# ---- YOUNG COINCIDENCE: young_of max / young_pct / young_live ------------------------------------
+
+YOUNG_PCT_VARS = _block(r"^YOUNG_PCT=[^\n]*\n\{ \[\[[^\n]*")
+
+
+def test_young_of_largest(tmp_path):
+    cfg = tmp_path / "r.json"
+    cfg.write_text(json.dumps(RENDERS[0]), encoding="utf-8")
+    table, ymax = tick.young_table(RENDERS[0])
+    rng = random.Random(11)
+    cases = [(f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-y {300 * 1048576}", []),
+             (f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-y", [f"r-b-{NOW - 10}-y"]), ("", [])]
+    cases += [_young_listing(rng) for _ in range(80)]
+    body = f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_VARS}\ndate() {{ echo {NOW}; }}\n"
+    for listing, waived in cases:
+        body += _assoc("YWAIVE", {n: 1 for n in waived}) + f"young_of {_q(listing)} both\n"
+    got = _run(body, "isnum", "young_charge", "young_of").splitlines()
+    assert got == [f"{tick.young_of(listing, table, ymax, NOW, waived)} "
+                   f"{tick.young_of(listing, table, ymax, NOW, waived, largest=True)}" for listing, waived in cases]
+    assert got[:3] == ["1300 900", "400 400", "0 0"]  # the largest COUNTED charge: a waived runner is not one
+
+
+PCTS = (70, 1, 100, 101, 0, -5, "70", "070", "7\n", 12.5, True, False, None, "missing", "abc", 999, [70])
+
+
+def test_young_pct(tmp_path):
+    body = ""
+    for k, v in enumerate(PCTS):
+        cfg = tmp_path / f"r{k}.json"
+        cfg.write_text(json.dumps({} if v == "missing" else {"young_coincidence_pct": v}), encoding="utf-8")
+        body += f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_PCT_VARS}\necho \"${{YOUNG_PCT}}\"\n"
+    got = _run(body, "isnum").splitlines()
+    assert got == [str(tick.young_pct({} if v == "missing" else {"young_coincidence_pct": v})) for v in PCTS]
+    assert got[:4] == ["70", "1", "100", "100"] and got[7] == "100"  # 070 would be octal 56 in bash
+
+
+def test_young_live():
+    rng = random.Random(5)
+    cases = [(5472, 4352, 9100, 1280, 70), (5472, 4352, 6000, 1280, 70), (5472, 1000, 9100, 1280, 70),
+             (0, 0, 9100, 1280, 70), (3000, 1500, 9100, 1280, 100), (3000, 1500, 4280, 1280, 1)]
+    cases += [(s, rng.randint(0, s), rng.randint(0, 20000), rng.choice((0, 1280, 4096)), rng.choice((1, 50, 70, 99, 100)))
+              for s in (rng.randint(0, 9000) for _ in range(120))]
+    body = "".join(f"LIVE_FLOOR_MB={f}; YOUNG_PCT={p}; young_live {s} {m} {a}\n" for s, m, a, f, p in cases)
+    got = _run(body, "isnum", "young_live").splitlines()
+    assert got == [str(tick.young_live(s, m, a, f, p)) for s, m, a, f, p in cases]
+    assert got[:6] == ["4352", "5472", "3831", "0", "3000", "1500"]
+
+
+def test_young_live_never_discounts_on_an_unreadable_argument_must_not_fire():
+    # re-review 1130 #4: an empty sum read as 0 and took the discount branch. dies to: dropping the isnum checks
+    body = ("LIVE_FLOOR_MB=1280; YOUNG_PCT=70\nyoung_live '' 0 9000; young_live 4000 x 9000; young_live 4000 1000 ''\n"
+            "young_live 4000 1000 -500; young_live 4000 1000 6000\n")
+    assert _run(body, "isnum", "young_live").splitlines() == ["0", "4000", "4000", "4000", "2800"]
+
+
+TICK_YOUNG = _block(r"^young_mb=0; young_waived_mb=0.*?^fi$")
+
+
+def test_the_tick_charges_the_guarded_discount_as_shipped(tmp_path):
+    """The tick's own lines (re-review 1130 #3: deleting its young_live call, or feeding it a huge
+    avail, survived every test). dies to: either mutation, or swapped / byte-sized arguments."""
+    cfg = tmp_path / "r.json"
+    cfg.write_text(json.dumps(RENDERS[0]), encoding="utf-8")
+    table, ymax = tick.young_table(RENDERS[0])
+    rng = random.Random(13)
+    cases = []
+    for _ in range(60):
+        listing = "\n".join(f"{r} r-{r}-{NOW - rng.randint(0, 299)}-{i}" for r in ("a", "b", "f") for i in range(rng.randint(0, 3)))
+        cases.append((listing, rng.choice((1500, 3000, 5000, 9000)) * 1048576, rng.choice((512, 1280)), rng.choice((100, 70, 40))))
+    body = f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_VARS}\ndate() {{ echo {NOW}; }}\nemit() {{ :; }}\ndeclare -A YWAIVE=()\nMP=x_\n"
+    for listing, avail, floor, pct in cases:
+        body += (f"live={_q(listing)}; vm_avail={avail}; vm_read=1; LIVE_FLOOR_MB={floor}; YOUNG_PCT={pct}\n"
+                 f"{TICK_YOUNG}\necho \"${{young_mb}} ${{live_free}} ${{young_raw_mb}}\"\n")
+    got = _run(body, "isnum", "young_charge", "young_of", "young_live").splitlines()
+    want, kinds = [], set()
+    for listing, avail, floor, pct in cases:
+        raw = tick.young_of(listing, table, ymax, NOW)
+        big = tick.young_of(listing, table, ymax, NOW, largest=True)
+        y = tick.young_live(raw, big, avail // 1048576, floor, pct)
+        want.append(f"{y} {avail // 1048576 - floor - y} {raw}")
+        kinds.add("discounted" if y < raw else "refused" if pct < 100 and raw > 0 else "off")
+    assert got == want
+    assert {"discounted", "refused"} <= kinds, kinds
+
+
+def test_the_young_discount_frees_room_only_while_the_floor_covers_the_whole_sum_must_fire():
+    # 2026-11-30 19:54Z on one consumer: MemAvailable ~9.1 GB, the young sum 5472 held every big pool
+    # back. dies to: charging the raw sum (no discount), or pct% below the largest single runner
+    assert tick.young_live(5472, 1000, 9100, 1280, 70) == 3831        # pct% of the sum, rounded up
+    assert tick.young_live(5472, 4352, 9100, 1280, 70) == 4352        # never below one runner's charge
+    assert tick.young_live(5472, 1000, 9100, 1280, 100) == 5472       # 100 = off
+
+
+def test_the_young_discount_is_refused_when_the_floor_would_not_cover_the_sum_must_not_fire():
+    # HARD GUARD. dies to: discounting whenever pct < 100, whatever MemAvailable reads
+    assert tick.young_live(5472, 1000, 6000, 1280, 70) == 5472        # 6000 - 1280 < 5472: full charge
+    assert tick.young_live(5472, 1000, 6752, 1280, 70) == 3831        # exactly covered: discounted
+    assert tick.young_live(5472, 1000, 6751, 1280, 70) == 5472        # 1 MB short: full charge
+
+
 # ---- refill_more / since_start / redecide -------------------------------------------------------
 
 POOLS = ("a", "b", "c")
@@ -246,13 +346,14 @@ def test_redecide_state_and_room(tmp_path):
             "decide() { printf '%s\\n%s\\n' \"$1\" \"$3\" >> \"${CAP}\"; return 1; }\n"
             "guest() { echo \"${MEM}\"; }\n")
     want = []
-    for k in range(60):
+    for k in range(120):
         c, el, state = _counts(rng), rng.randint(0, 120), _state(rng)
         jobwait = {r: rng.randint(0, 600) for r in POOLS}
         passn = {r: rng.randint(0, 2) for r in POOLS}
         starts = {r: rng.choice((None, str(NOW - rng.randint(0, 900)))) for r in POOLS}
         listing = "\n".join(f"{r} r-{r}-{NOW - rng.randint(0, 600)}-{i}" for r in POOLS for i in range(rng.randint(0, 2)))
-        floor, mem = rng.choice(("", "512")), rng.choice((str(8 * 2**30), "", "x"))
+        floor, mem = rng.choice(("", "512")), rng.choice((str(8 * 2**30), str(5 * 2**30), str(4 * 2**30), str(3 * 2**30), "", "x"))
+        pct = rng.choice((100, 70, 30))  # the YOUNG COINCIDENCE applies in the re-decide as in the tick
         sd = tmp_path / f"s{k}"
         sd.mkdir()
         for r, raw in starts.items():
@@ -260,18 +361,19 @@ def test_redecide_state_and_room(tmp_path):
                 (sd / r).write_text(raw, encoding="utf-8")
         body += "".join(_assoc(n, c[n]) for n in ("TARGET", "QUEUED", "IDLEN", "STARTED"))
         body += _assoc("JOBWAIT", jobwait) + _assoc("PASSN", passn) + _assoc("YWAIVE", {})
-        body += (f"REDECIDE=1; RDSKIP=0; refill_failed=' '; START_DIR={_q(sd.as_posix())}; LIVE_FLOOR_MB={_q(floor)}; "
+        body += (f"REDECIDE=1; RDSKIP=0; YOUNG_PCT={pct}; refill_failed=' '; START_DIR={_q(sd.as_posix())}; LIVE_FLOOR_MB={_q(floor)}; "
                  f"MEM={_q(mem)}; state={_q(state)}; new_head=a; CAP={_q((tmp_path / f'c{k}').as_posix())}\n"
                  f"date() {{ echo {NOW + el}; }}\nredecide {_q(listing)} 2>/dev/null; echo \"skip ${{RDSKIP}}\"\n")
-        want.append((k, c, el, state, jobwait, passn, starts, listing, floor, mem))
-    got = _run(body, "isnum", "names_of", "mark_start", "since_start", "young_charge", "young_of", "redecide")
+        want.append((k, c, el, state, jobwait, passn, starts, listing, floor, mem, pct))
+    got = _run(body, "isnum", "names_of", "mark_start", "since_start", "young_charge", "young_of", "young_live",
+               "redecide")
     def wanted(c: dict) -> bool:  # redecide's own gate ignores refill_failed: refill_more with none failed
         return tick.refill_more(POOLS, c["TARGET"], (), c["QUEUED"], c["IDLEN"], c["STARTED"])
 
     # a configured floor with an unreadable MemAvailable skips the pass (counted), once there is demand
     assert got.splitlines() == [f"skip {int(bool(w[8]) and w[9] in ('', 'x') and wanted(w[1]))}" for w in want]
-    decided = 0
-    for k, c, el, state, jobwait, passn, starts, listing, floor, mem in want:
+    decided = discounted = pass_refused = 0
+    for k, c, el, state, jobwait, passn, starts, listing, floor, mem, pct in want:
         cap = tmp_path / f"c{k}"
         if not wanted(c) or (floor and mem in ("", "x")):
             assert not cap.exists(), k  # nothing left the tick saw queued, or a blind live read: no decision
@@ -286,12 +388,20 @@ def test_redecide_state_and_room(tmp_path):
                                                   jobwait[r], el, tick.since_start(starts[r], NOW + el))
         assert json.loads(rstate) == tick.redecide_state(state, overlays), k
         if floor:
-            young = tick.young_of(listing, table, ymax, NOW + el)
+            raw = tick.young_of(listing, table, ymax, NOW + el)
+            big = tick.young_of(listing, table, ymax, NOW + el, largest=True)
             charges = {r: tick.young_charge(table, ymax, r) for r in POOLS}
+            pc = sum(n * charges[r] for r, n in passn.items() if n > 0)
+            # the guard sees this pass's starts too: MemAvailable less their charge
+            young = tick.young_live(raw, big, int(mem) // 1048576 - pc, int(floor), pct)
+            discounted += young < raw
+            pass_refused += young == raw and tick.young_live(raw, big, int(mem) // 1048576, int(floor), pct) < raw
             assert lf == str(tick.redecide_live_free(int(mem), int(floor), young, passn, charges)), k
         else:
             assert lf == "null", k
-    assert decided > 10
+    # the discount is in the matrix, and so is the guard refusing ONLY because of this pass's starts
+    # (re-review 1130 #1: a guard over the listing alone survived every test)
+    assert decided > 10 and discounted > 0 and pass_refused > 0, (decided, discounted, pass_refused)
 
 
 # ---- secure_violations ---------------------------------------------------------------------------

@@ -61,4 +61,6 @@ def vm_budget(cfg: dict, block: str) -> dict:
         out["mem_base_mb"] = base
     if "live_floor_mb" in r:
         out["live_floor_mb"] = r["live_floor_mb"]
+    if "young_coincidence_pct" in r:
+        out["young_coincidence_pct"] = r["young_coincidence_pct"]
     return out

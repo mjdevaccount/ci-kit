@@ -195,6 +195,14 @@ on:
           runner blocks its own verdict for the whole wait -- set head-verdict-wait-seconds to 0 there
         type: string
         default: ""
+      review-pool:
+        description: >-
+          the scarce pool (a key of scarce-pools) the review gate's parked job runs on, e.g. home-sealed. A
+          parked REVIEW is then re-run when THAT pool has room, not only when every scarce pool is empty
+          (v1.79.0): with a busy heavy pool, reviews of BEHIND PRs never ran, so no PR became a merge-train
+          candidate and the queue landed one PR per head cycle. '' = unknown: a review park waits for every pool
+        type: string
+        default: ""
       preempt-after-minutes:
         description: a non-head job on a scarce pool is parked for a waiting head only if it started less than this ago
         type: number
@@ -387,6 +395,7 @@ jobs:
       # pr-autoupdate-self runs THIS file from main against the @v1 tool, which lags a merge by the
       # tag-version + major-tag run, and an older tool refuses a flag it does not know.
       CI_KIT_SCARCE_POOLS: ${{ inputs.scarce-pools }}
+      CI_KIT_REVIEW_POOL: ${{ inputs.review-pool }}
       # an env var, never a flag: an older @v1 tool would refuse a flag it does not know
       CI_KIT_QUEUE_HOLD: ${{ inputs.queue-hold }}
       # env vars, never flags (the older-@v1-tool reason above)

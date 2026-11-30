@@ -16,7 +16,9 @@ JSON, decimal integers); a shape outside them is outside the contract, as it is 
   carry_head            the drain head the next run is handed, and the blind-carry count
   young_table           the young charge per pool and the fallback charge, from a render
   young_charge          one pool's charge for a runner MemAvailable cannot see yet
-  young_of              the MB still to come from young runners in a listing (or the MB waived)
+  young_of              the MB still to come from young runners in a listing (or the MB waived, or the largest one)
+  young_pct             the render's young_coincidence_pct as the bash reads it (100 = off)
+  young_live            the MB the live cap charges the young runners (YOUNG COINCIDENCE + its guard)
   since_start           a pool's age since its last start, from its start file's bytes
   refill_more           does the refill window stretch: a visible pool with queued jobs unstarted
   redecide_entry        one pool's state overlay in a refill-pass re-decide
@@ -44,6 +46,7 @@ _CODES = re.compile(r"([0-9]{3}) ([0-9]{3})")
 _COUNTER = re.compile(r'registry_proxy_(requests|hits|misses|pulled_bytes|pushed_bytes)_total'
                       r'\{type="(blob|manifest)"\} ([0-9]+(\.[0-9]+)?([eE][+]?[0-9]+)?)')
 _FRACTION = re.compile(r"\.[0-9]+Z$")
+_PCT = re.compile(r"[1-9][0-9]{0,2}")
 _IFS = re.compile(r"[ \t]+")  # bash `read`'s default field split: spaces and tabs, nothing else
 
 
@@ -113,13 +116,14 @@ def young_charge(table: Mapping, young_max: int, repo: str) -> int:
 
 
 def young_of(listing: str, table: Mapping, young_max: int, now: int, waived_names: Iterable[str] = (),
-             waived: bool = False, young_s: int = YOUNG_S) -> int:
+             waived: bool = False, young_s: int = YOUNG_S, largest: bool = False) -> int:
     """`listing` = "<repo> <name> [<working-set bytes>]" lines. -> the MB still to come from runners
     younger than `young_s` (a name <...>-<epoch>-<suffix>, epoch a plain decimal with no leading 0),
     each charged its young charge less its working set, only when that leaves more than 0; with
-    `waived`, the MB of the runners in `waived_names` (the YOUNG WAIVER) instead of the rest."""
+    `waived`, the MB of the runners in `waived_names` (the YOUNG WAIVER) instead of the rest; with
+    `largest`, the largest single charge among the rest (`young of ... max`)."""
     skip = set(waived_names)
-    total = wtotal = 0
+    total = wtotal = big = 0
     for line in listing.split("\n"):
         fields = _IFS.split(line.strip(" \t"), maxsplit=2)
         if len(fields) < 2 or not fields[1]:
@@ -138,7 +142,27 @@ def young_of(listing: str, table: Mapping, young_max: int, now: int, waived_name
             wtotal += charge
         else:
             total += charge
-    return wtotal if waived else total
+            big = max(big, charge)
+    return wtotal if waived else big if largest else total
+
+
+def young_pct(render: Mapping) -> int:
+    """YOUNG_PCT: `.young_coincidence_pct // empty` as jq -r prints it, kept only as a plain decimal
+    1..100 with no leading 0; anything else is 100 (off)."""
+    v = _alt(render.get("young_coincidence_pct"), None)
+    text = str(v) if isinstance(v, int) and not isinstance(v, bool) else v.rstrip("\n") if isinstance(v, str) else ""
+    return int(text) if _PCT.fullmatch(text) and int(text) <= 100 else 100
+
+
+def young_live(young_sum: int, largest: int, avail_mb: int, floor_mb: int, pct: int) -> int:
+    """The MB the live cap charges the young runners: `pct`% of their sum (rounded up), never below
+    the largest single charge -- and the whole sum unless `avail_mb` less the floor covers it (the
+    HARD GUARD: the young runners alone never take the VM under its floor; the worst case a discount
+    buys dips under it by at most sum - charge). The re-decide passes MemAvailable LESS its own
+    pass starts' charge as `avail_mb`, so the guard sees them too."""
+    if pct >= 100 or avail_mb - floor_mb < young_sum:
+        return young_sum
+    return max((young_sum * pct + 99) // 100, largest)
 
 
 def since_start(raw: str | None, now: int) -> int:
