@@ -154,7 +154,7 @@ def gate_parser(prog: str, doc: str | None, *, baseline: str | None = None,
 
 
 def ratchet_argv(a: argparse.Namespace) -> list[str]:
-    """The flags a `gate_parser` CLI forwards to `run` (v1.80.0): `--write`, `--slack-ok REASON`."""
+    """The flags a `gate_parser` CLI forwards to `run` (v1.81.0): `--write`, `--slack-ok REASON`."""
     out = ["--write"] if getattr(a, "write", False) else []
     reason = getattr(a, "slack_ok", None)
     return out + (["--slack-ok", reason] if reason is not None else [])
@@ -249,7 +249,7 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
         hard: Callable[[Any], list[str]] | None = None, slack_ok: str | None = None) -> int:
     """The CLI: `--selftest`, `--write`, or check. Exit 0 clean - 1 findings - 2 could not look.
 
-    SLACK FAILS (v1.80.0). A baseline row looser than the tree (a count above the file's sites, a
+    SLACK FAILS (v1.81.0). A baseline row looser than the tree (a count above the file's sites, a
     key no longer found) leaves the gate armed at the OLD height: the file can regrow to it and
     pass. So slack is a finding and the row tightens in the same PR (the write flag). A gate whose
     baseline may stay loose says why: `--slack-ok REASON` in argv (`gate_parser` adds it and

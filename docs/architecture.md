@@ -120,7 +120,7 @@ today's findings are frozen in a baseline committed to the consumer repo, and on
 - `ci_kit/ratchet.py` defines the mechanism once, in two modes. `RatchetSet` is a frozen set of
   keys: a key not in the baseline is a regression. `RatchetCount` is a frozen count per key: a
   new key, or a grown count, is a regression. The ratchet itself only reports shrinking; the
-  gate CLI (`site_lint.run`) FAILS on it since v1.80.0, because a row left looser than the tree
+  gate CLI (`site_lint.run`) FAILS on it since v1.81.0, because a row left looser than the tree
   keeps the gate armed at the old height. `--write-baseline` tightens it in the same PR, or
   `--slack-ok REASON` (8+ characters) lets it stay loose and says why.
 - `--write-baseline` keeps the file's own `#` header (`kept_header()`, v1.49.0).

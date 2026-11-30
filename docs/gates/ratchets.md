@@ -1,7 +1,7 @@
 # Ratchets
 
 A ratchet freezes today's findings in a baseline the consumer repo commits, and fails only on
-growth -- and, since v1.80.0, on SLACK: a row left looser than the tree (a key gone, a count
+growth -- and, since v1.81.0, on SLACK: a row left looser than the tree (a key gone, a count
 above the file's) fails until `--write-baseline` tightens it in the same PR, because a loose row
 lets the file regrow to the old height and pass. `--slack-ok REASON` (8+ characters, not starting
 with `-`) opts out and says why. The reason is ONE argument: on its own line in an `@FILE` args
