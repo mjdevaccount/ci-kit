@@ -333,6 +333,15 @@ jobs:
         with:
           tool: ci-gate-lint
           args: --callers
+      - name: setup-uv selftest (through the action, which installs the workflow extra)
+        uses: ./
+        with:
+          tool: ci-setup-uv
+          args: --selftest
+      - name: setup-uv on ci-kit's own workflows and action (through the action)
+        uses: ./
+        with:
+          tool: ci-setup-uv
       - name: ci-runners selftest (through the action, which installs the runners extra)
         uses: ./
         with:
