@@ -156,6 +156,13 @@ def _validate_block(cfg: dict, kit: Kit, block: str) -> list[str]:
         f.append(f"{block}.mem_book_ratio must be a number in [1, 2]")
     if "live_floor_mb" in r and not _pos(r["live_floor_mb"]):
         f.append(f"{block}.live_floor_mb must be a positive integer")
+    # the YOUNG COINCIDENCE discounts the live cap's young charge: it means nothing without the cap,
+    # and the supervisor reads anything but a plain 1..100 as 100 (off) -- refused here, never silent
+    yc = r.get("young_coincidence_pct")
+    if "young_coincidence_pct" in r and (not _pos(yc) or yc > 100):
+        f.append(f"{block}.young_coincidence_pct must be an integer in [1, 100]")
+    if "young_coincidence_pct" in r and "live_floor_mb" not in r:
+        f.append(f"{block}.young_coincidence_pct needs live_floor_mb (it discounts the live cap's young charge)")
     # booking past the RAM is only safe while the live cap can say no
     if _pos(ratio, integer=False) and ratio > 1 and "live_floor_mb" not in r:
         f.append(f"{block}.mem_book_ratio > 1 needs live_floor_mb (the live MemAvailable cap)")

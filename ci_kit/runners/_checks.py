@@ -23,9 +23,10 @@ KEYS = {
     # backfill: false turns the allocator's drain backfill off (default on)
     # redecide: false stops the supervisor re-running the allocator every refill pass (default on)
     # mem_book_ratio / live_floor_mb: admission books peaks against (ram - reserve) x ratio, capped
-    # each tick by the VM's live MemAvailable less live_floor_mb
+    # each tick by the VM's live MemAvailable less live_floor_mb; young_coincidence_pct discounts
+    # that cap's young-runner charge (supervisor.sh YOUNG COINCIDENCE)
     "block": {"vm", "max_total", "cpu_overcommit", "memory_overcommit", "vm_reserve_mb", "defaults",
-              "pools", "backfill", "redecide", "mem_book_ratio", "live_floor_mb"},
+              "pools", "backfill", "redecide", "mem_book_ratio", "live_floor_mb", "young_coincidence_pct"},
     # no peak_mb here: a defaulted peak is a declared number, not a measured one
     "defaults": {"cpus", "memory_mb", "pids", "labels"},
     # repo: the GitHub repo this pool serves when the pool's KEY is not that repo (a class pool)

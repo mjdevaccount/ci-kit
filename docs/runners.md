@@ -16,7 +16,7 @@ supplies two files.
 - `guests`: vmid, cores, RAM; `state: running|stopped|on_demand`, `planned`, `budgeted: false`,
   `shares: <reserve>`.
 - one block per runner tier: `vm`, `max_total`, overcommits, `vm_reserve_mb`, `mem_book_ratio` +
-  `live_floor_mb`, `backfill`, `redecide`, `defaults`, `pools`.
+  `live_floor_mb` (+ `young_coincidence_pct`), `backfill`, `redecide`, `defaults`, `pools`.
 
 Each pool has `min_idle`, optional `max_runners` (absent = derived from admission), a MEASURED
 `peak_mb`, optional `young_mb` / `starve_s`, and, for a second pool of one repo by job class,
@@ -136,6 +136,18 @@ side for both, and `>` orders across types (a string `Memory` is "> 0").
 `peak_mb` free inside `mem_budget_mb`, capped each tick by the VM's live MemAvailable less
 `live_floor_mb`. A pool that does not fit is held, and after `starve_s` it reserves its room and
 the run drains for it, with bounded backfill.
+
+Runners younger than 300s are charged inside that live room for growth MemAvailable cannot see yet:
+each its pool's `young_mb` (else `peak_mb`) less its measured working set. `young_coincidence_pct`
+(1..100, needs `live_floor_mb`, absent = 100 = off) charges that SUM at pct% -- young runners rarely
+reach their p95 together -- but never below the largest single runner's charge, and never at all
+unless MemAvailable less `live_floor_mb` still covers the whole sum (the hard guard: the young
+runners alone never take the VM under its floor, and a discount only widens a room already >= 0;
+the worst case it buys -- every young runner at its charge and a new start at its peak at once --
+dips under the floor by at most the discount, (100-pct)% of the sum, inside `live_floor_mb`). Measure it before you set it: the realized drop in
+MemAvailable over 300s windows with no start and no runner ending, over the charged sum (p95).
+Gauges: `<prefix>runner_live_young_bytes` (charged) beside `<prefix>runner_live_young_raw_bytes`
+(the sum) and `<prefix>runner_young_coincidence_pct`; the trace carries `young_raw_mb`.
 
 ## `source_sha256` and the reinstall it causes
 
