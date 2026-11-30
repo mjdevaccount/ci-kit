@@ -147,6 +147,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-http-clients` | no new hand-built HTTP client outside the declared seam | [gates/ratchets](docs/gates/ratchets.md) |
 | `ci-sql-placement` | no new SQL outside the repository layer (`sql` extra) | [gates/ratchets](docs/gates/ratchets.md#ci-sql-placement) |
 | `ci-env-reads` | no shell script pulls a key out of a `.env` file with a hand pipeline | [gates/ratchets](docs/gates/ratchets.md) |
+| `ci-py-env-reads` | raw `os.environ` / `os.getenv` reads in python may not grow outside the config surface | [gates/ratchets](docs/gates/ratchets.md) |
 | `ci-guard-selfproof` | every guard script proves it can fail (`selftest()`) | [gates/ratchets](docs/gates/ratchets.md) |
 
 </details>

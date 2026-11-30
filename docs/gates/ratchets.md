@@ -18,6 +18,7 @@ these gates are a predicate on `ci_kit/site_lint.py`'s shared scan and CLI
 | `ci-http-clients` | `ci_kit/http_clients.py` | hand-built HTTP clients outside the seam | `ci/http_clients_baseline.txt` |
 | `ci-sql-placement` | `ci_kit/sql/placement.py` | SQL outside the repository layer | `ci/sql_placement_baseline.txt` |
 | `ci-env-reads` | `ci_kit/env_reads.py` | hand pipelines reading a `.env` file | `ci/env_reads_baseline.txt` |
+| `ci-py-env-reads` | `ci_kit/py_env_reads.py` | raw python environment reads outside the config surface | `ci/py_env_reads_baseline.txt` |
 | `ci-guard-selfproof` | `ci_kit/guard_selfproof.py` | guard scripts with no selftest | `<scripts>/guard_selfproof_baseline.txt` |
 
 ## `ci-line-cap`
@@ -120,6 +121,15 @@ copies disagreed in RESULTS: first vs last duplicate, quotes kept, a value cut a
 doubled where docker compose yields `$`. Reading from a pipe (`docker inspect ... | sed`) is quiet
 on purpose. Per-file count ratchet (`--baseline`), `--exempt` the reader itself, waiver
 `# env-read-ok: <why>`.
+
+## `ci-py-env-reads`
+
+A python module may not ADD a raw environment read (v1.65.0): `os.environ.get/pop/setdefault`,
+`os.getenv`, `os.environ[K]` (load only), `K in os.environ`, and the bare `environ` / `getenv`
+imports, found by AST. A write and a whole-environment copy (`dict(os.environ)`, `env=os.environ`)
+are plumbing, not reads. The config surface is `--exempt` (a file, or a `dir/` prefix). Per-file
+`RatchetCount`, each `--dir DIR:FLOOR` held to its own floor. `env_reads()` returns each read's key
+too, for a caller rule such as "no owned prefix is read raw".
 
 ## `ci-guard-selfproof`
 
