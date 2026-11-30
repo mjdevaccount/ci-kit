@@ -22,7 +22,8 @@ RULES, per setup-uv step in every tracked workflow / composite action (`.github/
 root `action.yml|yaml`):
 
   unpinned     `version:` absent or not an exact X.Y.Z (`latest`, a range, an expression)
-  unannotated  the file has fewer annotated `version:` lines than setup-uv steps
+  unannotated  the file has fewer annotated `version:` lines than setup-uv steps as WRITTEN (an
+               anchored step re-used by alias is one pin, checked once)
   mirror       `download-from-astral-mirror` is not `false`
   split        the repo's steps pin more than one uv version (Renovate moves one depName in one
                PR; two values mean a step it cannot see)
@@ -61,6 +62,15 @@ def uv_steps(doc: object) -> list[dict]:
     return [s for s in _steps(doc) if str(s.get("uses", "")).startswith(USES)]
 
 
+_USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?" + re.escape(USES))
+
+
+def _written(text: str) -> int:
+    """setup-uv steps as WRITTEN: a YAML alias (`- *setup_uv`) re-uses an anchored step, so the
+    parsed count overstates the pins a reader (and Renovate) sees in the text."""
+    return sum(1 for ln in text.splitlines() if _USES_LINE.match(ln))
+
+
 def _annotated(text: str) -> int:
     lines = text.splitlines()
     return sum(1 for i, ln in enumerate(lines[:-1])
@@ -86,9 +96,10 @@ def faults(docs: Mapping[str, tuple[str, object]]) -> tuple[list[str], int]:
             if str(w.get("download-from-astral-mirror")).lower() != "false":
                 out.append(f"{rel}: mirror -- setup-uv downloads from the Astral mirror; "
                            f"set `download-from-astral-mirror: false`")
+        written = _written(text) if steps else 0
         got = _annotated(text) if steps else 0
-        if got < len(steps):
-            out.append(f"{rel}: unannotated -- {len(steps)} setup-uv step(s), {got} `version:` line(s) "
+        if got < written:
+            out.append(f"{rel}: unannotated -- {written} setup-uv step(s) written, {got} `version:` line(s) "
                        f"under `{ANNOTATION}`")
     if len(versions) > 1:
         out.append("split -- setup-uv steps pin different uv versions: "
@@ -139,7 +150,7 @@ def selftest() -> list[str]:
     got, n = faults({"ok.yml": (_GOOD, doc(good_w))})
     if got or n != 1:
         f.append(f"a pinned, annotated, mirror-off step should be clean (1 step), got {got} ({n})")
-    bare = "jobs:\n  a:\n    steps:\n      - uses: x\n"
+    bare = f"jobs:\n  a:\n    steps:\n      - uses: {USES}v10.4.0\n"
     got, _ = faults({"bad.yml": (bare, doc({"python-version": "3.14"}))})
     if [g.split(" -- ")[0] for g in got] != ["bad.yml: unpinned", "bad.yml: mirror", "bad.yml: unannotated"]:
         f.append(f"a bare step should be unpinned + mirror + unannotated, got {got}")

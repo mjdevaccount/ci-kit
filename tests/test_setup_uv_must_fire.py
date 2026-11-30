@@ -63,7 +63,19 @@ def test_the_mirror_alone_fires(new_repo) -> None:
 
 def test_a_pin_without_its_annotation_fires(new_repo) -> None:
     r = _gate(new_repo, {".github/workflows/ci.yml": _wf(GOOD_W, GOOD_W.replace(ANNOTATION, "# pinned"))})
-    assert r.returncode == 1 and "2 setup-uv step(s), 1 `version:` line(s)" in r.stdout, r.stdout
+    assert r.returncode == 1 and "2 setup-uv step(s) written, 1 `version:` line(s)" in r.stdout, r.stdout
+
+
+def test_an_anchored_step_reused_by_alias_is_one_pin(new_repo) -> None:
+    wf = _wf(GOOD_W).replace("      - uses:", "      - &uv\n        uses:", 1) + "      - *uv\n      - *uv\n"
+    r = _gate(new_repo, {".github/workflows/ci.yml": wf})
+    assert r.returncode == 0 and "3 setup-uv step(s)" in r.stdout, r.stdout + r.stderr
+
+
+def test_an_alias_of_an_unpinned_anchor_still_fires(new_repo) -> None:
+    wf = _wf("          python-version: \"3.14\"\n").replace("      - uses:", "      - &uv\n        uses:", 1) + "      - *uv\n"
+    r = _gate(new_repo, {".github/workflows/ci.yml": wf})
+    assert r.returncode == 1 and r.stdout.count("unpinned --") == 2, r.stdout
 
 
 def test_two_versions_are_a_split(new_repo) -> None:
