@@ -109,7 +109,7 @@ class Config:
         if not entries:
             raise _die("no --entry STAGE=MODULE: a gate over no stage has verified nothing")
         self.root = root
-        self.walker = Walker(root, first_party, script_dirs)
+        self.walker = Walker(root, first_party, script_dirs, gate=GATE)
         self.entries: dict[str, list[str]] = {}
         for e in entries:
             stage, sep, mod = e.partition("=")
@@ -384,7 +384,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode = f"stages {names}"
     except SystemExit as e:
         return int(e.code or 0) if isinstance(e.code, int) else 2
-    except (OSError, SyntaxError, ValueError) as exc:     # an unreadable / unparseable input
+    except (OSError, ValueError) as exc:     # an unreadable input (a module's parse exits 2 in the walk)
         print(f"{GATE}: could not look -- {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     for f in got:

@@ -34,6 +34,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ci_kit import astread
+
 __all__ = ["Closure", "Walker", "entry_point_modules", "module_of", "py_files"]
 
 _IMPORT_ERRORS = {"ImportError", "ModuleNotFoundError"}
@@ -176,12 +178,14 @@ class Walker:
     """The import walk over one checkout. `first_party`: top-level package names the walk follows;
     `script_dirs`: directories (also first-party) whose modules import siblings by bare name."""
 
-    def __init__(self, root: Path, first_party: Sequence[str], script_dirs: Sequence[str] = ()) -> None:
+    def __init__(self, root: Path, first_party: Sequence[str], script_dirs: Sequence[str] = (),
+                 *, gate: str = "import-closure") -> None:
         if not first_party:
             raise ValueError("no first-party package: the walk would follow nothing")
         self.root = root
         self.first_party = tuple(first_party)
         self.script_dirs = tuple(script_dirs)
+        self.gate = gate
         alt = "|".join(re.escape(p) for p in self.first_party)
         self.modref = re.compile(rf"^(?:{alt})(?:\.\w+)+(?::\w+)?$")
 
@@ -222,7 +226,8 @@ class Walker:
             path = self.module_file(mod)
             if path is None:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            # an unreadable / unparseable reached module exits 2 naming it: not looked at is not clean
+            tree = astread.parse_file(path, gate=self.gate, origin=path.relative_to(self.root).as_posix())
             col = _Collector(mod, path.name == "__init__.py", is_main=mod in roots, modref=self.modref)
             col.visit(tree)
             out.guarded += col.guarded
