@@ -54,6 +54,10 @@ THE OPTIONAL CHECKS, each off unless asked for:
   --index FILE          every *.md beside FILE is named in it by stem (error): an index is only
                         useful if it is total
   --exempt-prefix P     a namespace of yours whose spans look like paths and are not (repeatable)
+  --artifact NAME=FILE  NAME is written at RUNTIME by tracked FILE and correctly never tracked
+                        (repeatable). The exemption holds only while FILE is tracked AND its text
+                        still contains NAME, so it lapses the day the producer stops writing it,
+                        instead of outliving it: an allowlist that cannot rot
 
 Usage:
     ci-manual-lint                                  check CLAUDE.md at the repo root
@@ -110,6 +114,7 @@ class Repo:
     siblings: tuple[str, ...] = ()
     sibling_base: Path | None = None
     exempt: tuple[str, ...] = ()
+    artifacts: dict[str, str] = field(default_factory=dict)   # runtime NAME -> tracked producer
     paths: set[str] = field(default_factory=set)       # every tracked path AND directory prefix
     names: set[str] = field(default_factory=set)       # every basename AND directory component
     rels: list[str] = field(default_factory=list)      # tracked files
@@ -144,6 +149,17 @@ class Repo:
             return subprocess.run(["git", "-C", str(self.root), "check-ignore", "-q", tok],
                                   capture_output=True, timeout=15, check=False).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def artifact(self, tok: str) -> bool:
+        """A runtime artifact whose producer is tracked and still names it (else it lapses)."""
+        producer = self.artifacts.get(tok.rstrip("/"))
+        if not producer or producer not in self.rels:
+            return False
+        try:
+            return tok.rstrip("/") in (self.root / producer).read_text(encoding="utf-8",
+                                                                       errors="replace")
+        except OSError:
             return False
 
     def sibling(self, tok: str) -> tuple[bool, str | None]:
@@ -223,7 +239,7 @@ def check_refs(text: str, label: str, repo: Repo, *, suffix: bool) -> list[str]:
             if err:
                 errs.append(f"broken pointer: {err}")
             continue
-        if repo.resolves(tok, suffix=suffix) or repo.ignored(tok):
+        if repo.resolves(tok, suffix=suffix) or repo.ignored(tok) or repo.artifact(tok):
             continue
         if "/" not in tok.rstrip("/"):
             errs.append(f"broken pointer: `{tok}` is named in {label} but no file or directory "
@@ -279,7 +295,7 @@ def check_ref_dir(repo: Repo, ref: str, stamp: str | None) -> list[str]:
             if is_sib:
                 if err:
                     warns.append(f"{rel}: broken pointer {err}")
-            elif not repo.resolves(tok, suffix=True) and not repo.ignored(tok):
+            elif not (repo.resolves(tok, suffix=True) or repo.ignored(tok) or repo.artifact(tok)):
                 warns.append(f"{rel}: broken pointer `{tok}` (not on disk)")
     return warns
 
@@ -301,6 +317,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--sibling", action="append", default=[], help="a sibling repo name")
     p.add_argument("--sibling-base", type=Path, help="where siblings live (default: root's parent)")
     p.add_argument("--exempt-prefix", action="append", default=[], help="never a path (repeatable)")
+    p.add_argument("--artifact", action="append", default=[], metavar="NAME=FILE",
+                   help="NAME is written at runtime by tracked FILE (repeatable)")
     p.add_argument("--suffix-match", action="store_true", help="a manual pointer may be a path's tail")
     p.add_argument("--migrations", help="dir of NNN_*.sql whose newest a pinned range must reach")
     p.add_argument("--line-budget", type=int, help="warn when a manual exceeds N lines")
@@ -313,10 +331,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def run(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
+    artifacts: dict[str, str] = {}
+    for spec in a.artifact:
+        name, sep, producer = spec.partition("=")
+        if not (sep and name.strip() and producer.strip()):
+            raise CouldNotLook(f"--artifact {spec!r} is not NAME=FILE")
+        artifacts[name.strip()] = producer.strip().removeprefix("./")
     env = os.environ.get("CI_KIT_ROOT")
     root = (a.root or (Path(env) if env else discover.repo_root())).resolve()
     repo = Repo.read(root, siblings=tuple(a.sibling), sibling_base=a.sibling_base,
-                     exempt=tuple(a.exempt_prefix))
+                     exempt=tuple(a.exempt_prefix), artifacts=artifacts)
     newest = None
     if a.migrations:
         newest = newest_migration(repo, a.migrations)
