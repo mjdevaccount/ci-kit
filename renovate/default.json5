@@ -244,11 +244,14 @@
       // selftest on the digest (exit 2) until a session moves the hashes in the same PR. That is
       // deliberate -- no binary runs on a digest nobody read. ci-kit tests/
       // test_renovate_annotation_must_fire.py proves this pattern reads the shape and only it.
+      // A composite action's action.yml too (v1.73.2): its setup-uv step pins uv's version here, and
+      // github-actions reads only the `uses:` line, so without this the pin is one nobody bumps.
       description: "third-party version pinned under a `# renovate: datasource=... depName=...` comment",
       customType: "regex",
       managerFilePatterns: [
         "/\\.(py|sh|bash|ps1|psm1|mjs)$/",
         "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/(^|/)action\\.ya?ml$/",
       ],
       matchStrings: [
         "#\\s*renovate:\\s*datasource=(?<datasource>[a-z-]+)\\s+depName=(?<depName>[^\\s]+)(?:\\s+versioning=(?<versioning>[^\\s]+))?[^\\n]*\\n[^\\n]*?[\"']?v?(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:[^\\w.-]|$)",

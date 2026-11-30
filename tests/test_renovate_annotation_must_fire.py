@@ -52,9 +52,17 @@ def test_a_prerelease_is_not_read_as_its_base_version() -> None:
 def test_the_review_gates_claude_code_pin_is_read() -> None:
     # the reusable review gate pins the CLI as an input `default:`, a key the env/constant tests never show
     gate = PRESET.parent.parent / ".github" / "workflows" / "review-gate.yml"
-    m = _one(gate.read_text(encoding="utf-8"))
-    assert (m["datasource"], m["depName"]) == ("npm", "@anthropic-ai/claude-code")
-    assert m["currentValue"]
+    found = [m.groupdict() for m in _pattern().finditer(gate.read_text(encoding="utf-8"))]
+    cli = [m for m in found if m["depName"] == "@anthropic-ai/claude-code"]   # setup-uv's uv pin is the other
+    assert len(cli) == 1, found
+    assert cli[0]["datasource"] == "npm" and cli[0]["currentValue"]
+
+
+def test_the_setup_uv_version_pin_is_read() -> None:
+    # v1.73.2: an exact uv `version:` under the annotation, inside a step's `with:` block
+    m = _one('      with:\n        # renovate: datasource=github-releases depName=astral-sh/uv\n'
+             '        version: "0.13.10"   # exact\n')
+    assert (m["datasource"], m["depName"], m["currentValue"]) == ("github-releases", "astral-sh/uv", "0.13.10")
 
 
 def test_the_annotation_must_sit_on_the_line_directly_above() -> None:

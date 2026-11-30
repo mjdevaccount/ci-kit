@@ -30,6 +30,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - run: uv sync --frozen --all-extras   # the sql extra: ci_kit.sql needs sqlglot
       # docs/versioning.md's rule: `version` in pyproject.toml moves with each vX.Y.Z tag. Nothing checked
       # it, so v1.6.1, v1.7.0 and v1.7.1 were all cut from commits that still said 1.6.0. A tag is
@@ -380,6 +382,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - run: uv sync --frozen --all-extras
       - run: uv run pytest -q -p no:cacheprovider -rs tests/test_merge_train_live_github.py
 
