@@ -29,6 +29,22 @@ def test_a_grandfathered_module_passes_and_growth_fails(new_repo) -> None:
     assert r.returncode == 1 and "GREW: src/big.py is 13 lines, baseline 12" in r.stdout, r.stdout
 
 
+def test_slack_fails_until_the_baseline_tightens(new_repo) -> None:
+    repo, _ = run(new_repo, "line_cap", _files(**{"src/big.py": BIG}), *DIRS, "--write-baseline")
+    write(repo / "src/big.py", "# line\n" * 11)
+    r = again("line_cap", repo, *DIRS)
+    assert r.returncode == 1 and "SLACK: src/big.py is 11 lines, baseline 12" in r.stdout, r.stdout
+    assert again("line_cap", repo, *DIRS, "--write-baseline").returncode == 0
+    assert again("line_cap", repo, *DIRS).returncode == 0
+
+
+def test_a_module_that_drops_under_the_cap_keeps_no_row(new_repo) -> None:
+    repo, _ = run(new_repo, "line_cap", _files(**{"src/big.py": BIG}), *DIRS, "--write-baseline")
+    write(repo / "src/big.py", "# line\n" * 3)
+    r = again("line_cap", repo, *DIRS)
+    assert r.returncode == 1 and "src/big.py is under the 10-line cap or gone" in r.stdout, r.stdout
+
+
 def test_a_rewrite_keeps_the_callers_header(new_repo) -> None:
     repo, _ = run(new_repo, "line_cap", _files(**{"src/big.py": BIG}), *DIRS)
     write(repo / "ci/line_cap_baseline.txt", "# armed 2026-09-18 with 47 files\nsrc/big.py|20\n")
