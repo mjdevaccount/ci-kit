@@ -201,7 +201,10 @@ consumer once landed PR N+1 past head N, 2026-11-14).
 
 - The head is the lowest armed PR that CAN land (`pr_queue.blocked`: not DIRTY, not stacked, no
   required check failing or cancelled unless parked/machinery and behind main): the same head for
-  the updater and the scheduler, so a red head never freezes main.
+  the updater and the scheduler, so a red head never freezes main. A CURRENT parked PR whose every
+  red required check is CANCELLED (the queue's own preemption, `redclass.cancelled_only`) is not
+  skipped either (v1.72.0): it is the head and the pass re-runs it at once -- before, it waited for
+  main to move. A parked PR with a required check FAILURE is still skipped.
 - Order only: no check removed.
 - A refused post on the head, or a head holding success unmerged twice `head-stall-minutes` after
   its last check (a required check that never reported), is red: a marker comment on the first

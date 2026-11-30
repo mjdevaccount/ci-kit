@@ -349,6 +349,32 @@ def test_a_real_pass_failure_still_turns_the_run_red_beside_a_starved_park_must_
     assert errors == 1 and any("parked re-run REFUSED" in s for s in summary)
 
 
+def test_a_refused_head_rerun_drops_its_park_label_so_the_queue_moves_must_fire(labels, pages) -> None:
+    # v1.72.0: pr_queue.blocked lets a CURRENT parked PR be the head because this pass re-runs it.
+    # Refused, it would be the head every pass (main frozen): the label goes, the next pass skips it
+    routes = {**_starving(3600), **_parked_routes(3073, deferred=False)}
+    errors, summary = _pass(Gh(routes, fail=("rerun",)), [_pr(3073, labels=(pr_sched.PARKED,)),
+                                                          _pr(3080, labels=(pr_sched.PARKED,))], comments=lambda r, n: [])
+    assert errors == 1 and (3073, False) in labels
+    assert any("#3073: head re-run refused" in s for s in summary)
+    assert (3080, False) not in labels  # a waiting non-head keeps its park: it was never re-run
+
+
+def test_a_refused_head_rerun_of_a_parked_REVIEW_keeps_its_label_must_not_fire(labels, pages) -> None:
+    # a deferred / waiting / held review park unlabelled would be re-run failed-jobs-only by pr_heal
+    # and `queue wait` would wait forever: it keeps the label, and the next pass re-runs it whole
+    routes = {**_starving(3600), **_parked_routes(3073, deferred=True)}
+    errors, summary = _pass(Gh(routes, fail=("rerun",)), [_pr(3073, labels=(pr_sched.PARKED,))], comments=lambda r, n: [])
+    assert errors == 1 and (3073, False) not in labels
+    assert not any("head re-run refused" in s for s in summary)
+
+
+def test_a_head_rerun_that_lands_keeps_the_old_path_must_not_fire(labels, pages) -> None:
+    routes = {**_starving(3600), **_parked_routes(3073, deferred=True)}
+    errors, summary = _pass(Gh(routes), [_pr(3073, labels=(pr_sched.PARKED,))], comments=lambda r, n: [])
+    assert errors == 0 and not any("head re-run refused" in s for s in summary)
+
+
 def test_only_the_next_parked_pr_can_starve_the_rest_wait_their_turn_must_not_fire(labels) -> None:
     routes = {**_pools(0, NOW - 600), **_parked_routes(3080, deferred=True), **_parked_routes(3081, deferred=True)}
     routes[f"repos/o/r/actions/runs?head_sha={3081:040d}"]["workflow_runs"][0]["updated_at"] = _iso(NOW - 3600)
