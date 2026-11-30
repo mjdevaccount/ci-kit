@@ -42,6 +42,28 @@ jobs:
           newest=$(printf '%s\n%s\n' "v$have" "$top" | sort -V | tail -1)
           [ "$newest" = "v$have" ] || { echo "::error::pyproject.toml version $have is behind release tag $top -- bump it (docs/versioning.md: the two move together)"; exit 1; }
           echo "version $have, newest tag $top: ok"
+      # The twin hole (11-29): two PRs both bumped 1.64.0 -> 1.65.0. Under strict up-to-date the second
+      # re-ran on a base that already said 1.65.0 with v1.65.0 tagged, so "not behind" passed, the
+      # squash changed no version, and its feature shipped in no tag. A feat/fix PR that touches the
+      # shipped package must carry a version NO tag holds yet (docs/versioning.md). Title edits do
+      # not re-run this; the push that follows does.
+      - name: a feat/fix PR to the package ships a version no tag holds yet
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$TITLE" | grep -qE '^(feat|fix)(\([^)]*\))?!?:' || { echo "not a feat/fix title: skip"; exit 0; }
+          changed=$(git diff --name-only "$BASE"...HEAD -- ci_kit/ action.yml) || { echo "::error::could not diff against base $BASE"; exit 2; }
+          [ -n "$changed" ] || { echo "feat/fix touches no shipped file: skip"; exit 0; }
+          have=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
+          [ -n "$have" ] || { echo "::error::could not read version"; exit 2; }
+          if at=$(git rev-parse -q --verify "refs/tags/v$have^{commit}"); then
+            echo "::error::version $have is already released (v$have = ${at:0:7}) but this feat/fix changes the package -- bump it (feat: minor, fix: patch; docs/versioning.md)"
+            exit 1
+          fi
+          echo "feat/fix ships $have, untagged: ok"
       - name: ruff
         run: uv run ruff check --output-format=github .
       - name: must-fire suite
