@@ -36,7 +36,7 @@ runs:
     # 2026-11-30 03:52:58-03:58:58Z -- then the retry straight from GitHub took 26 s. That pass is
     # the PR queue's advance: the merged head's successor waited the 6 min. A composite step takes
     # no timeout-minutes, so the hop goes instead; the job token already authenticates the download.
-    # AN EXACT uv VERSION, NOT "latest" (v1.73.2). With no `version:` setup-uv resolves `latest` by
+    # AN EXACT uv VERSION, NOT "latest" (v1.73.3). With no `version:` setup-uv resolves `latest` by
     # fetching its versions manifest from raw.githubusercontent.com on EVERY job, before it looks
     # in the tool cache -- so a runner whose RUNNER_TOOL_CACHE persists still went to the network,
     # and a slow WAN hop failed the job with `fetch failed`. An exact version skips the manifest

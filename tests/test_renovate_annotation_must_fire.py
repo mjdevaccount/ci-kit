@@ -59,7 +59,7 @@ def test_the_review_gates_claude_code_pin_is_read() -> None:
 
 
 def test_the_setup_uv_version_pin_is_read() -> None:
-    # v1.73.2: an exact uv `version:` under the annotation, inside a step's `with:` block
+    # v1.73.3: an exact uv `version:` under the annotation, inside a step's `with:` block
     m = _one('      with:\n        # renovate: datasource=github-releases depName=astral-sh/uv\n'
              '        version: "0.13.10"   # exact\n')
     assert (m["datasource"], m["depName"], m["currentValue"]) == ("github-releases", "astral-sh/uv", "0.13.10")

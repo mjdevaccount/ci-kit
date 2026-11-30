@@ -117,3 +117,18 @@ def test_installed_mode_reads_the_running_venv(new_repo) -> None:
 def test_selftest_proves_both_directions(new_repo) -> None:
     _, r = run(new_repo, MOD, _files(), "--selftest")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_installed_mode_roots_at_the_cwd_where_there_is_no_git_at_all(tmp_path) -> None:
+    """A built image: no `.git`, no git binary on PATH. The root falls back to the cwd (v1.73.1;
+    v1.73.0 let the missing binary escape as an OSError, exit 2, so a RUN needed --root)."""
+    import os
+    import sys
+
+    for rel, text in _files().items():
+        write(tmp_path / rel, text)
+    env = {**os.environ, "PATH": os.path.dirname(sys.executable)}
+    env.pop("CI_KIT_ROOT", None)
+    r = subprocess.run([sys.executable, "-P", "-m", "ci_kit.stage_imports", *ARGS, "--installed", "--stage", "full"],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert r.returncode == 0, r.stdout + r.stderr

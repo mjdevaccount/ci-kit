@@ -129,7 +129,8 @@ module it reaches, and reports the chain that reaches each finding.
   come from `git ls-files`.
 - `--installed --stage S` (a RUN in each final image stage): `importlib.util.find_spec` inside
   the built venv. Stdlib only, so it runs with the kit on `PYTHONPATH` beside a `--no-dev` venv;
-  files come from the filesystem (an image has no `.git`).
+  files come from the filesystem (an image has no `.git`); the root is the cwd where there is no
+  `.git` or no git binary (v1.73.1; `--root` / `$CI_KIT_ROOT` override).
 - `--acknowledged FILE`: `STAGE|* MODULE PACKAGE  # reason`, the reason required. Shrink-only:
   in lock mode an entry no finding uses is STALE, exit 1 (a `*` row only once every stage ran).
 - Exit 2: no `--first-party` or `--entry`, an entrypoint module that does not exist, an

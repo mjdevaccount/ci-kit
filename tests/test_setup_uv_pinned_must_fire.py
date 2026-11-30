@@ -1,4 +1,4 @@
-"""Every setup-uv step pins ONE exact uv version under a `# renovate:` annotation (v1.73.2).
+"""Every setup-uv step pins ONE exact uv version under a `# renovate:` annotation (v1.73.3).
 
 THE CASE: with no `version:` setup-uv resolves `latest`, which fetches its versions manifest from
 raw.githubusercontent.com on every job BEFORE it looks in the tool cache. A self-hosted runner
