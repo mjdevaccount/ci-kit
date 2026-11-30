@@ -58,12 +58,7 @@ def red_checks(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> lis
     answer: GraphQL lists the latest check run per name per suite. `queue/position` never counts.
     Pure. THE one definition: pr_heal (what to rerun) and pr_queue.blocked (the hold's head) agree."""
     out: list[str] = []
-    newest: dict[str, dict] = {}
-    for c in rollup or []:  # two runs of one workflow at one head are two suites: keep the later
-        name = c.get("name") or c.get("context") or ""
-        if name not in newest or str(c.get("startedAt") or "") >= str(newest[name].get("startedAt") or ""):
-            newest[name] = c
-    for name, c in newest.items():
+    for name, c in _newest(rollup).items():
         if (required and name not in required) or name == QUEUE_STATUS:
             continue
         if c.get("__typename") == "StatusContext" or ("state" in c and "status" not in c):
@@ -72,6 +67,25 @@ def red_checks(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> lis
         elif (c.get("status") or "").upper() == "COMPLETED" and (c.get("conclusion") or "").upper() in FAIL | CANCELLED:
             out.append(name)
     return sorted(set(out))
+
+def _newest(rollup: list[dict] | None) -> dict[str, dict]:
+    """Each check name's newest answer: two runs of one workflow at one head are two suites, keep the later."""
+    newest: dict[str, dict] = {}
+    for c in rollup or []:
+        name = c.get("name") or c.get("context") or ""
+        if name not in newest or str(c.get("startedAt") or "") >= str(newest[name].get("startedAt") or ""):
+            newest[name] = c
+    return newest
+
+
+def cancelled_only(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> bool:
+    """Every required check red at this head is CANCELLED -- none FAILED (red_checks' newest-per-name
+    answer). Pure. Over a PR the PR queue PARKED (its `queue:parked` label) that is the scheduler's
+    own preemption, never the code's. A required check FAILURE -- including a caller's alls-green
+    `review gate` run under a cancel -- is NOT cancelled_only: such a PR is still skipped."""
+    newest = _newest(rollup)
+    return all(str(newest[n].get("conclusion") or "").upper() in CANCELLED for n in red_checks(rollup, required))
+
 
 MACHINERY, CONSEQUENCE, JUDGMENT, PARKED = "machinery", "consequence", "judgment", "parked"
 # the review gate's job that fails, on purpose, when the PR queue parks a review ("<caller> / review deferred");

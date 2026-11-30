@@ -231,7 +231,8 @@ def test_a_train_workflow_never_changes_the_queue_plans_base(monkeypatch: pytest
     monkeypatch.setattr(upd, "_gh_read", lambda *a: reads.append(a) or inner(*a))
     blocked: list = []
     real = upd.pr_queue.blocked
-    monkeypatch.setattr(upd.pr_queue, "blocked", lambda prs, req, skip, base: blocked.append(base) or real(prs, req, skip, base))
+    monkeypatch.setattr(upd.pr_queue, "blocked",
+                        lambda prs, req, skip, base, parked=frozenset(): blocked.append(base) or real(prs, req, skip, base, parked))
     assert upd.run("o/r", [], [], Options(train_workflow="merge-train.yml")) == 0
     assert blocked == [None]
     assert seen == [("merge-train.yml", "trunk", 2)]

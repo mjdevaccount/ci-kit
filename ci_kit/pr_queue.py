@@ -40,7 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ci_kit.redclass import FAIL, QUEUE_STATUS, red_checks
+from ci_kit.redclass import FAIL, QUEUE_STATUS, cancelled_only, red_checks
 
 _FAIL = FAIL  # the one set (ci_kit/redclass.py)
 _RUNNING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
@@ -222,7 +222,7 @@ def head(prs: list[dict], skip: frozenset[int] = frozenset()) -> dict | None:
 
 
 def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset[int] = frozenset(),
-            base: str | None = None) -> frozenset[int]:
+            base: str | None = None, parked: frozenset[int] = frozenset()) -> frozenset[int]:
     """The PRs that cannot land AS THEY STAND -- never the head, for the hold, the updater and the
     scheduler alike (one head, pr_queue.head(prs, skip)). Pure. Blocked:
       * DIRTY or CONFLICTING (a conflict with its base; the merge state reads UNKNOWN for a while
@@ -230,7 +230,14 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
       * a required check RED on its head (redclass.red_checks: failing or CANCELLED, newest run per
         name), unless the PR is `eligible` (parked or machinery-red) AND behind main: then the
         queue's own update is its fresh run. Current with main, a re-run is owed that this token
-        may not be able to make (no Actions write), so it is skipped until that run is going;
+        may not be able to make (no Actions write), so it is skipped until that run is going --
+        UNLESS it is `parked` (the scheduler's `queue:parked` label) and every red is CANCELLED
+        (redclass.cancelled_only, v1.72.0): the queue's own preemption, which the scheduler re-runs
+        the pass the PR becomes head (pr_sched._refill: "the head's now"; a refused re-run is a red
+        pass, never silent). Skipped, a CURRENT parked PR waited for main to move: trade-data #3367,
+        2026-11-30 04:57Z -- `review gate` SUCCESS, `lint + doc checks` / `unit tests` CANCELLED by
+        the queue, up to date, labelled parked. A parked PR whose `review gate` reads FAILURE (an
+        alls-green over a cancelled review run) is still skipped: a FAILURE is never presumed ours;
       * stacked: into a branch other than `base` (the default branch; None = unknown, none).
     WHY: the queue hold (ci_kit/pr_hold.py) gives `queue/position` success to ONE PR; were that one
     unable to land, nothing could merge into main (review of the hold, finding 1). A skipped PR is
@@ -242,7 +249,8 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
         if (p.get("mergeStateStatus") or "").upper() == "DIRTY" or (p.get("mergeable") or "").upper() == "CONFLICTING" \
                 or (base and p.get("baseRefName") != base):
             out.add(n)
-        elif not (n in eligible and stale) and red_checks(p.get("statusCheckRollup"), required):
+        elif not (n in eligible and stale) and red_checks(p.get("statusCheckRollup"), required) \
+                and not (n in parked and cancelled_only(p.get("statusCheckRollup"), required)):
             out.add(n)
     return frozenset(out)
 
