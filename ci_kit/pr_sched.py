@@ -531,7 +531,11 @@ def _refill(repo: str, prs: list[dict], hn: int | None, r: Refill, read: Gh, wri
             errors += 1
             print(f"::error::#{n}: re-run refused: {'; '.join(errs)}")
             summary.append(f"#{n}: parked re-run REFUSED: {'; '.join(errs)}")
-            if is_head:
+            if is_head and not any(r.get("deferred") for r in runs):
+                # ONLY plain preemptions (cancelled runs pr_heal's rerun-failed-jobs can redo). A
+                # deferred / waiting / held REVIEW park keeps its label: unlabelled, pr_heal would
+                # re-run it failed-jobs-only, `decide` would keep its defer, and `queue wait` would
+                # wait forever on a label no runner serves, silently (reviewer 941, round 2).
                 # pr_queue.blocked lets a CURRENT parked PR red only from the queue's cancels be the
                 # head (v1.72.0) BECAUSE this pass re-runs it. Refused, it would be the head again
                 # next pass, and the pass after: every merge into main frozen behind a re-run that
