@@ -20,6 +20,13 @@ and v1.7.1 were all cut from commits that still said 1.6.0). A tag is immutable 
 check cannot stop a stale one; a version bumped ahead of its tag passes. Exit 2 = it could not read
 the version or the tags.
 
+Its twin, on pull requests: **a `feat`/`fix` PR that changes `ci_kit/` or `action.yml` must carry a
+version no tag holds yet.** Two PRs once both bumped 1.64.0 -> 1.65.0; the second re-ran on a base
+that already said 1.65.0 with `v1.65.0` tagged, "not behind" passed, its squash changed no version,
+and its feature shipped in no release until 1.65.1. The title is read from the event, so retitling a
+PR re-checks on its next push, not at once. Exit 2 = it could not diff against the base or read the
+version.
+
 ## Nobody cuts a tag by hand
 
 **`ci-version-tag`** (`ci_kit/version_tag.py`, v1.20.0). In a version-first repo every version
