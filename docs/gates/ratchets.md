@@ -3,8 +3,9 @@
 A ratchet freezes today's findings in a baseline the consumer repo commits, and fails only on
 growth -- and, since v1.80.0, on SLACK: a row left looser than the tree (a key gone, a count
 above the file's) fails until `--write-baseline` tightens it in the same PR, because a loose row
-lets the file regrow to the old height and pass. `--slack-ok REASON` (8+ characters) opts out
-and says why. The mechanism is `ci_kit/ratchet.py` (`RatchetSet` /
+lets the file regrow to the old height and pass. `--slack-ok REASON` (8+ characters, not starting
+with `-`) opts out and says why. The reason is ONE argument: on its own line in an `@FILE` args
+file, or `--slack-ok=one_token_reason` in the action's `args:` input, which splits on whitespace. The mechanism is `ci_kit/ratchet.py` (`RatchetSet` /
 `RatchetCount`, see [architecture.md](../architecture.md#shrink-only-baselines)), and most of
 these gates are a predicate on `ci_kit/site_lint.py`'s shared scan and CLI
 ([library.md](../library.md)), so they share flags: `@FILE`, `--root`, `--dir DIR:FLOOR`,

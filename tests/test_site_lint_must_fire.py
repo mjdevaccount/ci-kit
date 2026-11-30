@@ -72,7 +72,8 @@ def test_slack_ok_needs_a_reason(new_repo, capsys) -> None:
     r = _repo(new_repo, {"svc/a.py": "now()\n"})
     assert _cli(r, ["--write"]) == 0
     write(r / "svc/a.py", "fine\n")
-    for argv in (["--slack-ok", "x"], ["--slack-ok=  - short"], ["--slack-ok"]):
+    for argv in (["--slack-ok", "x"], ["--slack-ok=  - short"], ["--slack-ok"], ["--slack-ok="],
+                 ["--slack-ok", "--selftest"], ["--slack-ok=--write-baseline"]):
         with pytest.raises(SystemExit) as e:
             _cli(r, argv)
         assert e.value.code == 2, argv

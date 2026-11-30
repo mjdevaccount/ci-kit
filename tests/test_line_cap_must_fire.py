@@ -34,6 +34,9 @@ def test_slack_fails_until_the_baseline_tightens(new_repo) -> None:
     write(repo / "src/big.py", "# line\n" * 11)
     r = again("line_cap", repo, *DIRS)
     assert r.returncode == 1 and "SLACK: src/big.py is 11 lines, baseline 12" in r.stdout, r.stdout
+    ok = again("line_cap", repo, *DIRS, "--slack-ok", "the split lands next PR")
+    assert ok.returncode == 0, ok.stdout + ok.stderr                   # opted out, with a reason
+    assert again("line_cap", repo, *DIRS, "--slack-ok", "x").returncode == 2
     assert again("line_cap", repo, *DIRS, "--write-baseline").returncode == 0
     assert again("line_cap", repo, *DIRS).returncode == 0
 

@@ -173,6 +173,11 @@ def _slack_reason(argv: Sequence[str], slack_ok: str | None, *, gate: str) -> st
     if reason is not None and len(reason.lstrip(_WAIVER_LEAD).strip()) < 8:
         print(f"{gate}: --slack-ok needs a reason of 8+ characters, got {reason!r}", file=sys.stderr)
         raise SystemExit(2)
+    if reason is not None and reason.startswith("-"):
+        # run() finds its mode flags by membership in argv: a reason spelled `--selftest` or
+        # `--write` would switch the mode instead of explaining the slack.
+        print(f"{gate}: --slack-ok reason may not start with '-', got {reason!r}", file=sys.stderr)
+        raise SystemExit(2)
     return reason
 
 
@@ -272,13 +277,13 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
     `selftest_fail` is the exit code of a failing `--selftest` (gates that shipped 2 keep 2);
     `write_flags` are the spellings that re-freeze the baseline (`--write`, `--write-baseline`).
     """
+    slack_reason = _slack_reason(argv, slack_ok, gate=gate)  # first: a reason may not pose as a mode flag
     if "--selftest" in argv:
         fails = selftest()
         for f in fails:
             print(f"  SELFTEST FAIL: {f}")
         print(f"{gate}: selftest {'FAILED' if fails else 'OK'}")
         return selftest_fail if fails else 0
-    slack_reason = _slack_reason(argv, slack_ok, gate=gate)
     try:
         current = scan()
     except Exception as e:                              # noqa: BLE001 - exit 2 IS the report
@@ -323,9 +328,10 @@ def run(argv: Sequence[str], *, gate: str, scan: Callable[[], Mapping[str, int] 
 
 def _slack_header(gate: str, n: int, baseline: str, write_flags: Sequence[str], *, is_set: bool) -> str:
     what = "key(s) no longer found" if is_set else "row(s) above the file's count"
-    fix = f"run {write_flags[0]}" if write_flags else f"delete or lower the row(s) in {baseline}"
+    fix = (f"run {write_flags[0]} in the same PR (or pass --slack-ok REASON)" if write_flags
+           else f"delete or lower the row(s) in {baseline} in the same PR")
     return (f"{gate}: {n} baseline {what} -- the gate stays armed at the old height until it "
-            f"tightens; {fix} in the same PR (or pass --slack-ok REASON):")
+            f"tightens; {fix}:")
 
 
 def _written(gate: str, n: int, current: Any, *, is_set: bool) -> str:
