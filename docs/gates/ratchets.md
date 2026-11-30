@@ -19,6 +19,7 @@ these gates are a predicate on `ci_kit/site_lint.py`'s shared scan and CLI
 | `ci-sql-placement` | `ci_kit/sql/placement.py` | SQL outside the repository layer | `ci/sql_placement_baseline.txt` |
 | `ci-env-reads` | `ci_kit/env_reads.py` | hand pipelines reading a `.env` file | `ci/env_reads_baseline.txt` |
 | `ci-py-env-reads` | `ci_kit/py_env_reads.py` | raw python environment reads outside the config surface | `ci/py_env_reads_baseline.txt` |
+| `ci-dep-closure` | `ci_kit/dep_closure.py` | an image stage's dependency set or wheel bytes, either direction | none (`--baseline` required) |
 | `ci-guard-selfproof` | `ci_kit/guard_selfproof.py` | guard scripts with no selftest | `<scripts>/guard_selfproof_baseline.txt` |
 
 ## `ci-line-cap`
@@ -130,6 +131,26 @@ imports, found by AST. A write and a whole-environment copy (`dict(os.environ)`,
 are plumbing, not reads. The config surface is `--exempt` (a file, or a `dir/` prefix). Per-file
 `RatchetCount`, each `--dir DIR:FLOOR` held to its own floor. `env_reads()` returns each read's key
 too, for a caller rule such as "no owned prefix is read raw".
+
+## `ci-dep-closure`
+
+Each image stage's dependency closure must EQUAL its committed JSON baseline (v1.66.0, the `lock`
+extra). The closure is read by `ci_kit/lock_closure.py` from the two files the build reads: the
+flags of the last `uv sync` reaching each `--stage` in the Dockerfile (`--no-dev`, `--group`,
+`--no-group`, `--all-groups`; any other group or extra flag is exit 2), walked through `uv.lock`
+with markers evaluated for `--python` on manylinux `--arch` up to `--glibc`. Each dist is sized by
+the best-matching wheel uv.lock records; a git or path source has no size and is listed as
+UNMEASURED by name, never summed as zero.
+
+- Fails BOTH ways, so a freed slot cannot be reused unseen: a dist entering or leaving a stage (a
+  swap at equal size included), wheel bytes outside `--band` (default 0.03) of the frozen size,
+  the unmeasured list changing, or a stage present on one side only.
+- `--write-baseline` re-freezes on purpose; the baseline diff is the reviewed record. Each run
+  prints the per-stage table and appends it to `$GITHUB_STEP_SUMMARY`.
+- Exit 2: an unreadable lock, pyproject or Dockerfile, a stage no `uv sync` reaches, no baseline,
+  or a missing `--python` / `--baseline` / `--stage`.
+- `ci_kit.lock_closure` is also a library (`BuildInputs`, `Target`, `stages`, `not_installed_by`)
+  for a caller's own import-reachability check: both then agree on what a stage installs.
 
 ## `ci-guard-selfproof`
 
