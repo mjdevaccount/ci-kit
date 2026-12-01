@@ -111,7 +111,22 @@ from beside itself, and sets their inputs from the render (`CI_RUNNER_CONF`, `CI
 start, each failed GET by path and status) and the closing line names them all before exit 2 --
 `tests/test_runners_supervisor_misses_must_fire.py` refuses an `ok=0` anywhere else. A GitHub
 write (the runner mint) is retried, twice, only when curl reports no TLS session
-(`%{time_appconnect}` 0: nothing was sent); one that reached TLS is never resent. The other two are SOURCED, never run, and read their inputs from the
+(`%{time_appconnect}` 0: nothing was sent); one that reached TLS is never resent.
+
+UPKEEP IS OFF THE DECISION PATH (v1.88.0). Every step in the VM is a `qm guest exec` (~0.9 s on the
+host before the command itself runs), and the socket tick's disk and cache upkeep -- the reaper's
+witness, the volume / image / builder prunes, the `du` of overlay2 and of every bounded cache, the
+registry's upkeep -- was ~22 s of serial execs between the first GitHub reads and the first start
+decision (`<prefix>runner_decide_seconds` p90 75 s against a 50 s tick, traced 2026-12-01). The
+socket instance now runs it as two background streams (`maint_bg disk maint_disk`, `maint_bg cache
+maint_cache`) beside the reads, the allocator and the starts; `publish()` joins them first, so every
+published file still carries their gauges. `<prefix>runner_maint_ok` 0 = a stream died before writing
+its samples; `<prefix>runner_maint_wait_seconds` = how long publish waited for upkeep that outlasted
+the decision. The secure instance runs the disk upkeep in line: a concurrent guest call there reads
+as an isolation violation. The three boot facts (OOM kills, boot time, kernel) are one exec.
+`tests/test_runners_supervisor_maint.py` holds the join both ways.
+
+The other two are SOURCED, never run, and read their inputs from the
 environment they are sourced in:
 
 | script | the caller provides | it provides |

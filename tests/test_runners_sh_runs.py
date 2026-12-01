@@ -219,17 +219,19 @@ def test_every_open_status_is_read():
 # read is remembered for the tick (memo_get answers 1 WITHOUT a second request, as the serial
 # memo_get did with its one gh_get), and a good read answers from MEMO with no request at all.
 _PREFETCH = r"""
-SPANS=$(mktemp)
-ms() { date +%s%3N; }
+# Concurrency is judged by an atomic mkdir, never by wall-clock spans: `date` can step backwards
+# on a VM runner, and a sequential MEMO_PAR=1 run read as overlap 1 (ci-kit#224, 2026-12-01).
+BUSY=$(mktemp -u); OVER=$(mktemp)
 gh_get() {
   echo "$1" >> "${CALLS}"
-  local t0; t0=$(ms); sleep 0.4
-  echo "${t0} $(ms)" >> "${SPANS}"
+  mkdir "${BUSY}" 2>/dev/null || echo 1 > "${OVER}"   # another read is in flight right now
+  sleep 0.4
+  rmdir "${BUSY}" 2>/dev/null
   [[ "$1" == *bad* ]] && return 1
   printf '{"url":"%s"}' "$1"
 }
-overlap() { # 1 when any two calls' spans overlapped
-  sort -n "${SPANS}" | awk 'NR > 1 && $1 < end { o = 1 } { if ($2 > end) end = $2 } END { print o + 0 }'
+overlap() { # 1 when any two calls were in flight at once
+  [ -s "${OVER}" ] && echo 1 || echo 0
 }
 """
 
