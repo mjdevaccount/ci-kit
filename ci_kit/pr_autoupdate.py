@@ -209,6 +209,7 @@ _UNGRANTED = "Resource not accessible by integration"
 _GRANT_OF = (("/actions/", "actions"), ("run view", "actions"), ("run list", "actions"),
              ("/check-runs", "checks"), ("/check-suites", "checks"),
              ("/statuses", "statuses"), ("/status", "statuses"), ("/pulls", "pull-requests"),
+             ("/branches/", "contents"),
              ("graphql", "pull-requests"))
 _warned: set[str] = set()
 
