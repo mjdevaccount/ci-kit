@@ -45,7 +45,7 @@ def _run(body: str) -> subprocess.CompletedProcess:
     fns = "\n".join(sh_function(n, SUP) for n in ("emit", "maint_bg", "maint_join"))
     script = (
         "set -uo pipefail\n"
-        f"RUN='{run_dir.replace(os.sep, '/')}'\nMP=edge_ci_\nmetrics=()\n"
+        f"RUN='{run_dir.replace(os.sep, '/')}'\nMP=kit_\nmetrics=()\n"
         "MAINT_PIDS=()\nMAINT_NAMES=()\n" + fns + "\n" + body
     )
     fd, path = tempfile.mkstemp(suffix=".sh")
@@ -60,45 +60,60 @@ def _run(body: str) -> subprocess.CompletedProcess:
 
 def test_a_streams_samples_are_published_once():
     r = _run(
-        "emit 'edge_ci_before 1'\n"
-        "a() { emit 'edge_ci_a_bytes 7'; emit 'edge_ci_a_ok 1'; }\n"
-        "b() { emit 'edge_ci_b_bytes 9'; }\n"
+        "emit 'kit_before 1'\n"
+        "a() { emit 'kit_a_bytes 7'; emit 'kit_a_ok 1'; }\n"
+        "b() { emit 'kit_b_bytes 9'; }\n"
         "maint_bg one a\nmaint_bg two b\n"
-        "emit 'edge_ci_main 2'\n"
+        "emit 'kit_main 2'\n"
         "maint_join\nmaint_join\n"
         "printf '%s\\n' \"${metrics[@]}\"\n"
     )
     assert r.returncode == 0, r.stderr
     lines = r.stdout.split("\n")
-    for want in ("edge_ci_a_bytes 7", "edge_ci_a_ok 1", "edge_ci_b_bytes 9", "edge_ci_before 1", "edge_ci_main 2"):
+    for want in ("kit_a_bytes 7", "kit_a_ok 1", "kit_b_bytes 9", "kit_before 1", "kit_main 2"):
         assert lines.count(want) == 1, (want, r.stdout)
-    assert lines.count("edge_ci_runner_maint_ok 1") == 1, r.stdout
-    assert len([x for x in lines if x.startswith("edge_ci_runner_maint_wait_seconds ")]) == 1, r.stdout
+    assert lines.count("kit_runner_maint_ok 1") == 1, r.stdout
+    assert len([x for x in lines if x.startswith("kit_runner_maint_wait_seconds ")]) == 1, r.stdout
     assert "" not in lines[:-1], "an empty sample line"  # a stream that emits nothing adds no blank
 
 
 def test_must_fire_a_stream_that_dies_reads_maint_ok_0_and_says_so():
     r = _run(
-        "good() { emit 'edge_ci_good 1'; }\n"
-        "dies() { emit 'edge_ci_lost 1'; kill -9 $BASHPID; }\n"
+        "good() { emit 'kit_good 1'; }\n"
+        "dies() { emit 'kit_lost 1'; kill -9 $BASHPID; }\n"
         "maint_bg good good\nmaint_bg dies dies\nmaint_join\n"
         "printf '%s\\n' \"${metrics[@]}\"\n"
     )
     assert r.returncode == 0, r.stderr
-    assert "edge_ci_runner_maint_ok 0" in r.stdout.split("\n"), r.stdout
-    assert "edge_ci_good 1" in r.stdout and "edge_ci_lost 1" not in r.stdout, r.stdout
+    assert "kit_runner_maint_ok 0" in r.stdout.split("\n"), r.stdout
+    assert "kit_good 1" in r.stdout and "kit_lost 1" not in r.stdout, r.stdout
     assert "upkeep stream dies wrote no samples" in r.stderr, r.stderr
 
 
 def test_streams_run_side_by_side():
     r = _run(
-        "s() { sleep 1; emit 'edge_ci_s 1'; }\n"
+        "s() { sleep 1; emit 'kit_s 1'; }\n"
         "t0=$(date +%s%N)\nmaint_bg x s\nmaint_bg y s\nmaint_join\n"
         "echo elapsed_ms=$(( ($(date +%s%N) - t0) / 1000000 ))\n"
     )
     assert r.returncode == 0, r.stderr
     ms = int(re.search(r"elapsed_ms=(\d+)", r.stdout).group(1))
     assert ms < 1900, f"two 1 s streams took {ms} ms: serial, not side by side"
+
+
+def test_maint_bg_0_runs_each_stream_in_launch_order():
+    r = _run(
+        "MAINT_BG=0\n"
+        "s() { sleep 1; emit 'kit_s 1'; }\n"
+        "u() { emit 'kit_u 1'; }\n"
+        "t0=$(date +%s%N)\nmaint_bg x s\nmaint_bg y u\nmaint_join\n"
+        "echo elapsed_ms=$(( ($(date +%s%N) - t0) / 1000000 ))\n"
+        "printf '%s\\n' \"${metrics[@]}\"\n"
+    )
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.split("\n")
+    assert lines.index("kit_s 1") < lines.index("kit_u 1"), r.stdout
+    assert "kit_runner_maint_ok 1" in lines, r.stdout
 
 
 def test_publish_joins_first_and_upkeep_never_decides():

@@ -205,6 +205,9 @@ maint_bg() {
   rm -f "${f}" "${f}.new"
   ( n0=${#metrics[@]}; "$2"; printf '%s\n' "${metrics[@]:n0}" > "${f}.new" && mv -f "${f}.new" "${f}" ) &
   MAINT_PIDS+=("$!")
+  # MAINT_BG=0: wait for the stream here, as it is launched -- the same subshell, file and join, in
+  # launch order. For a harness that pins a tick's call order (as MEMO_PAR=1 pins its reads).
+  [ "${MAINT_BG:-1}" != 0 ] || wait "$!" 2>/dev/null
   MAINT_NAMES+=("$1")
 }
 maint_join() {
@@ -731,7 +734,7 @@ fi
 # DISK UPKEEP, ONE FUNCTION (2026-12-01): the reaper's witness, the volume sweep and the image /
 # overlay2 reads below. Every step is a guest exec (~0.9 s each on the host, the du and the prunes
 # seconds more), and run in line they sat between the tick's first GitHub reads and its start
-# decision: the home tick reached its first start at ~45 s, ~22 s of it upkeep (traced
+# decision: a busy socket tick reached its first start at ~45 s, ~22 s of it upkeep (traced
 # 2026-12-01), and every queued job waited that out. The SOCKET instance runs it in the
 # background (maint_bg, below, beside the cache upkeep) while the reads and the allocator run, and
 # publish() joins it, so no published file lacks its gauges. The SECURE instance runs it here, in
