@@ -45,7 +45,8 @@ memo_get() { # path -> MEMO[path]; nonzero = could not read (nothing memoized)
 # appends one short line to its log per call (O_APPEND, atomic) and keys its ETag files by URL, so
 # parallel calls for DIFFERENT URLs share nothing else; the list is de-duplicated first. The
 # caller's credential is refreshed ONCE before the fan-out, so a token near expiry is not
-# re-minted by every reader at once. MEMO_PAR=1 restores the serial reads.
+# re-minted by every reader at once. MEMO_PAR=1 restores the serial reads. v1.84.0: a caller that
+# defines gh_get_batch takes the whole wave in one process instead (below; the supervisor does).
 MEMO_PAR="${MEMO_PAR:-8}"
 memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read this tick
   local dir p i=0 n=0
@@ -61,18 +62,25 @@ memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read t
     for p in "${todo[@]}"; do memo_get "$p" || MEMO_FAIL[$p]=1; done
     return 0
   fi
-  if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
-  # wait ONLY on these readers, by pid: the caller has other children (the socket supervisor's
-  # memory sampler runs the whole tick), and a bare `wait` would sit on them forever, holding the
-  # supervisor lock (review of v1.83.0, reproduced). wait -n with pids needs bash >= 5.1.
-  local -a pids=()
-  for p in "${todo[@]}"; do
-    # a body file exists only for a read that succeeded: mv is the commit
-    ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
-    pids+=("$!"); i=$((i + 1)); n=$((n + 1))
-    if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n "${pids[@]}" 2>/dev/null; n=$((n - 1)); fi
-  done
-  wait "${pids[@]}" 2>/dev/null
+  # ONE PROCESS, ONE CONNECTION: a caller that defines gh_get_batch DIR path... (DIR/<i> = the body
+  # of path i, absent = could not read) reads the whole wave itself -- the supervisor's is one
+  # `curl --parallel`, HTTP/2 streams over one TLS session. Without it, a subshell per URL below.
+  if declare -F gh_get_batch >/dev/null; then
+    gh_get_batch "${dir}" "${todo[@]}"
+  else
+    if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
+    # wait ONLY on these readers, by pid: the caller has other children (the socket supervisor's
+    # memory sampler runs the whole tick), and a bare `wait` would sit on them forever, holding the
+    # supervisor lock (review of v1.83.0, reproduced). wait -n with pids needs bash >= 5.1.
+    local -a pids=()
+    for p in "${todo[@]}"; do
+      # a body file exists only for a read that succeeded: mv is the commit
+      ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
+      pids+=("$!"); i=$((i + 1)); n=$((n + 1))
+      if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n "${pids[@]}" 2>/dev/null; n=$((n - 1)); fi
+    done
+    wait "${pids[@]}" 2>/dev/null
+  fi
   i=0
   for p in "${todo[@]}"; do
     if [ -f "${dir}/${i}" ]; then MEMO[$p]="$(cat "${dir}/${i}")"; else MEMO_FAIL[$p]=1; fi
