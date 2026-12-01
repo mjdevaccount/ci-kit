@@ -275,6 +275,11 @@ jobs:
         with:
           tool: ci-dup-code
           args: --selftest
+      - name: changelog-shipped selftest (a line under a tagged release fires, Unreleased and a release PR pass)
+        uses: ./
+        with:
+          tool: ci-changelog-shipped
+          args: --selftest
       - name: api-diff selftest (a removed route + dropped field fire, an additive spec passes)
         uses: ./
         with:
@@ -423,7 +428,7 @@ jobs:
       - name: renovate-config-validator --strict on the preset and this repo's renovate.json
         env:
           # renovate: datasource=npm depName=renovate
-          RENOVATE_VERSION: 45.5.0
+          RENOVATE_VERSION: 45.6.4
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict --no-global renovate/default.json5 renovate.json
 
   gitleaks:
