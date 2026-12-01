@@ -78,7 +78,7 @@ curl() {
   return 0
 }
 gh_auth_fresh() { :; }
-CURL_CONNECT=(--connect-timeout 5); TOKEN=s3cr3t-tok; API=https://api.example; MEMO_PAR=8
+CURL_CONNECT=(--connect-timeout 5); CURL_RETRY=(--retry 2 --retry-delay 1 --retry-max-time 30); TOKEN=s3cr3t-tok; API=https://api.example; MEMO_PAR=8
 """
 
 
@@ -211,3 +211,45 @@ memo_prefetch /a /b
 echo "batches $(wc -l < "$BATCH") gh_get $(wc -l < "$CALLS")"
 """, par=1)
     assert out.split() == ["batches", "0", "gh_get", "2"]
+
+
+def test_each_read_carries_gh_gets_own_options_and_retries_on_any_error():
+    """From CURL_CONNECT/CURL_RETRY (never a copy that drifts), plus retry-all-errors: one shared
+    HTTP/2 connection reset fails every read in flight with an error --retry alone skips."""
+    r = _run(r"""
+CURL_RETRY=(--retry 7 --retry-delay 3 --retry-max-time 41)
+FX[/a]='200 - {}'; FX[/b]='200 - {}'
+d=$(mktemp -d); gh_get_batch "$d" /a /b
+for o in 'connect-timeout = 5' 'retry = 7' 'retry-delay = 3' 'retry-max-time = 41' retry-all-errors; do
+  printf '%s=%s\n' "$o" "$(grep -cx -- "$o" "$T/cfg.seen")"
+done
+""")
+    assert r.stdout.split("\n")[:5] == ["connect-timeout = 5=2", "retry = 7=2", "retry-delay = 3=2",
+                                         "retry-max-time = 41=2", "retry-all-errors=2"]
+
+
+@pytest.mark.parametrize(
+    ("help_text", "par", "batch_left", "says"),
+    [
+        ("--variable <[%]name=text/@file>", "8", True, False),
+        ("--url <url>", "8", False, True),      # curl < 8.3: the per-URL fan-out, said once
+        ("--url <url>", "1", True, False),      # serial reads never batch: nothing to check
+    ],
+)
+def test_a_curl_without_variable_unsets_the_batch_and_says_so(help_text, par, batch_left, says):
+    script = (
+        "set -uo pipefail\n"
+        + f"MEMO_PAR={par}\n"
+        + f"curl() {{ printf '%s\\n' {shlex.quote(help_text)}; }}\n"
+        + sh_function("gh_get_batch", SUP) + "\n"
+        + sh_function("gh_batch_check", SUP) + "\n"
+        + "gh_batch_check\ndeclare -F gh_get_batch >/dev/null && echo kept || echo unset\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        r = _exec(script, td)
+    assert r.stdout.strip() == ("kept" if batch_left else "unset")
+    assert ("curl has no --variable" in r.stderr) is says
+
+
+def test_the_supervisor_runs_the_check_at_start():
+    assert "\ngh_batch_check\n" in SUP

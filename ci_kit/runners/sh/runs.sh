@@ -45,7 +45,8 @@ memo_get() { # path -> MEMO[path]; nonzero = could not read (nothing memoized)
 # appends one short line to its log per call (O_APPEND, atomic) and keys its ETag files by URL, so
 # parallel calls for DIFFERENT URLs share nothing else; the list is de-duplicated first. The
 # caller's credential is refreshed ONCE before the fan-out, so a token near expiry is not
-# re-minted by every reader at once. MEMO_PAR=1 restores the serial reads.
+# re-minted by every reader at once. MEMO_PAR=1 restores the serial reads. v1.84.0: a caller that
+# defines gh_get_batch takes the whole wave in one process instead (below; the supervisor does).
 MEMO_PAR="${MEMO_PAR:-8}"
 memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read this tick
   local dir p i=0 n=0

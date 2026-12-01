@@ -318,8 +318,12 @@ gh_get() { # path -> body on stdout; nonzero = could not read
   echo "${code} ${rem:--} ${tries} ${lim:--}" >> "${API_LOG}"
   case "${code}" in
     304) touch "${d}.body" "${d}.etag"; cat "${d}.body" ;;
-    200) tr -d '\r' < "${d}.hdr" | awk -F': ' '/^HTTP\// { v = "" } tolower($1) == "etag" { v = $2 } END { print v }' > "${d}.etag"
-         mv -f "${d}.new" "${d}.body" && cat "${d}.body" ;;
+    # the ETag is saved only AFTER the body commits: an ETag beside a body it does not describe
+    # would turn the next read's 304 into the OLD body served as current (a failed output write
+    # still reports 200)
+    200) etag="$(tr -d '\r' < "${d}.hdr" | awk -F': ' '/^HTTP\// { v = "" } tolower($1) == "etag" { v = $2 } END { print v }')"
+         mv -f "${d}.new" "${d}.body" || { rm -f "${d}.etag"; echo "ci-runner-supervisor: GET $1: 200 but no body file" >&2; return 1; }
+         printf '%s\n' "${etag}" > "${d}.etag"; cat "${d}.body" ;;
     # named here, once per failed URL: curl's own `curl: (28) ...` line says what broke, never which
     # read, and the caller's note says what the tick did about it (000 = no HTTP answer at all)
     *)   rm -f "${d}.etag"; echo "ci-runner-supervisor: GET $1: ${code} after ${tries} retries" >&2; return 1 ;;
@@ -338,7 +342,8 @@ gh_get() { # path -> body on stdout; nonzero = could not read
 gh_get_batch() {
   local dir="$1" i=0 n key d etag line num code tries rest rem lim
   shift
-  local -a keys=() paths=("$@")
+  local -a keys=() paths=("$@") opts=("${CURL_CONNECT[@]}" "${CURL_RETRY[@]}")
+  local k
   # '|', not a tab: IFS whitespace would collapse an empty ETag field into the next one
   local w='%{urlnum} %{http_code} %{num_retries}|%header{etag}|%header{x-ratelimit-remaining} %header{x-ratelimit-limit}\n'
   local cfg="${dir}/curl.cfg"
@@ -351,8 +356,11 @@ gh_get_batch() {
     {
       [ "${i}" -gt 0 ] && echo next
       printf 'url = "%s"\noutput = "%s"\n' "${API}${paths[$i]}" "${d}.new"
-      printf 'connect-timeout = %s\n' "${CURL_CONNECT[1]}"
-      printf 'retry = 2\nretry-delay = 1\nretry-max-time = 30\nmax-time = 20\n'
+      # gh_get's own options, from the same arrays (never a copy that drifts), plus retry-all-errors:
+      # the wave shares ONE connection, and a reset of it fails every read in flight with an error
+      # (16/56/92) --retry alone does not retry; a GET is idempotent, so each read retries on its own
+      for ((k = 0; k < ${#opts[@]}; k += 2)); do printf '%s = %s\n' "${opts[k]#--}" "${opts[k + 1]}"; done
+      printf 'retry-all-errors\nmax-time = 20\n'
       printf 'expand-header = "Authorization: Bearer {{TOKEN}}"\n'
       printf 'header = "Accept: application/vnd.github+json"\nheader = "X-GitHub-Api-Version: 2022-11-28"\n'
       [ -n "${etag}" ] && [ -s "${d}.body" ] && printf 'header = "If-None-Match: %s"\n' "${etag}"
@@ -371,7 +379,8 @@ gh_get_batch() {
     echo "${code} ${rem:--} ${tries:-0} ${lim:--}" >> "${API_LOG}"
     case "${code}" in
       304) touch "${d}.body" "${d}.etag"; cp "${d}.body" "${dir}/${num}" ;;
-      200) printf '%s\n' "${etag}" > "${d}.etag"; mv -f "${d}.new" "${d}.body" && cp "${d}.body" "${dir}/${num}" ;;
+      200) if mv -f "${d}.new" "${d}.body"; then printf '%s\n' "${etag}" > "${d}.etag"; cp "${d}.body" "${dir}/${num}"
+           else rm -f "${d}.etag"; echo "ci-runner-supervisor: GET ${paths[$num]}: 200 but no body file" >&2; fi ;;
       *)   rm -f "${d}.etag" "${d}.new"; echo "ci-runner-supervisor: GET ${paths[$num]}: ${code} after ${tries} retries" >&2 ;;
     esac
   done < "${dir}/curl.out"
@@ -383,12 +392,16 @@ gh_get_batch() {
   done
   return 0
 }
-# a curl without --variable (< 8.3) would fail EVERY batched read: memo_prefetch's per-URL fan-out
-# instead, said once a run -- a slower tick, never a blind one
-if ! curl --help all 2>/dev/null | grep -q -- '--variable'; then
+# a curl without --variable (< 8.3, or none) would fail EVERY batched read: memo_prefetch's per-URL
+# fan-out instead, said once a run -- a slower tick, never a blind one. MEMO_PAR=1 reads serially
+# through gh_get and never calls it, so there is nothing to check (runs.sh sets the default 8 later).
+gh_batch_check() {
+  [ "${MEMO_PAR:-8}" != 1 ] || return 0
+  curl --help all 2>/dev/null | grep -q -- '--variable' && return 0
   unset -f gh_get_batch
-  echo "ci-runner-supervisor: curl has no --variable (< 8.3): reads fan out one process per URL" >&2
-fi
+  echo "ci-runner-supervisor: curl has no --variable (< 8.3, or no curl): reads fan out one process per URL" >&2
+}
+gh_batch_check
 
 # DEMAND (which runs are open, which of their jobs a pool can serve): runs.sh, the ONE reader
 # this script and the sealed supervisor share -- memo_get, runs_read, recent_merge, open_runs,
