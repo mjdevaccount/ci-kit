@@ -78,7 +78,8 @@ curl() {
   return 0
 }
 gh_auth_fresh() { :; }
-CURL_CONNECT=(--connect-timeout 5); CURL_RETRY=(--retry 2 --retry-delay 1 --retry-max-time 30); TOKEN=s3cr3t-tok; API=https://api.example; MEMO_PAR=8
+CURL_CONNECT=(--connect-timeout 5); CURL_RETRY=(--retry 2 --retry-delay 1 --retry-max-time 30)
+TOKEN=s3cr3t-tok; API=https://api.example; MEMO_PAR=8
 """
 
 
@@ -206,10 +207,13 @@ echo "batches $(wc -l < "$BATCH") urls $(cat "$BATCH") gh_get $(wc -l < "$CALLS"
 
 
 def test_memo_par_1_still_reads_serially_through_gh_get():
-    out = _seam("""
+    out = _seam(
+        """
 memo_prefetch /a /b
 echo "batches $(wc -l < "$BATCH") gh_get $(wc -l < "$CALLS")"
-""", par=1)
+""",
+        par=1,
+    )
     assert out.split() == ["batches", "0", "gh_get", "2"]
 
 
@@ -224,16 +228,21 @@ for o in 'connect-timeout = 5' 'retry = 7' 'retry-delay = 3' 'retry-max-time = 4
   printf '%s=%s\n' "$o" "$(grep -cx -- "$o" "$T/cfg.seen")"
 done
 """)
-    assert r.stdout.split("\n")[:5] == ["connect-timeout = 5=2", "retry = 7=2", "retry-delay = 3=2",
-                                         "retry-max-time = 41=2", "retry-all-errors=2"]
+    assert r.stdout.split("\n")[:5] == [
+        "connect-timeout = 5=2",
+        "retry = 7=2",
+        "retry-delay = 3=2",
+        "retry-max-time = 41=2",
+        "retry-all-errors=2",
+    ]
 
 
 @pytest.mark.parametrize(
     ("help_text", "par", "batch_left", "says"),
     [
         ("--variable <[%]name=text/@file>", "8", True, False),
-        ("--url <url>", "8", False, True),      # curl < 8.3: the per-URL fan-out, said once
-        ("--url <url>", "1", True, False),      # serial reads never batch: nothing to check
+        ("--url <url>", "8", False, True),  # curl < 8.3: the per-URL fan-out, said once
+        ("--url <url>", "1", True, False),  # serial reads never batch: nothing to check
     ],
 )
 def test_a_curl_without_variable_unsets_the_batch_and_says_so(help_text, par, batch_left, says):
@@ -241,8 +250,10 @@ def test_a_curl_without_variable_unsets_the_batch_and_says_so(help_text, par, ba
         "set -uo pipefail\n"
         + f"MEMO_PAR={par}\n"
         + f"curl() {{ printf '%s\\n' {shlex.quote(help_text)}; }}\n"
-        + sh_function("gh_get_batch", SUP) + "\n"
-        + sh_function("gh_batch_check", SUP) + "\n"
+        + sh_function("gh_get_batch", SUP)
+        + "\n"
+        + sh_function("gh_batch_check", SUP)
+        + "\n"
         + "gh_batch_check\ndeclare -F gh_get_batch >/dev/null && echo kept || echo unset\n"
     )
     with tempfile.TemporaryDirectory() as td:
