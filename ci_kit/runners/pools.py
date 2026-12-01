@@ -32,6 +32,9 @@ def pool_findings(cfg: dict, kit: Kit, block: str) -> list[str]:
         if "head_start_s" in p and not meta.one_job_per_boot:
             f.append(f"{where}.head_start_s is read only by a one_job_per_boot block's supervisor; "
                      f"{block} is not one")
+        if "priority" in p and not meta.one_job_per_boot:
+            f.append(f"{where}.priority is read only by a one_job_per_boot block's supervisor; "
+                     f"{block} is not one")
     if f:
         return f
     for repo in ps:
@@ -89,6 +92,8 @@ def _one_pool(where: str, repo, p: dict, raw: dict, r: dict, block: str) -> list
                  f"waits before the drain for its next runner)")
     if "drain_next_s" in p and _pos(p.get("max_runners")) and p["max_runners"] < 2:
         f.append(f"{where}.drain_next_s needs max_runners >= 2: a pool of one never has a NEXT runner")
+    if "priority" in p and not (_nonneg_int(p["priority"]) and p["priority"] <= 9):
+        f.append(f"{where}.priority must be an integer 0..9 (the pick tier above starved)")
     if "head_start_s" in p and not (_nonneg_int(p["head_start_s"]) and p["head_start_s"] <= 3600):
         f.append(f"{where}.head_start_s must be an integer 0..3600 (s added to its oldest wait)")
     if _nonneg_int(p.get("min_idle")) and _pos(p.get("max_runners")):

@@ -28,6 +28,12 @@ VM. Pure oldest-wait is the default; a head start lets a serial lane (a PR queue
 Declared on any other block it is refused: nothing there picks between pools, so the number would
 fire nowhere.
 
+`priority` (0..9, default 0, `one_job_per_boot` blocks only) is a PICK TIER ABOVE STARVED: a pool
+with a queued job and a higher priority goes first, whatever any rival has waited. For a lane a
+deploy blocks on (2026-12-01: after an hour-long hold, every pool was starved and an image job lost
+six picks to an older backlog; the deploy timed out). It does not bound a stream of same-priority
+jobs -- give it to one lane.
+
 A head start alone bounds the DIFFERENCE between two waits, not the wait: a stream of fresh jobs
 in the favoured pool holds a rival `head_start_s` behind the favoured pool's OLDEST job, every time
 (a measured 20+ min hold behind a 1200 s head start). So on a `one_job_per_boot` block `starve_s`
