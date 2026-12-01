@@ -290,6 +290,7 @@ if ! exec 9>"${RUN}/supervisor.lock"; then
   fail_note "cannot open ${RUN}/supervisor.lock"; publish; exit 2
 fi
 flock -n 9 || { echo "ci-runner-supervisor: another run holds the lock; leaving it be" >&2; exit 0; }
+TICK_T0=$(date +%s)  # <prefix>runner_decide_seconds counts from here
 : > "${API_LOG}"
 # Per-run jobs URLs are new every run: drop entries no tick has read for 2h (a 304 touches its
 # body), so the tmpfs cache holds the working set, not every run since boot.
@@ -560,8 +561,14 @@ fi
 busy=""
 busy_blind=0
 declare -A RUNNERS_ALL
+# WAVE 1 of the tick's reads, in parallel (runs.sh memo_prefetch): every repository's runners list
+# and the first page of each open-runs list the pool loop reads later. Sibling pools share a repo.
+mapfile -t wave1 < <(for g in $(for repo in ${REPOS}; do echo "${GHREPO[${repo}]}"; done | sort -u); do
+  printf '%s\n' "/repos/${OWNER}/${g}/actions/runners?per_page=100"; open_run_urls "${g}"; done)
+memo_prefetch "${wave1[@]}"
 for repo in ${REPOS}; do
-  RUNNERS_ALL[${repo}]="$(gh_get "/repos/${OWNER}/${GHREPO[${repo}]}/actions/runners?per_page=100")" \
+  rpath="/repos/${OWNER}/${GHREPO[${repo}]}/actions/runners?per_page=100"
+  memo_get "${rpath}" && RUNNERS_ALL[${repo}]="${MEMO[${rpath}]}" \
     && b="$(jq -r '.runners[] | select(.busy) | .name' <<<"${RUNNERS_ALL[${repo}]}")" \
     || { busy_blind=1; unset 'RUNNERS_ALL[${repo}]'; continue; }
   busy="${busy} ${b//$'\n'/ }"
@@ -1122,6 +1129,16 @@ if [ -n "${all_repos}" ] && [ "${unlisted}" -gt 0 ]; then
 else
   state='[]'
 fi
+# WAVE 2 of the tick's reads, in parallel: every open run's jobs list, for every repository the
+# pools below will read (open_runs answers from wave 1's MEMO; the pool loop re-reads it the same way).
+wave2=()
+for g in $(for repo in ${REPOS}; do echo "${GHREPO[${repo}]}"; done | sort -u); do
+  open_runs "${g}" || true
+  while read -r rid; do
+    [ -n "${rid}" ] && wave2+=("/repos/${OWNER}/${g}/actions/runs/${rid}/jobs?filter=latest&per_page=100")
+  done < <(jq -rs '[.[].workflow_runs[]] | unique_by(.id) | .[] | .id' <<<"${queued_runs}${active_runs}" 2>/dev/null)
+done
+memo_prefetch "${wave2[@]}"
 for repo in ${REPOS}; do
   min="$(jq -er --arg r "${repo}" '.pools[] | select(.repo == $r) | .min' "${CONFIG}")" \
     && max="$(jq -er --arg r "${repo}" '.pools[] | select(.repo == $r) | .max' "${CONFIG}")" \
@@ -1454,6 +1471,11 @@ done < <(jq -r '.pools[] | "\(.repo) \(.starve_s // 300)"' "${CONFIG}")
 REDECIDE="$(jq -r 'if .redecide == false then 0 else 1 end' "${CONFIG}" 2>/dev/null)"
 [ "${REDECIDE}" = 0 ] || REDECIDE=1
 emit "${MP}runner_redecide_enabled ${REDECIDE}"
+# DECISION LATENCY, measured: lock to this first publish -- every GitHub read, the allocator and its
+# starts. A job queued just after a tick's reads waits for the NEXT tick's decision, so this is the
+# floor under every job wait; nothing published it while serial reads made it 2-6 minutes.
+emit "${MP}runner_decide_seconds $(( $(date +%s) - TICK_T0 ))"
+emit "${MP}runner_read_parallelism ${MEMO_PAR}"
 
 stop_sampler
 publish

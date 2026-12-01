@@ -25,12 +25,65 @@ OPEN_STATUSES="queued in_progress pending waiting requested"
 # main-branch class) read the same run lists and the same per-run jobs: each was a request, and a
 # 304 is free against the rate limit but not against the tick's clock (~0.3s each). memo_get keeps
 # the body in MEMO for the rest of the tick. Never call it in a $( ): a subshell's MEMO dies with it.
-declare -A MEMO=() RECENT_SLIM=()
+declare -A MEMO=() MEMO_FAIL=() RECENT_SLIM=()
 memo_get() { # path -> MEMO[path]; nonzero = could not read (nothing memoized)
   local b
   [ -n "${MEMO[$1]+set}" ] && return 0
+  [ -n "${MEMO_FAIL[$1]+set}" ] && return 1
   b="$(gh_get "$1")" || return 1
   MEMO[$1]="${b}"
+}
+
+# READS IN PARALLEL, NOT IN A ROW (2026-12-01). A home tick read ~103 URLs ONE AT A TIME, each its
+# own curl and its own TLS handshake: at a normal ~1.3 s a read the tick took a median 169 s (p90
+# 306 s, 12 h of a consumer's journal) BEFORE its first start, and on a day the path to the API
+# ran 180-630 ms a round trip, one tick read for 4 min 9 s -- a job queued just after a tick's
+# read waited the whole next tick for a decision, longer than the 300 s a job-wait alert allows.
+# memo_prefetch reads a set of URLs MEMO_PAR at a time into MEMO; memo_get then answers from it.
+# A read that fails here is remembered as failed (MEMO_FAIL) for the rest of the tick, exactly
+# what the serial memo_get did with it: one gh_get, its own retries, no second attempt. gh_get
+# appends one short line to its log per call (O_APPEND, atomic) and keys its ETag files by URL, so
+# parallel calls for DIFFERENT URLs share nothing else; the list is de-duplicated first. The
+# caller's credential is refreshed ONCE before the fan-out, so a token near expiry is not
+# re-minted by every reader at once. MEMO_PAR=1 restores the serial reads.
+MEMO_PAR="${MEMO_PAR:-8}"
+memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read this tick
+  local dir p i=0 n=0
+  local -a todo=()
+  declare -A seen=()
+  for p in "$@"; do
+    [ -n "${MEMO[$p]+set}" ] || [ -n "${MEMO_FAIL[$p]+set}" ] || [ -n "${seen[$p]+set}" ] && continue
+    seen[$p]=1; todo+=("$p")
+  done
+  [ "${#todo[@]}" -gt 0 ] || return 0
+  if ! [[ "${MEMO_PAR}" =~ ^[1-9][0-9]*$ ]] || [ "${MEMO_PAR}" = 1 ] \
+     || ! dir="$(mktemp -d "${TMPDIR:-/tmp}/memo.XXXXXX")"; then
+    for p in "${todo[@]}"; do memo_get "$p" || MEMO_FAIL[$p]=1; done
+    return 0
+  fi
+  if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
+  for p in "${todo[@]}"; do
+    # a body file exists only for a read that succeeded: mv is the commit
+    ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
+    i=$((i + 1)); n=$((n + 1))
+    if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n; n=$((n - 1)); fi
+  done
+  wait
+  i=0
+  for p in "${todo[@]}"; do
+    if [ -f "${dir}/${i}" ]; then MEMO[$p]="$(cat "${dir}/${i}")"; else MEMO_FAIL[$p]=1; fi
+    i=$((i + 1))
+  done
+  rm -rf "${dir}"
+  return 0
+}
+
+# open_run_urls: the list URLs open_runs + recent_merge read FIRST for a repository (page 1 of each
+# status, and the unfiltered newest page) -- what a caller hands memo_prefetch before its pool loop.
+open_run_urls() { # ghrepo -> one path per line
+  local s
+  for s in ${OPEN_STATUSES}; do printf '%s\n' "/repos/${OWNER}/$1/actions/runs?status=${s}&per_page=100"; done
+  printf '%s\n' "/repos/${OWNER}/$1/actions/runs?per_page=100"
 }
 
 # EVERY RUN, NOT THE OLDEST 20. Reading demand from the 20 OLDEST queued+active runs per pool means
