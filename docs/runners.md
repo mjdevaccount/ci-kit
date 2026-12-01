@@ -24,9 +24,17 @@ Each pool has `min_idle`, optional `max_runners` (absent = derived from admissio
 
 A pool in a `one_job_per_boot` block may also declare `head_start_s` (0..3600, default 0): seconds
 added to its oldest job's wait when that block's supervisor picks which pool's job takes the one
-VM. Pure oldest-wait is the default; a head start lets a serial lane (a PR queue's head) go first
-without starving a rival, which still wins once it has waited `head_start_s` longer. Declared on
-any other block it is refused: nothing there picks between pools, so the number would fire nowhere.
+VM. Pure oldest-wait is the default; a head start lets a serial lane (a PR queue's head) go first.
+Declared on any other block it is refused: nothing there picks between pools, so the number would
+fire nowhere.
+
+A head start alone bounds the DIFFERENCE between two waits, not the wait: a stream of fresh jobs
+in the favoured pool holds a rival `head_start_s` behind the favoured pool's OLDEST job, every time
+(a measured 20+ min hold behind a 1200 s head start). So on a `one_job_per_boot` block `starve_s`
+means the PICK TIER: a pool whose oldest job has waited its `starve_s` is STARVED and outranks
+every un-starved pool; head starts order pools only within a tier. `starve_s: 0` puts a pool in the
+top tier the moment it queues (a deploy lane). Undeclared, the default is the one-job supervisor's
+own, not the allocator's 300 below -- the same key, read by a different consumer per block kind.
 
 ## The kit (`runners-kit.yml`)
 
