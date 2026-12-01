@@ -62,13 +62,17 @@ memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read t
     return 0
   fi
   if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
+  # wait ONLY on these readers, by pid: the caller has other children (the socket supervisor's
+  # memory sampler runs the whole tick), and a bare `wait` would sit on them forever, holding the
+  # supervisor lock (review of v1.83.0, reproduced). wait -n with pids needs bash >= 5.1.
+  local -a pids=()
   for p in "${todo[@]}"; do
     # a body file exists only for a read that succeeded: mv is the commit
     ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
-    i=$((i + 1)); n=$((n + 1))
-    if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n; n=$((n - 1)); fi
+    pids+=("$!"); i=$((i + 1)); n=$((n + 1))
+    if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n "${pids[@]}" 2>/dev/null; n=$((n - 1)); fi
   done
-  wait
+  wait "${pids[@]}" 2>/dev/null
   i=0
   for p in "${todo[@]}"; do
     if [ -f "${dir}/${i}" ]; then MEMO[$p]="$(cat "${dir}/${i}")"; else MEMO_FAIL[$p]=1; fi

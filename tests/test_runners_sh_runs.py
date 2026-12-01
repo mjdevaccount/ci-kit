@@ -276,3 +276,16 @@ open_runs r
 sort -u "${CALLS}" | diff - "${CALLS}.want" >/dev/null && echo same || echo differ
 """).split()
     assert out == ["same"]
+
+
+def test_memo_prefetch_returns_while_the_caller_has_another_child_alive():
+    # the socket supervisor's memory sampler runs the whole tick: a bare `wait` hung on it forever
+    out = _prefetch(4, """
+( while :; do sleep 1; done ) &
+SAMPLER=$!
+start=$(date +%s)
+memo_prefetch /a /b /c /d /e
+echo "returned $(( $(date +%s) - start < 10 ))"
+kill "${SAMPLER}"
+""")
+    assert out == ["returned", "1"]

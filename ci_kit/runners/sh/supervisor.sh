@@ -1475,7 +1475,7 @@ emit "${MP}runner_redecide_enabled ${REDECIDE}"
 # starts. A job queued just after a tick's reads waits for the NEXT tick's decision, so this is the
 # floor under every job wait; nothing published it while serial reads made it 2-6 minutes.
 emit "${MP}runner_decide_seconds $(( $(date +%s) - TICK_T0 ))"
-emit "${MP}runner_read_parallelism ${MEMO_PAR}"
+if [[ "${MEMO_PAR}" =~ ^[1-9][0-9]*$ ]]; then emit "${MP}runner_read_parallelism ${MEMO_PAR}"; else emit "${MP}runner_read_parallelism 1"; fi
 
 stop_sampler
 publish
