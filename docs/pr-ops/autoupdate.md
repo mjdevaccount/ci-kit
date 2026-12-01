@@ -41,6 +41,18 @@ threw away 70% of PR CI runs (measured on a consumer repo, 2026-10-24). A PR ski
 review hands its slot to the next in line, and a `conflict` label comes off any PR GitHub reports
 mergeable again (v1.26.1).
 
+### The copy of protection (queue drift)
+
+`required-checks` is a hand copy of branch protection's required contexts, and the queue ignores a
+check it does not list. On 2026-11-30 three consumers' copies had drifted the same way: a gate was
+added to protection by an admin op, which has no PR to edit the copy in. Since v1.82.0 every pass
+with a non-empty `required-checks` reads the base branch's protection summary
+(`repos/{repo}/branches/{branch}`, `contents: read`, plus `rules/branches/{branch}` for ruleset
+checks) and compares (`ci_kit/queue_drift.py`). `queue/position` is dropped from both sides.
+In step = one summary line. Drift = `::error::` naming what is missing and what is extra, and the
+pass ends red after the update has run. Unreadable = `::warning::` UNCHECKED, never clean and
+never red.
+
 ### The PR list (`ci_kit/pr_list.py`)
 
 The updater's open-PR list is ONE narrow GraphQL query (check-run name/status/conclusion, status
