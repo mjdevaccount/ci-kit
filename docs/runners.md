@@ -30,12 +30,11 @@ fire nowhere.
 
 A head start alone bounds the DIFFERENCE between two waits, not the wait: a stream of fresh jobs
 in the favoured pool holds a rival `head_start_s` behind the favoured pool's OLDEST job, every time
-(home-host 2026-12-01: local-mcp held 20+ min behind trade-data's 1200 s). So on a
-`one_job_per_boot` block `starve_s` means the PICK TIER: a pool whose oldest job has waited its
-`starve_s` is STARVED and outranks every un-starved pool; head starts order pools only within a
-tier. `starve_s: 0` puts a pool in the top tier the moment it queues (a deploy lane). The default
-is the supervisor's (home-host's sealed supervisor: 900 s), not the allocator's 300 below -- the
-same key, read by a different consumer per block kind.
+(a measured 20+ min hold behind a 1200 s head start). So on a `one_job_per_boot` block `starve_s`
+means the PICK TIER: a pool whose oldest job has waited its `starve_s` is STARVED and outranks
+every un-starved pool; head starts order pools only within a tier. `starve_s: 0` puts a pool in the
+top tier the moment it queues (a deploy lane). Undeclared, the default is the one-job supervisor's
+own, not the allocator's 300 below -- the same key, read by a different consumer per block kind.
 
 ## The kit (`runners-kit.yml`)
 
