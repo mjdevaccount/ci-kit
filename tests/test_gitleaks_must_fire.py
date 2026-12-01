@@ -266,3 +266,77 @@ def test_same_file_twice_is_read_once(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".gitleaksignore").write_text(f"{LIVE}\n", encoding="utf-8")
     assert len(gitleaks.loaded_baselines("", ".")) == 1      # ./ and <source>=. are one file
+
+
+# --- a merge-queue draft: first-parent range of merges only (trade-data#3437, 2026-12-01) ---
+
+def _sha(d, rev="HEAD"):
+    return subprocess.run(["git", "-C", str(d), "rev-parse", rev], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _commit(d, name, body):
+    (d / name).write_text(body)
+    _git(d, "add", name)
+    _git(d, "commit", "-qm", name)
+
+
+def _draft_repo(tmp_path):
+    """main @ base; a PR branch with one real commit AND a merge of newer main into it (the shape a
+    queue updater leaves); the draft = base merged with the PR, --no-ff, as Mergify builds it."""
+    d = tmp_path / "repo"
+    d.mkdir()
+    _git(d, "init", "-q", "-b", "main")
+    _git(d, "config", "user.email", "t@t")
+    _git(d, "config", "user.name", "t")
+    _commit(d, "a", "a\n")
+    _git(d, "switch", "-qc", "pr")
+    _commit(d, "secret", "token\n")
+    _git(d, "switch", "-q", "main")
+    _commit(d, "b", "b\n")
+    _git(d, "switch", "-q", "pr")
+    _git(d, "merge", "-q", "--no-edit", "main")
+    base = _sha(d, "main")
+    _git(d, "switch", "-qc", "draft", "main")
+    _git(d, "merge", "-q", "--no-ff", "--no-edit", "pr")
+    return d, base, _sha(d)
+
+
+def test_merged_side_drops_only_first_parent():
+    assert gitleaks.merged_side(f"--no-merges --first-parent {A}..{B}") == f"--no-merges {A}..{B}"
+    assert gitleaks.merged_side(f"--no-merges {A}..{B}") is None
+
+
+def _main_on(d, base, head, monkeypatch, tmp_path):
+    ev = tmp_path / "event.json"
+    ev.write_text(json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": head}}}))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(ev))
+    monkeypatch.setenv("CI_KIT_GITLEAKS", "/bin/gitleaks-stub")
+    seen = {}
+    monkeypatch.setattr(gitleaks, "_run", lambda cmd: (seen.setdefault("cmd", cmd), (0, CLEAN))[1])
+    return gitleaks.main(["--mode", "range", "--source", str(d)]), seen.get("cmd")
+
+
+def test_a_merge_only_draft_scans_the_side_it_merges_in(tmp_path, monkeypatch):
+    d, base, head = _draft_repo(tmp_path)
+    first = f"--no-merges --first-parent {base}..{head}"
+    assert gitleaks.commits_in(str(d), first) == 0  # the defect: nothing on the first-parent side
+    assert gitleaks.commits_in(str(d), f"--no-merges {base}..{head}") == 1  # only the PR's commit
+    rc, cmd = _main_on(d, base, head, monkeypatch, tmp_path)
+    assert rc == 0
+    assert f"--log-opts=--no-merges {base}..{head}" in cmd
+
+
+def test_a_range_that_already_scans_keeps_first_parent(tmp_path, monkeypatch):
+    d, base, _ = _draft_repo(tmp_path)
+    _git(d, "switch", "-q", "pr")
+    rc, cmd = _main_on(d, base, _sha(d), monkeypatch, tmp_path)
+    assert rc == 0
+    assert f"--log-opts=--no-merges --first-parent {base}..{_sha(d)}" in cmd
+
+
+def test_an_empty_range_is_still_blind_after_widening(tmp_path, monkeypatch):
+    d, base, _ = _draft_repo(tmp_path)
+    rc, cmd = _main_on(d, base, base, monkeypatch, tmp_path)
+    assert rc == 2 and cmd is not None  # scanned nothing: DID NOT FINISH LOOKING, never a pass
