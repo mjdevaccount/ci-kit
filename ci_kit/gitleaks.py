@@ -110,7 +110,10 @@ def merged_side(log_opts: str) -> str | None:
     `--first-parent` (and keeping `--no-merges`) walks it: the non-merge commits reachable from head
     and not from base. Asked only after the first-parent range counted 0, so a range that already
     scans keeps its exact scope; one this still finds empty (head == base, merges of nothing) stays
-    exit 2."""
+    exit 2. NOT SCANNED, as before this: text a merge commit adds ITSELF (a conflict resolution) --
+    `--no-merges` never read merge diffs on any range. A merge queue resolves no conflict, so its
+    drafts add none; a human PR whose first-parent side is only such merges now passes on its
+    merged side where it used to exit 2 by accident (review 2026-12-01)."""
     parts = log_opts.split()
     if "--first-parent" not in parts:
         return None
@@ -289,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     if matched == 0 and log_opts is not None and (wide := merged_side(log_opts)) is not None:
         matched = commits_in(a.source, wide)
         if matched:
-            print(f"{GATE}: the first-parent range is merges only (a merge-queue draft): scanning the "
+            print(f"{GATE}: the first-parent range is merges only (e.g. a merge-queue draft): scanning the "
                   f"side it merges in -> log opts {wide}", file=sys.stderr)
             log_opts = wide
     exe = release_bin.binary(GITLEAKS, gate=GATE)
