@@ -189,7 +189,47 @@ SIBPEAK=""
 # The tick goes on (that start counts as failed), so without this gauge nothing outside saw it.
 START_VIOLATIONS=0
 
+# UPKEEP OFF THE DECISION PATH (2026-12-01). maint_bg <name> <fn> runs fn in a background subshell
+# (its guest execs side by side with the tick's reads, allocator and starts); the samples it emits
+# land in ${RUN}/maint.<name>.prom, and maint_join -- the first thing publish() does -- waits for
+# every stream and adds them to this tick's samples, so a published file never lacks an upkeep
+# gauge. Two gauges say what the move cost: runner_maint_ok 0 = a stream died before writing its
+# samples (its gauges are absent this tick, which their own absence alerts read), and
+# runner_maint_wait_seconds = how long publish waited for upkeep that outlasted the decision --
+# above 0 every tick, upkeep is back on the decision path (CIRunnerDecideSlow says what that costs).
+# A stream must never call fail_note (its ok=0 dies with the subshell): upkeep only says, never decides.
+MAINT_PIDS=()
+MAINT_NAMES=()
+maint_bg() {
+  local f="${RUN}/maint.$1.prom"
+  rm -f "${f}" "${f}.new"
+  ( n0=${#metrics[@]}; "$2"; printf '%s\n' "${metrics[@]:n0}" > "${f}.new" && mv -f "${f}.new" "${f}" ) &
+  MAINT_PIDS+=("$!")
+  MAINT_NAMES+=("$1")
+}
+maint_join() {
+  [ "${#MAINT_PIDS[@]}" -gt 0 ] || return 0
+  local i f l w0 mok=1
+  w0=$(date +%s)
+  for i in "${!MAINT_PIDS[@]}"; do
+    wait "${MAINT_PIDS[${i}]}" 2>/dev/null
+    f="${RUN}/maint.${MAINT_NAMES[${i}]}.prom"
+    if [ -e "${f}" ]; then
+      while IFS= read -r l; do [ -n "${l}" ] && emit "${l}"; done <"${f}"
+      rm -f "${f}"
+    else
+      mok=0
+      echo "ci-runner-supervisor: upkeep stream ${MAINT_NAMES[${i}]} wrote no samples (died?); its gauges are absent this tick" >&2
+    fi
+  done
+  MAINT_PIDS=()
+  MAINT_NAMES=()
+  emit "${MP}runner_maint_ok ${mok}"
+  emit "${MP}runner_maint_wait_seconds $(( $(date +%s) - w0 ))"
+}
+
 publish() {
+  maint_join
   local tmp="${OUT}.$$"
   # every sample line gains supervisor="<instance>" here, once, so no emit can forget it
   {
@@ -580,14 +620,20 @@ isnum "${_base}" && emit "${MP}runner_mem_base_bytes $(( _base * 1024 * 1024 ))"
 # guest's own counter sees it. Read FIRST, before any bail-out below: an OOMing VM is exactly the
 # one whose docker or token step exits early, and a counter missing on those ticks is a counter
 # missing when it matters. Monotonic until the VM reboots; an alert on it uses increase().
-oom_n="$(guest 10 awk '$1 == "oom_kill" { print $2 }' /proc/vmstat)" || oom_n=""
+# ONE guest exec for the three boot facts (2026-12-01): each `qm guest exec` costs ~0.9 s on the
+# host (perl loading the PVE modules), and the tick's decision waits behind every one of them.
+# Each line is TAGGED, so a fact the guest could not print leaves the others where they were.
+# shellcheck disable=SC2016  # awk's $1/$2 and the guest's $(uname -r), not the shell's
+facts="$(guest 10 bash -c 'awk "\$1 == \"oom_kill\" { print \"oom\", \$2 }" /proc/vmstat; awk "\$1 == \"btime\" { print \"btime\", \$2 }" /proc/stat; echo "kernel $(uname -r)"; true')" || facts=""
+fact() { awk -v k="$1" '$1 == k && NF == 2 { print $2; exit }' <<<"${facts}"; }
+oom_n="$(fact oom)"
 isnum "${oom_n}" && emit "${MP}runner_vm_oom_kills_total ${oom_n}"
 # The guest's running kernel and boot time: nothing in cloud-init reboots after an unattended kernel
 # upgrade, and the secure VM's isolation is the kernel (an alert reads the boot time as stale).
-if kb="$(guest 10 awk '$1 == "btime" { print $2 }' /proc/stat)" && [[ "${kb}" =~ ^[0-9]+$ ]]; then
+if kb="$(fact btime)" && [[ "${kb}" =~ ^[0-9]+$ ]]; then
   emit "${MP}runner_vm_boot_time_seconds ${kb}"
 fi
-if kr="$(guest 10 uname -r)" && [[ "${kr}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+if kr="$(fact kernel)" && [[ "${kr}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
   emit "${MP}runner_vm_kernel_info{release=\"${kr}\"} 1"
 fi
 
@@ -676,113 +722,124 @@ REG_ID=""
 [[ "${REG_ID}" =~ ^[0-9a-f]{64}$ ]] || REG_ID=""
 guest 30 bash -c 'now=$(date +%s); busy=" $1 "; docker ps -q | xargs -r docker inspect -f "{{.Id}} {{.Name}} {{.State.StartedAt}} {{index .Config.Labels \"'"${L_REPO}"'\"}}" | while read -r id name started repo; do [ -n "$4" ] && [ "$id" = "$4" ] && continue; [ "$repo" = "<no value>" ] && repo=""; name=${name#/}; age=$(( now - $(date -d "$started" +%s) )); if [ -z "$repo" ]; then lim=$3; else case "$busy" in " ALL "|*" $name "*) lim=$2 ;; *) lim='"${IDLE_LIMIT_S}"' ;; esac; fi; [ "$age" -gt "$lim" ] && docker rm -fv "$id" >/dev/null && echo "reaped $id ${repo:-non-runner} age=${age}s"; done; true' _ "${busy}" "${BUSY_LIMIT_S}" "${STRAY_LIMIT_S}" "${REG_ID}" \
   | sed 's/^/ci-runner-supervisor: /' >&2 || true
-# THE REAPER'S WITNESS: the oldest container it should have removed and has not -- no
-# repo label, not the recorded cache: exactly the reaper's own exemptions (the secure canary
-# needs none: it is started and removed inside secure_checks, after this read) -- read apart from
-# the reaper's own parse (jq over the inspect JSON, where a missing label is null, not `<no
-# value>`). The reaper's `|| true` and its journal line were all there was: its stray limits could
-# not fire for months and nothing said so. Past the limit + a tick = an alert on this gauge;
-# absent 30m = the read is failing, and a second alert says so. A container that exits between ps
-# and inspect (a --rm runner, a testcontainer) is dropped from the read, not the read itself:
-# inspect still prints the ones it found; `docker ps` failing is the read failing.
-# shellcheck disable=SC2016  # jq's $x / $now, not the shell's
-STRAY_JQ='[.[] | (.Config.Labels // {}) as $l | select(.Id != $x and ($l["'"${L_REPO}"'"] // "") == "")
-  | $now - (.State.StartedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)] | (max // 0) | floor'
-# shellcheck disable=SC2016  # expands in the guest's bash, not here
-stray_age="$(guest 15 bash -c 'ids=$(docker ps -q --no-trunc) || exit 1; j=$(printf "%s\n" $ids | xargs -r docker inspect 2>/dev/null); printf "%s" "${j:-[]}" | jq -r --arg x "$1" --argjson now "$(date +%s)" "$2"' _ "${REG_ID}" "${STRAY_JQ}")" || stray_age=""
-isnum "${stray_age}" && emit "${MP}runner_vm_stray_oldest_seconds ${stray_age}"
-
 # Work folders whose runner is gone (it took its job and exited --rm). Socket runners only: a
 # secure runner's work folder is inside its own container and goes with it.
 if [ "${ISOLATION}" = socket ]; then
   guest 30 bash -c 'live=" $(docker ps --format "{{.Names}}" | tr "\n" " ") "; for d in '"${WORK_ROOT}/${PREFIX}"'*; do [ -d "$d" ] || continue; case "$live" in *" ${d##*/} "*) ;; *) rm -rf "$d" ;; esac; done; true' >/dev/null || true
 fi
 
-# SWEEP, EVERY TICK: the producer is every job, so the cleanup runs at the job's cadence, not
-# nightly. A container whose image declares a VOLUME (postgres:*, prom/prometheus) gets an
-# ANONYMOUS volume, and `docker rm -f` without -v leaves it behind: test scripts that start and
-# remove postgres containers leak a few ~46 MB data dirs a run. That came to hundreds of
-# volumes / tens of GB between two nightly prunes, a burst took most of the free space down to
-# ~1 GB inside an hour, and a job died "No space left on device".
-# What goes: ANONYMOUS volumes (label com.docker.volume.anonymous) that NO container references
-# (dangling; a stopped container counts as a reference) and are older than VOL_MIN_AGE_S. Named
-# volumes and compose projects' are left to a nightly `volume prune -af`. Why the age gate and
-# not a bare `volume prune -f`: an unnamed `docker volume create` is ALSO anonymous (measured in
-# the VM), so a job holding one between create and `docker run -v` would lose it to
-# the next tick. `docker volume rm` refuses one that got attached since the listing.
-# Exited containers go at 6h (GitHub's job cap), so none can still belong to a running job; their
-# volumes go a tick later. Tagged images stay on the nightly week (warm pulls are the speed
-# win); dangling images and builder cache go per tick, below.
-# A failed sweep is not a blind tick: <prefix>runner_vm_volumes_bytes climbs (an alert on it)
-# or goes missing (an absence alert), then the disk-free alert.
-# The removed count is a COUNTER kept in a host file (a per-tick gauge is scraped several times
-# a tick, so sum_over_time over-counts): increase(<prefix>runner_vm_volumes_pruned_total[1h]) is
-# the producer's rate. A lost file restarts it at 0, which increase() reads as a reset.
-VOL_MIN_AGE_S=900
-VOL_PRUNED_F="${STATE}/volumes_pruned_total"
-vol_total="$(cat "${VOL_PRUNED_F}" 2>/dev/null)"; [[ "${vol_total}" =~ ^[0-9]+$ ]] || vol_total=0
-# shellcheck disable=SC2016  # expands in the guest's bash, not here
-if vol_pruned="$(guest 120 bash -c 'docker container prune -f --filter until=6h >/dev/null || exit 1; now=$(date +%s); docker volume ls -q -f dangling=true -f label=com.docker.volume.anonymous | xargs -r docker volume inspect -f "{{.Name}} {{.CreatedAt}}" | while read -r n c; do [ $(( now - $(date -d "$c" +%s) )) -gt "$1" ] && echo "$n"; done | xargs -r docker volume rm 2>/dev/null; true' _ "${VOL_MIN_AGE_S}")"; then
-  vol_total=$(( vol_total + $(grep -cE '^[0-9a-f]{64}$' <<<"${vol_pruned}" || true) ))
-  printf '%s' "${vol_total}" > "${VOL_PRUNED_F}.new" && mv -f "${VOL_PRUNED_F}.new" "${VOL_PRUNED_F}"
-else
-  echo "ci-runner-supervisor: volume sweep failed" >&2
-fi
-emit "${MP}runner_vm_volumes_pruned_total ${vol_total}"
-if vol_names="$(guest 10 docker volume ls -q)"; then
-  emit "${MP}runner_vm_volumes $(grep -c . <<<"${vol_names}" || true)"
-fi
-vol_b="$(guest 60 du -sb /var/lib/docker/volumes | cut -f1)" || vol_b=""
-isnum "${vol_b}" && emit "${MP}runner_vm_volumes_bytes ${vol_b}"
+# DISK UPKEEP, ONE FUNCTION (2026-12-01): the reaper's witness, the volume sweep and the image /
+# overlay2 reads below. Every step is a guest exec (~0.9 s each on the host, the du and the prunes
+# seconds more), and run in line they sat between the tick's first GitHub reads and its start
+# decision: the home tick reached its first start at ~45 s, ~22 s of it upkeep (traced
+# 2026-12-01), and every queued job waited that out. The SOCKET instance runs it in the
+# background (maint_bg, below, beside the cache upkeep) while the reads and the allocator run, and
+# publish() joins it, so no published file lacks its gauges. The SECURE instance runs it here, in
+# line: a second concurrent guest call there reads as an isolation violation (run_secure).
+# shellcheck disable=SC2016  # jq's $x / $now, not the shell's
+STRAY_JQ='[.[] | (.Config.Labels // {}) as $l | select(.Id != $x and ($l["'"${L_REPO}"'"] // "") == "")
+  | $now - (.State.StartedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)] | (max // 0) | floor'
+maint_disk() {
+  # THE REAPER'S WITNESS: the oldest container it should have removed and has not -- no
+  # repo label, not the recorded cache: exactly the reaper's own exemptions (the secure canary
+  # needs none: it is started and removed inside secure_checks, after this read) -- read apart from
+  # the reaper's own parse (jq over the inspect JSON, where a missing label is null, not `<no
+  # value>`). The reaper's `|| true` and its journal line were all there was: its stray limits could
+  # not fire for months and nothing said so. Past the limit + a tick = an alert on this gauge;
+  # absent 30m = the read is failing, and a second alert says so. A container that exits between ps
+  # and inspect (a --rm runner, a testcontainer) is dropped from the read, not the read itself:
+  # inspect still prints the ones it found; `docker ps` failing is the read failing.
+  # shellcheck disable=SC2016  # expands in the guest's bash, not here
+  stray_age="$(guest 15 bash -c 'ids=$(docker ps -q --no-trunc) || exit 1; j=$(printf "%s\n" $ids | xargs -r docker inspect 2>/dev/null); printf "%s" "${j:-[]}" | jq -r --arg x "$1" --argjson now "$(date +%s)" "$2"' _ "${REG_ID}" "${STRAY_JQ}")" || stray_age=""
+  isnum "${stray_age}" && emit "${MP}runner_vm_stray_oldest_seconds ${stray_age}"
 
-# IMAGES AND BUILD CACHE, EVERY TICK. The producer is an hourly image build (several GB a layer
-# set): each build retags, the old image goes untagged,
-# and BUILDKIT KEEPS ITS LAYERS as cache records until `builder prune`. Under a nightly 72h
-# window that was ~17 GB of overlay2, which `docker system df` reported as 58 MB of "Build Cache"
-# (layers shared with a deleted image are charged to nothing). The VM filled overnight and
-# unit and lint jobs died "No space left on device" while the disk-free alert sat
-# PENDING for two hours: the free gauge bounced over 10 GB on every tick, so `for: 15m` never
-# held. So, at the producer's cadence: dangling images go (the running runners pin the untagged old
-# runner image, and the keep label is honoured), builder cache past 2h goes (a re-run right after a
-# failure still finds its layers warm; the hourly build lays down ~5 GB of NEW layers each time,
-# so every hour kept is ~5 GB of disk -- 6h was ~29 GB), and the REAL store size -- du -x of overlay2,
-# ONE filesystem, because the running containers' `merged` dirs are overlay mounts under it and a
-# plain du counts every lower layer again through each (7 GB high with 4 containers)
-# -- is a gauge, because Docker's own numbers under-report exactly the pile that matters
-# (<prefix>runner_vm_overlay2_bytes; `docker system df` said ~1 GB of build cache against over 10 GB on disk). prune_ok 0 is a sweep that
-# failed (an alert on <prefix>runner_vm_image_prune_ok); the reported bytes are a counter like the volume one, and
-# say what docker CLAIMED, so the gauge's drop against them is the under-report.
-IMG_PRUNED_F="${STATE}/images_pruned_bytes_total"
-img_total="$(cat "${IMG_PRUNED_F}" 2>/dev/null)"; [[ "${img_total}" =~ ^[0-9]+$ ]] || img_total=0
-img_ok=0
-# shellcheck disable=SC2016  # expands in the guest's bash, not here
-if img_out="$(guest 300 bash -c 'a=$(docker image prune -f --filter "label!='"${L_KEEP}"'" | sed -n "s/^Total reclaimed space: //p") || exit 1; b=$(docker builder prune -af --filter until=2h | sed -n "s/^Total:[[:space:]]*//p") || exit 1; echo "${a:-0B} ${b:-0B}"')"; then
-  img_ok=1
-  img_total=$(( img_total + $(docker_bytes "${img_out%% *}") + $(docker_bytes "${img_out##* }") ))
-  printf '%s' "${img_total}" > "${IMG_PRUNED_F}.new" && mv -f "${IMG_PRUNED_F}.new" "${IMG_PRUNED_F}"
-else
-  echo "ci-runner-supervisor: image/builder prune failed" >&2
-fi
-emit "${MP}runner_vm_image_prune_ok ${img_ok}"
-emit "${MP}runner_vm_image_prune_reported_bytes_total ${img_total}"
-# The du is 3s warm / 13s cold (measured), but ONE tick's miss must not blank the
-# gauge or refuse the install: a guest exec that outlives its timeout returns a pid and no exitcode,
-# and the first tick after an install did exactly that once. So the last good value lives
-# in STATE and is re-emitted for up to 30 min, and measure_ok says whether THIS tick measured --
-# an alert reads it, as one reads prune_ok. Past 30 min the gauge goes ABSENT rather than
-# stale: a frozen number under the overlay2-size alert would read as calm.
-OVL_F="${STATE}/overlay2_bytes"
-ovl_ok=0
-if ovl_b="$(guest 120 du -sbx /var/lib/docker/overlay2 | cut -f1)" && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
-  ovl_ok=1
-  printf '%s %s\n' "${ovl_b}" "$(date +%s)" > "${OVL_F}.new" && mv -f "${OVL_F}.new" "${OVL_F}"
-else
-  echo "ci-runner-supervisor: overlay2 du failed this tick; re-emitting the last value if under 30 min old" >&2
-  { read -r ovl_b ovl_ts < "${OVL_F}"; } 2>/dev/null || { ovl_b=""; ovl_ts=""; }
-  { [[ "${ovl_ts}" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - ovl_ts )) -le 1800 ]; } || ovl_b=""
-fi
-emit "${MP}runner_vm_overlay2_measure_ok ${ovl_ok}"
-[[ "${ovl_b}" =~ ^[0-9]+$ ]] && emit "${MP}runner_vm_overlay2_bytes ${ovl_b}"
+  # SWEEP, EVERY TICK: the producer is every job, so the cleanup runs at the job's cadence, not
+  # nightly. A container whose image declares a VOLUME (postgres:*, prom/prometheus) gets an
+  # ANONYMOUS volume, and `docker rm -f` without -v leaves it behind: test scripts that start and
+  # remove postgres containers leak a few ~46 MB data dirs a run. That came to hundreds of
+  # volumes / tens of GB between two nightly prunes, a burst took most of the free space down to
+  # ~1 GB inside an hour, and a job died "No space left on device".
+  # What goes: ANONYMOUS volumes (label com.docker.volume.anonymous) that NO container references
+  # (dangling; a stopped container counts as a reference) and are older than VOL_MIN_AGE_S. Named
+  # volumes and compose projects' are left to a nightly `volume prune -af`. Why the age gate and
+  # not a bare `volume prune -f`: an unnamed `docker volume create` is ALSO anonymous (measured in
+  # the VM), so a job holding one between create and `docker run -v` would lose it to
+  # the next tick. `docker volume rm` refuses one that got attached since the listing.
+  # Exited containers go at 6h (GitHub's job cap), so none can still belong to a running job; their
+  # volumes go a tick later. Tagged images stay on the nightly week (warm pulls are the speed
+  # win); dangling images and builder cache go per tick, below.
+  # A failed sweep is not a blind tick: <prefix>runner_vm_volumes_bytes climbs (an alert on it)
+  # or goes missing (an absence alert), then the disk-free alert.
+  # The removed count is a COUNTER kept in a host file (a per-tick gauge is scraped several times
+  # a tick, so sum_over_time over-counts): increase(<prefix>runner_vm_volumes_pruned_total[1h]) is
+  # the producer's rate. A lost file restarts it at 0, which increase() reads as a reset.
+  VOL_MIN_AGE_S=900
+  VOL_PRUNED_F="${STATE}/volumes_pruned_total"
+  vol_total="$(cat "${VOL_PRUNED_F}" 2>/dev/null)"; [[ "${vol_total}" =~ ^[0-9]+$ ]] || vol_total=0
+  # shellcheck disable=SC2016  # expands in the guest's bash, not here
+  if vol_pruned="$(guest 120 bash -c 'docker container prune -f --filter until=6h >/dev/null || exit 1; now=$(date +%s); docker volume ls -q -f dangling=true -f label=com.docker.volume.anonymous | xargs -r docker volume inspect -f "{{.Name}} {{.CreatedAt}}" | while read -r n c; do [ $(( now - $(date -d "$c" +%s) )) -gt "$1" ] && echo "$n"; done | xargs -r docker volume rm 2>/dev/null; true' _ "${VOL_MIN_AGE_S}")"; then
+    vol_total=$(( vol_total + $(grep -cE '^[0-9a-f]{64}$' <<<"${vol_pruned}" || true) ))
+    printf '%s' "${vol_total}" > "${VOL_PRUNED_F}.new" && mv -f "${VOL_PRUNED_F}.new" "${VOL_PRUNED_F}"
+  else
+    echo "ci-runner-supervisor: volume sweep failed" >&2
+  fi
+  emit "${MP}runner_vm_volumes_pruned_total ${vol_total}"
+  if vol_names="$(guest 10 docker volume ls -q)"; then
+    emit "${MP}runner_vm_volumes $(grep -c . <<<"${vol_names}" || true)"
+  fi
+  vol_b="$(guest 60 du -sb /var/lib/docker/volumes | cut -f1)" || vol_b=""
+  isnum "${vol_b}" && emit "${MP}runner_vm_volumes_bytes ${vol_b}"
+
+  # IMAGES AND BUILD CACHE, EVERY TICK. The producer is an hourly image build (several GB a layer
+  # set): each build retags, the old image goes untagged,
+  # and BUILDKIT KEEPS ITS LAYERS as cache records until `builder prune`. Under a nightly 72h
+  # window that was ~17 GB of overlay2, which `docker system df` reported as 58 MB of "Build Cache"
+  # (layers shared with a deleted image are charged to nothing). The VM filled overnight and
+  # unit and lint jobs died "No space left on device" while the disk-free alert sat
+  # PENDING for two hours: the free gauge bounced over 10 GB on every tick, so `for: 15m` never
+  # held. So, at the producer's cadence: dangling images go (the running runners pin the untagged old
+  # runner image, and the keep label is honoured), builder cache past 2h goes (a re-run right after a
+  # failure still finds its layers warm; the hourly build lays down ~5 GB of NEW layers each time,
+  # so every hour kept is ~5 GB of disk -- 6h was ~29 GB), and the REAL store size -- du -x of overlay2,
+  # ONE filesystem, because the running containers' `merged` dirs are overlay mounts under it and a
+  # plain du counts every lower layer again through each (7 GB high with 4 containers)
+  # -- is a gauge, because Docker's own numbers under-report exactly the pile that matters
+  # (<prefix>runner_vm_overlay2_bytes; `docker system df` said ~1 GB of build cache against over 10 GB on disk). prune_ok 0 is a sweep that
+  # failed (an alert on <prefix>runner_vm_image_prune_ok); the reported bytes are a counter like the volume one, and
+  # say what docker CLAIMED, so the gauge's drop against them is the under-report.
+  IMG_PRUNED_F="${STATE}/images_pruned_bytes_total"
+  img_total="$(cat "${IMG_PRUNED_F}" 2>/dev/null)"; [[ "${img_total}" =~ ^[0-9]+$ ]] || img_total=0
+  img_ok=0
+  # shellcheck disable=SC2016  # expands in the guest's bash, not here
+  if img_out="$(guest 300 bash -c 'a=$(docker image prune -f --filter "label!='"${L_KEEP}"'" | sed -n "s/^Total reclaimed space: //p") || exit 1; b=$(docker builder prune -af --filter until=2h | sed -n "s/^Total:[[:space:]]*//p") || exit 1; echo "${a:-0B} ${b:-0B}"')"; then
+    img_ok=1
+    img_total=$(( img_total + $(docker_bytes "${img_out%% *}") + $(docker_bytes "${img_out##* }") ))
+    printf '%s' "${img_total}" > "${IMG_PRUNED_F}.new" && mv -f "${IMG_PRUNED_F}.new" "${IMG_PRUNED_F}"
+  else
+    echo "ci-runner-supervisor: image/builder prune failed" >&2
+  fi
+  emit "${MP}runner_vm_image_prune_ok ${img_ok}"
+  emit "${MP}runner_vm_image_prune_reported_bytes_total ${img_total}"
+  # The du is 3s warm / 13s cold (measured), but ONE tick's miss must not blank the
+  # gauge or refuse the install: a guest exec that outlives its timeout returns a pid and no exitcode,
+  # and the first tick after an install did exactly that once. So the last good value lives
+  # in STATE and is re-emitted for up to 30 min, and measure_ok says whether THIS tick measured --
+  # an alert reads it, as one reads prune_ok. Past 30 min the gauge goes ABSENT rather than
+  # stale: a frozen number under the overlay2-size alert would read as calm.
+  OVL_F="${STATE}/overlay2_bytes"
+  ovl_ok=0
+  if ovl_b="$(guest 120 du -sbx /var/lib/docker/overlay2 | cut -f1)" && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
+    ovl_ok=1
+    printf '%s %s\n' "${ovl_b}" "$(date +%s)" > "${OVL_F}.new" && mv -f "${OVL_F}.new" "${OVL_F}"
+  else
+    echo "ci-runner-supervisor: overlay2 du failed this tick; re-emitting the last value if under 30 min old" >&2
+    { read -r ovl_b ovl_ts < "${OVL_F}"; } 2>/dev/null || { ovl_b=""; ovl_ts=""; }
+    { [[ "${ovl_ts}" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - ovl_ts )) -le 1800 ]; } || ovl_b=""
+  fi
+  emit "${MP}runner_vm_overlay2_measure_ok ${ovl_ok}"
+  [[ "${ovl_b}" =~ ^[0-9]+$ ]] && emit "${MP}runner_vm_overlay2_bytes ${ovl_b}"
+}
+[ "${ISOLATION}" = socket ] || maint_disk
 
 # run_socket <repo> <name> <jit>: the SOCKET runner -- root over the VM's docker socket, a work folder
 # bind-mounted at the same path in the VM. Never for a job that holds a secret.
@@ -1080,7 +1137,6 @@ if [ "${ISOLATION}" = socket ]; then
     guest 10 install -d -o 1001 -g 1001 "${CACHE_DIRS[@]}" >/dev/null \
       || { fail_note "VM ${VMID}: cannot create the cache dirs ${CACHE_DIRS[*]}"; publish; exit 2; }
   fi
-  [ -z "${REG_IMAGE}" ] || registry_tick
   # bound_cache <dir> <max_b> <metric> <label>: publish its size; wipe it past max, only between
   # jobs (a wipe under a running `uv sync`, jscpd fetch or `terraform init` fails that job).
   bound_cache() {
@@ -1093,10 +1149,21 @@ if [ "${ISOLATION}" = socket ]; then
         && echo "ci-runner-supervisor: ${label} cache ${b}B > ${max}B with no job running; wiped" >&2
     fi
   }
-  for row in "${CACHE_ROWS[@]}"; do
-    read -r d m n <<<"${row}"
-    bound_cache "${d}" "${m}" "${MP}runner_${n//-/_}_cache_bytes" "${n}"
-  done
+  # THE CACHE UPKEEP: the pull-through registry, then each bounded cache's size. Like maint_disk,
+  # nothing the start decision reads: run beside it (maint_bg), joined by publish().
+  maint_cache() {
+    [ -z "${REG_IMAGE}" ] || registry_tick
+    for row in "${CACHE_ROWS[@]}"; do
+      read -r d m n <<<"${row}"
+      bound_cache "${d}" "${m}" "${MP}runner_${n//-/_}_cache_bytes" "${n}"
+    done
+  }
+  # Two streams, not one: each is a run of serial guest execs, and the guest agent serves
+  # concurrent ones side by side (4 x `sleep 2` in 3.9 s, measured), so the slower stream sets the
+  # upkeep's wall time. The work-folder sweep above stays in line: it removes a folder whose runner
+  # is not in `docker ps`, and a start in flight has made its folder but not yet its container.
+  maint_bg disk maint_disk
+  maint_bg cache maint_cache
   sock_gid="$(guest 10 stat -c %g /var/run/docker.sock)" \
     || { fail_note "VM ${VMID}: cannot read the docker socket's group"; publish; exit 2; }
 else
