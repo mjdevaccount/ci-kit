@@ -61,6 +61,7 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import ci_kit.queue_drift as queue_drift
 from ci_kit import doomed_runs, pr_baseretry, pr_heal, pr_held, pr_hold, pr_ladder, pr_list, pr_queue, pr_renovate, pr_sched, train_kick
 from ci_kit.merge_train import EJECTED, NEEDS_UPDATE, RIDING, TRAIN_PREFIX
 from ci_kit.merge_train import policy as train_policy
@@ -935,6 +936,19 @@ def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParse
     return pool
 
 
+def _config_red(repo: str, required: tuple[str, ...], train_bad: str, summary: list[str]) -> int:
+    """1 when the caller's own inputs are wrong, AFTER the pass ran: a refused train-tests (the kick
+    was off), or a `required-checks` copy that drifted from branch protection (ci_kit/queue_drift.py)."""
+    red = 0
+    if train_bad:
+        summary.append(f"merge train: NOT KICKED, train-tests refused: {train_bad}")
+        red = 1
+    line, drifted = queue_drift.check(repo, required, _gh_read)
+    if line:
+        summary.append(line)
+    return 1 if drifted else red
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ci-pr-autoupdate", description=__doc__.split("\n", 1)[0])
     ap.add_argument("--repo", required=True)
@@ -1007,9 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
         # it. Only with both off is the call the five-argument one
         rc = run(args.repo, summary, relock, opts, healing, later) if opts.update_held or opts.head_wait_s > 0 else \
             run(args.repo, summary, relock, opts, healing)
-        if train_bad:
-            summary.append(f"merge train: NOT KICKED, train-tests refused: {train_bad}")
-            rc = max(rc, 1)
+        rc = max(rc, _config_red(args.repo, opts.required, train_bad, summary))
     except (subprocess.CalledProcessError, ValueError, KeyError) as e:
         # gh's stderr is the only place the cause is named (a token scope, a GraphQL limit);
         # without it the run says only "returned non-zero exit status 1" (2026-10-24)
