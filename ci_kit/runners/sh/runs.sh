@@ -34,7 +34,7 @@ memo_get() { # path -> MEMO[path]; nonzero = could not read (nothing memoized)
   MEMO[$1]="${b}"
 }
 
-# READS IN PARALLEL, NOT IN A ROW (2026-12-01). A home tick read ~103 URLs ONE AT A TIME, each its
+# READS IN PARALLEL, NOT IN A ROW (2026-12-01). A busy tick read ~103 URLs ONE AT A TIME, each its
 # own curl and its own TLS handshake: at a normal ~1.3 s a read the tick took a median 169 s (p90
 # 306 s, 12 h of a consumer's journal) BEFORE its first start, and on a day the path to the API
 # ran 180-630 ms a round trip, one tick read for 4 min 9 s -- a job queued just after a tick's
