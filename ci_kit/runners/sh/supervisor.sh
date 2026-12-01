@@ -326,6 +326,70 @@ gh_get() { # path -> body on stdout; nonzero = could not read
   esac
 }
 
+# ONE CURL FOR A WAVE OF READS (2026-12-01). memo_prefetch (runs.sh) hands a tick's URLs here when it
+# is defined: ONE `curl --parallel` multiplexes them as HTTP/2 streams over one TLS connection, where
+# the v1.83.0 fan-out paid one process and one handshake per URL (~103 a busy tick). Same contract
+# as gh_get, URL by URL: the conditional GET (If-None-Match from the ETag cache, a 304 answers from
+# it), the same retries and timeouts, one API_LOG line per read, one named line per failed read.
+# gh_get_batch DIR path... -> DIR/<i> holds the body of path number i (0-based) for each read that
+# succeeded; a missing file = could not read. The token never touches the config file: curl reads
+# it from its own environment (--variable %TOKEN, expand-header), as gh_get's -H @<(...) keeps it
+# out of argv. Needs curl >= 8.3 (--variable); %header{} needs 7.84.
+gh_get_batch() {
+  local dir="$1" i=0 n key d etag line num code tries rest rem lim
+  shift
+  local -a keys=() paths=("$@")
+  # '|', not a tab: IFS whitespace would collapse an empty ETag field into the next one
+  local w='%{urlnum} %{http_code} %{num_retries}|%header{etag}|%header{x-ratelimit-remaining} %header{x-ratelimit-limit}\n'
+  local cfg="${dir}/curl.cfg"
+  gh_auth_fresh
+  : > "${cfg}" || return 0   # nothing written = every read fails, as gh_get's would
+  for i in "${!paths[@]}"; do
+    key="$(printf '%s' "${paths[$i]}" | sha1sum | cut -c1-16)"; keys[$i]="${key}"; d="${ETAG_DIR}/${key}"
+    etag="$(cat "${d}.etag" 2>/dev/null)"; etag="${etag//\\/\\\\}"; etag="${etag//\"/\\\"}"
+    rm -f "${d}.new"
+    {
+      [ "${i}" -gt 0 ] && echo next
+      printf 'url = "%s"\noutput = "%s"\n' "${API}${paths[$i]}" "${d}.new"
+      printf 'connect-timeout = %s\n' "${CURL_CONNECT[1]}"
+      printf 'retry = 2\nretry-delay = 1\nretry-max-time = 30\nmax-time = 20\n'
+      printf 'expand-header = "Authorization: Bearer {{TOKEN}}"\n'
+      printf 'header = "Accept: application/vnd.github+json"\nheader = "X-GitHub-Api-Version: 2022-11-28"\n'
+      [ -n "${etag}" ] && [ -s "${d}.body" ] && printf 'header = "If-None-Match: %s"\n' "${etag}"
+      printf 'write-out = "%s"\n' "${w}"
+    } >> "${cfg}"
+  done
+  TOKEN="${TOKEN}" curl -sS --parallel --parallel-max "${MEMO_PAR}" --variable %TOKEN -K "${cfg}" \
+    > "${dir}/curl.out" || :
+  declare -A seen=()
+  while IFS='|' read -r line etag rest; do
+    num="${line%% *}"; line="${line#* }"; code="${line%% *}"; tries="${line#* }"
+    [[ "${num}" =~ ^[0-9]+$ ]] && [ "${num}" -lt "${#paths[@]}" ] || continue
+    seen[$num]=1
+    rem="${rest%% *}"; lim="${rest#* }"
+    d="${ETAG_DIR}/${keys[$num]}"
+    echo "${code} ${rem:--} ${tries:-0} ${lim:--}" >> "${API_LOG}"
+    case "${code}" in
+      304) touch "${d}.body" "${d}.etag"; cp "${d}.body" "${dir}/${num}" ;;
+      200) printf '%s\n' "${etag}" > "${d}.etag"; mv -f "${d}.new" "${d}.body" && cp "${d}.body" "${dir}/${num}" ;;
+      *)   rm -f "${d}.etag" "${d}.new"; echo "ci-runner-supervisor: GET ${paths[$num]}: ${code} after ${tries} retries" >&2 ;;
+    esac
+  done < "${dir}/curl.out"
+  # a read curl never reported on (it died, or never started it) is a failed read, named as one
+  for n in "${!paths[@]}"; do
+    [ -n "${seen[$n]+set}" ] && continue
+    echo "000 - 0 -" >> "${API_LOG}"
+    echo "ci-runner-supervisor: GET ${paths[$n]}: no answer from the batch read" >&2
+  done
+  return 0
+}
+# a curl without --variable (< 8.3) would fail EVERY batched read: memo_prefetch's per-URL fan-out
+# instead, said once a run -- a slower tick, never a blind one
+if ! curl --help all 2>/dev/null | grep -q -- '--variable'; then
+  unset -f gh_get_batch
+  echo "ci-runner-supervisor: curl has no --variable (< 8.3): reads fan out one process per URL" >&2
+fi
+
 # DEMAND (which runs are open, which of their jobs a pool can serve): runs.sh, the ONE reader
 # this script and the sealed supervisor share -- memo_get, runs_read, recent_merge, open_runs,
 # job_demand. Installed beside this script by the installer.

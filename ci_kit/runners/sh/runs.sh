@@ -61,18 +61,25 @@ memo_prefetch() { # path... -> MEMO / MEMO_FAIL for each path not already read t
     for p in "${todo[@]}"; do memo_get "$p" || MEMO_FAIL[$p]=1; done
     return 0
   fi
-  if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
-  # wait ONLY on these readers, by pid: the caller has other children (the socket supervisor's
-  # memory sampler runs the whole tick), and a bare `wait` would sit on them forever, holding the
-  # supervisor lock (review of v1.83.0, reproduced). wait -n with pids needs bash >= 5.1.
-  local -a pids=()
-  for p in "${todo[@]}"; do
-    # a body file exists only for a read that succeeded: mv is the commit
-    ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
-    pids+=("$!"); i=$((i + 1)); n=$((n + 1))
-    if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n "${pids[@]}" 2>/dev/null; n=$((n - 1)); fi
-  done
-  wait "${pids[@]}" 2>/dev/null
+  # ONE PROCESS, ONE CONNECTION: a caller that defines gh_get_batch DIR path... (DIR/<i> = the body
+  # of path i, absent = could not read) reads the whole wave itself -- the supervisor's is one
+  # `curl --parallel`, HTTP/2 streams over one TLS session. Without it, a subshell per URL below.
+  if declare -F gh_get_batch >/dev/null; then
+    gh_get_batch "${dir}" "${todo[@]}"
+  else
+    if declare -F gh_auth_fresh >/dev/null; then gh_auth_fresh; fi
+    # wait ONLY on these readers, by pid: the caller has other children (the socket supervisor's
+    # memory sampler runs the whole tick), and a bare `wait` would sit on them forever, holding the
+    # supervisor lock (review of v1.83.0, reproduced). wait -n with pids needs bash >= 5.1.
+    local -a pids=()
+    for p in "${todo[@]}"; do
+      # a body file exists only for a read that succeeded: mv is the commit
+      ( gh_get "$p" > "${dir}/${i}.part" && mv -f "${dir}/${i}.part" "${dir}/${i}" ) &
+      pids+=("$!"); i=$((i + 1)); n=$((n + 1))
+      if [ "${n}" -ge "${MEMO_PAR}" ]; then wait -n "${pids[@]}" 2>/dev/null; n=$((n - 1)); fi
+    done
+    wait "${pids[@]}" 2>/dev/null
+  fi
   i=0
   for p in "${todo[@]}"; do
     if [ -f "${dir}/${i}" ]; then MEMO[$p]="$(cat "${dir}/${i}")"; else MEMO_FAIL[$p]=1; fi

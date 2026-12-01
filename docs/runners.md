@@ -110,7 +110,7 @@ environment they are sourced in:
 
 | script | the caller provides | it provides |
 |---|---|---|
-| `runs.sh` | `OWNER`, `gh_get <path>` (body on stdout) | `open_runs`, `runs_read`, `recent_merge`, `job_demand`, `memo_get`, `memo_prefetch` + `open_run_urls` (the tick's reads fan out `MEMO_PAR`, default 8, at a time; `MEMO_PAR=1` = serial): every non-terminal run, every page up to `RUN_PAGES`, what lies past it counted (`UNREAD`), runs a status filter dropped merged back (`LAG`) |
+| `runs.sh` | `OWNER`, `gh_get <path>` (body on stdout); optional `gh_get_batch DIR <path>...` (DIR/<i> = body of path i; the supervisor's is ONE `curl --parallel`, HTTP/2 over one TLS session, curl >= 8.3) | `open_runs`, `runs_read`, `recent_merge`, `job_demand`, `memo_get`, `memo_prefetch` + `open_run_urls` (the tick's reads fan out `MEMO_PAR`, default 8, at a time; `MEMO_PAR=1` = serial): every non-terminal run, every page up to `RUN_PAGES`, what lies past it counted (`UNREAD`), runs a status filter dropped merged back (`LAG`) |
 | `github-auth.sh` | `CI_RUNNER_CONF`, `CI_RUNNER_RUN`, `OWNER`, `CI_RUNNER_METRIC_PREFIX`, optional `CI_RUNNER_AUTH_HINT`, an `emit` function | `gh_auth` (a GitHub App installation token, cached and minted under flock; the PAT on any failure, LOUDLY), `gh_auth_fresh`, `gh_auth_emit` (`<prefix>github_auth{mode}`, `<prefix>github_app_configured`, the token's expiry) |
 
 `scripts_sha256` (`ci_kit.runners.scripts`) names the set: sha256 over the `sha256sum` manifest
