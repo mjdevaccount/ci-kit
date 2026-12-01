@@ -1413,11 +1413,14 @@ PEAKS_JSON="$(jq -c '[.pools[] | {(.repo): .peak_mb}] | add // {}' "${CONFIG}")"
 # per-pool STARVE_S (the render's starve_s; the allocator's PER-POOL STARVE_S); absent = 300
 STARVE_JSON="$(jq -c '[.pools[] | select(.starve_s != null) | {(.repo): .starve_s}] | add // {}' "${CONFIG}" 2>/dev/null)"
 [ -n "${STARVE_JSON}" ] || STARVE_JSON='{}'
+# per-pool DRAIN_NEXT_S (the render's drain_next_s): a served pool may drain for its next runner
+NEXT_JSON="$(jq -c '[.pools[] | select(.drain_next_s != null) | {(.repo): .drain_next_s}] | add // {}' "${CONFIG}" 2>/dev/null)"
+[ -n "${NEXT_JSON}" ] || NEXT_JSON='{}'
 decide() { # state prev_head live_free -> the allocator's plan on stdout; nonzero = it failed
   jq -c --argjson t "${MAX_TOTAL}" --argjson m "${MEM_BUDGET_MB}" --arg ph "$2" \
      --argjson pk "${PEAKS_JSON}" --argjson bf "${BACKFILL}" --argjson base "${MEM_BASE_MB}" --argjson live "$3" \
-     --argjson sv "${STARVE_JSON}" \
-     '{max_total: $t, mem_budget_mb: $m, mem_base_mb: $base, live_free_mb: $live, peaks: $pk, starve_s: $sv, prev_head: (if $ph == "" then null else $ph end), backfill: $bf, pools: .}' \
+     --argjson sv "${STARVE_JSON}" --argjson dn "${NEXT_JSON}" \
+     '{max_total: $t, mem_budget_mb: $m, mem_base_mb: $base, live_free_mb: $live, peaks: $pk, starve_s: $sv, drain_next_s: $dn, prev_head: (if $ph == "" then null else $ph end), backfill: $bf, pools: .}' \
      <<<"$1" | jq -c -f "${ALLOC}"
 }
 plan="$(decide "${state}" "${prev_head}" "${live_free}")" \
@@ -1543,6 +1546,11 @@ done < <(jq -r '.pools[] | "\(.repo) \(.peak_mb) \(.max) \(.young_mb // .peak_mb
 while read -r repo sv; do
   isnum "${sv}" && emit "${MP}runner_starve_seconds{repo=\"${repo}\"} ${sv}"
 done < <(jq -r '.pools[] | "\(.repo) \(.starve_s // 300)"' "${CONFIG}")
+# ...and its DRAIN_NEXT_S, only where declared (absent = FIRST RUNNER ONLY: a served pool never
+# drains), so a drain led by a pool that already runs is read against the bar that let it
+while read -r repo dn; do
+  isnum "${dn}" && emit "${MP}runner_drain_next_seconds{repo=\"${repo}\"} ${dn}"
+done < <(jq -r '.pools[] | select(.drain_next_s != null) | "\(.repo) \(.drain_next_s)"' "${CONFIG}")
 
 # before the first publish: a series absent through the ~45s refill window would read as a gap
 REDECIDE="$(jq -r 'if .redecide == false then 0 else 1 end' "${CONFIG}" 2>/dev/null)"

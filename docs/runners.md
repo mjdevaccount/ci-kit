@@ -19,7 +19,7 @@ supplies two files.
   `live_floor_mb` (+ `young_coincidence_pct`), `backfill`, `redecide`, `defaults`, `pools`.
 
 Each pool has `min_idle`, optional `max_runners` (absent = derived from admission), a MEASURED
-`peak_mb`, optional `young_mb` / `starve_s`, and, for a second pool of one repo by job class,
+`peak_mb`, optional `young_mb` / `starve_s` / `drain_next_s`, and, for a second pool of one repo by job class,
 `repo` + its own `labels` + its own `variable`.
 
 A pool in a `one_job_per_boot` block may also declare `head_start_s` (0..3600, default 0): seconds
@@ -143,7 +143,11 @@ side for both, and `>` orders across types (a string `Memory` is "> 0").
 `alloc.jq`, run by the supervisor with no Python: a start needs a free slot AND its pool's
 `peak_mb` free inside `mem_budget_mb`, capped each tick by the VM's live MemAvailable less
 `live_floor_mb`. A pool that does not fit is held, and after `starve_s` it reserves its room and
-the run drains for it, with bounded backfill.
+the run drains for it, with bounded backfill. Only a pool at ZERO runners does that (FIRST RUNNER
+ONLY), unless it declares `drain_next_s` (0..7200, needs `max_runners` >= 2): then, once its oldest
+job has waited that long, a pool already running may reserve its NEXT runner too -- still ranked
+after every pool at zero. For a big pool whose `max_runners` is a sized promise that light starts
+would otherwise keep out of reach; the supervisor publishes it as `runner_drain_next_seconds`.
 
 Runners younger than 300s are charged inside that live room for growth MemAvailable cannot see yet:
 each its pool's `young_mb` (else `peak_mb`) less its measured working set. `young_coincidence_pct`

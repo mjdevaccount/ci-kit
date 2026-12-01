@@ -62,6 +62,13 @@ HAND = {
                                   mem=6000, peaks={"big": 4000, "small": 1000}, backfill=False),
     "per-pool starve_s 0 reserves at once": _doc(4, ("big", 0, 2, 0, 0, 0, 1, 1), ("small", 0, 4, 3, 3, 0, 2, 50),
                                                  mem=6000, peaks={"big": 4000, "small": 1000}, starve_s={"big": 0}),
+    # DRAIN_NEXT_S: big holds one runner with its oldest job past the bar -> it reserves its next
+    "served pool past drain_next_s reserves its next": _doc(
+        4, ("big", 0, 2, 1, 1, 0, 3, 1500), ("small", 0, 4, 1, 1, 0, 3, 400),
+        mem=6000, peaks={"big": 3000, "small": 1000}, drain_next_s={"big": 1200}),
+    "served pool under drain_next_s does not": _doc(
+        4, ("big", 0, 2, 1, 1, 0, 3, 900), ("small", 0, 4, 1, 1, 0, 3, 400),
+        mem=6000, peaks={"big": 3000, "small": 1000}, drain_next_s={"big": 1200}),
     "carried head picks first": _doc(4, ("big", 0, 2, 0, 0, 0, 1, 10), ("small", 0, 4, 0, 0, 0, 3, 500),
                                      mem=4000, peaks={"big": 4000, "small": 1000}, prev_head="big"),
     "blind carried head keeps its room": _doc(4, ("big", 0, 2, 0, 0, 0, 0, 0), ("small", 0, 4, 2, 2, 0, 3, 500),
@@ -141,6 +148,8 @@ def _random_docs(n: int, seed: int = 20261127) -> list[dict]:
             doc["backfill"] = False
         if rng.random() < 0.3:
             doc["starve_s"] = {rng.choice(names): rng.choice([0, 60, 900])}
+        if rng.random() < 0.3:
+            doc["drain_next_s"] = {rng.choice(names): rng.choice([0, 600, 1200])}
         docs.append(doc)
     return docs
 
@@ -161,6 +170,26 @@ def test_random_matrix_agrees():
     assert backfilled > 50, "the matrix must exercise backfill GRANTS, not only the drain"
     for i, (doc, want) in enumerate(zip(docs, got, strict=True)):
         assert _text(allocate(doc)) == want, (i, doc)
+
+
+def test_drain_next_s_both_ways():
+    """Served `big` (one runner, 3000) needs 3000 with 2000 free: past its bar it heads a drain
+    and `small` is capped at its floor; under the bar, or undeclared (FIRST RUNNER ONLY), it is only
+    held and `small` takes the room. A pool at ZERO runners still heads first: a first runner
+    outranks a second."""
+    past = allocate(_materialise(HAND["served pool past drain_next_s reserves its next"]))
+    assert (past["drain"], past["head"]) == (True, "big")
+    assert {p["repo"]: p["cap"] for p in past["pools"]}["small"] == 0
+    under = allocate(_materialise(HAND["served pool under drain_next_s does not"]))
+    assert (under["drain"], under["head"]) == (False, None)
+    assert {p["repo"]: p["start"] for p in under["pools"]}["small"] == 2
+    undeclared = _materialise(HAND["served pool past drain_next_s reserves its next"])
+    undeclared.pop("drain_next_s")
+    assert allocate(undeclared)["head"] is None
+    zero_first = _doc(4, ("big", 0, 2, 1, 1, 0, 3, 1500), ("cold", 0, 2, 0, 0, 0, 1, 400),
+                      mem=6000, peaks={"big": 3000, "cold": 3500}, drain_next_s={"big": 1200})
+    assert allocate(zero_first)["head"] == "cold"
+    assert _jq_many([zero_first])[0] == _text(allocate(zero_first))
 
 
 def test_the_backfill_hand_case_grants():

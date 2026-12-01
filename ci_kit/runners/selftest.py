@@ -162,6 +162,11 @@ ACCEPTS: dict[str, Callable[[], list[str]]] = {
                                            "starve_s rendered for a pool that declares none"),
     "declared starve_s 0 rendered": _a(lambda: _with(good, lambda c: c["runners"]["pools"]["a"].update(starve_s=0)),
                                        lambda c: _out(c)["pools"][0].get("starve_s") == 0, "a declared starve_s 0"),
+    "undeclared drain_next_s not rendered": _a(good, lambda c: "drain_next_s" not in _out(c)["pools"][0],
+                                               "drain_next_s rendered for a pool that declares none"),
+    "declared drain_next_s rendered": _a(lambda: _with(good, lambda c: c["runners"]["pools"]["a"].update(drain_next_s=1200)),
+                                         lambda c: _out(c)["pools"][0].get("drain_next_s") == 1200,
+                                         "a declared drain_next_s 1200"),
     "undeclared head_start_s not rendered": _a(good_sealed, lambda c: "head_start_s" not in _out(c, "sealed_runners")["pools"][0],
                                                "head_start_s rendered for a pool that declares none"),
     "declared head_start_s rendered on a sealed pool": _a(
@@ -227,6 +232,12 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "starve_s not an int": (good, lambda c: P(c).update(starve_s="60")),
     "starve_s over an hour": (good, lambda c: P(c).update(starve_s=3601)),
     "starve_s defaulted": (good, lambda c: c["runners"]["defaults"].update(starve_s=0)),
+    "drain_next_s negative": (good, lambda c: P(c).update(drain_next_s=-1)),
+    "drain_next_s not an int": (good, lambda c: P(c).update(drain_next_s="1200")),
+    "drain_next_s over two hours": (good, lambda c: P(c).update(drain_next_s=7201)),
+    "drain_next_s defaulted": (good, lambda c: c["runners"]["defaults"].update(drain_next_s=1200)),
+    # a pool of one never has a NEXT runner: the knob would read as armed and fire nowhere
+    "drain_next_s on a pool of one": (good, lambda c: P(c).update(drain_next_s=1200, max_runners=1, min_idle=0)),
     # a head start only a one-job-per-boot supervisor reads: on the shared pool it would fire nowhere
     "head_start_s on a pool no one-job supervisor picks": (good, lambda c: P(c).update(head_start_s=60)),
     "peak_mb defaulted": (good, lambda c: (P(c).pop("peak_mb"), c["runners"]["defaults"].update(peak_mb=1))),

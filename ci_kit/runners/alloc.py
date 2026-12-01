@@ -68,6 +68,7 @@ def allocate(doc: dict) -> dict:
         raise AllocError("peaks must be an object and pools a list")
     prev = _alt(doc.get("prev_head"), None)
     starve = _alt(doc.get("starve_s"), {})
+    nxt = _alt(doc.get("drain_next_s"), {})
     live = _alt(doc.get("live_free_mb"), None)
     base = _alt(doc.get("mem_base_mb"), None)
     fit = _alt(base, budget)
@@ -99,7 +100,7 @@ def allocate(doc: dict) -> dict:
     floor_n = sum(p["min"] for p in pools)
     s.update(reserved=0, rslots=0, head=None)
     _blind_head(s, prev, floor_mb, floor_n, fit, total)
-    _starved(s, prev, starve, floor_mb, floor_n, fit, total)
+    _starved(s, prev, starve, nxt, floor_mb, floor_n, fit, total)
     s["drain"] = s["head"] is not None
     if s["drain"] and bfon:
         _backfill(s)
@@ -141,7 +142,14 @@ def _blind_head(s: dict, prev, floor_mb, floor_n, fit, total) -> None:
         s["head"] = prev
 
 
-def _starved(s: dict, prev, starve, floor_mb, floor_n, fit, total) -> None:
+def _next_due(p: dict, nxt: dict) -> bool:
+    """DRAIN_NEXT_S: a served pool that declared it, with nothing granted this run, whose oldest
+    job has waited that long may reserve its NEXT runner (alloc.jq's elif)."""
+    n = nxt.get(p["repo"])
+    return p["start"] == 0 and n is not None and p["oldest"] >= n
+
+
+def _starved(s: dict, prev, starve, nxt, floor_mb, floor_n, fit, total) -> None:
     pools = s["pools"]
     carry = next((p["repo"] for p in pools if p["repo"] == prev and (p["running"] + p["start"]) == 0), None)
     order = [i for i, p in enumerate(pools)
@@ -152,7 +160,7 @@ def _starved(s: dict, prev, starve, floor_mb, floor_n, fit, total) -> None:
         p = pools[i]
         if (s["free"] - s["rslots"]) > 0 and p["peak"] <= (s["free_mb"] - s["reserved"]):
             _grant(s, p)
-        elif (p["running"] + p["start"]) == 0 and _could_fit(p, floor_mb, floor_n, fit, total):
+        elif ((p["running"] + p["start"]) == 0 or _next_due(p, nxt)) and _could_fit(p, floor_mb, floor_n, fit, total):
             p["held"] = True
             s["reserved"] += p["peak"]
             s["rslots"] += 1

@@ -14,6 +14,9 @@
 #        peaks   = each pool's MEASURED one-job peak (the render's peak_mb); a pool with none
 #                  (a runner of a repo no longer in the config) is charged the largest declared
 #        starve_s = per-pool STARVE_S override (optional; the render's starve_s), {repo: s}
+#        drain_next_s = per-pool opt-out of FIRST RUNNER ONLY (optional; the render's drain_next_s),
+#                  {repo: s}: a SERVED pool whose oldest job has waited this long may lead a drain
+#                  for its NEXT runner. Absent = never (the default, below)
 # Out: {free, free_mb, drain, head, committed_mb, pools: [{repo, desired, start, reclaim, held, cap}]}
 #        cap = the most this pool may be REFILLED to this run (the supervisor's TARGET is
 #              min(running + start, desired, cap)); below desired only while draining
@@ -34,6 +37,13 @@
 # <= max_total. A pool that never can is only held (watch held pools from outside). And only a
 # pool with NO runner reserves (FIRST RUNNER ONLY): a pool already holding a busy runner that led
 # a drain for its second would hold every other pool at its floor while the VM had room.
+# DRAIN_NEXT_S (2026-12-01) is the per-pool way out, for a pool whose max_runners is a sized
+# promise: a 4096 MB pool at max 2 (2 x 4096 of 9216 live room, sized so its long jobs stop
+# queueing behind each other) sat at ONE runner with 4-7 jobs queued, oldest 2500-4000s, for 2h+
+# (a consumer's alloc_trace, 2026-12-01 03:20-06:19Z): its second never reserved, so light starts
+# kept live free at 2-4.5 GB and a 4096 start never fit. A pool that declares drain_next_s reserves its next runner once its
+# oldest job has waited that long -- still after every pool at ZERO runners (fewest runners first,
+# so a first runner always heads before a second) and only if it could ever fit.
 # The head is CARRIED across runs (prev_head) and, while it is still starved, picks first: the
 # reservation only binds pools after it in the pass, so a deep-backlog pool drained to zero
 # runners would otherwise sort ahead of it the next run and take back the very room just freed.
@@ -69,6 +79,7 @@ def AGE_S: 1200;
 | (.peaks // error("peaks missing")) as $peaks
 | (.prev_head // null) as $prev
 | (.starve_s // {}) as $starve
+| (.drain_next_s // {}) as $next
 | (.live_free_mb // null) as $live
 | (.mem_base_mb // null) as $base
 # COULD IT EVER FIT is a question about the REAL RAM: with the booking past it (mem_book_ratio),
@@ -147,8 +158,11 @@ def AGE_S: 1200;
       # head keeps its refill, so its runners stay) plus the one it waits for
       # FIRST RUNNER ONLY: a pool that already holds a runner is being served; draining the VM for
       # its NEXT one would hold every other pool at its floor. It still starts one when room is
-      # free (the branch above, or the round-robin); it is only never the reason to drain.
-      elif ($p.running + $p.start) == 0
+      # free (the branch above, or the round-robin); it is only never the reason to drain --
+      # unless it declares drain_next_s and its oldest job has waited that long (DRAIN_NEXT_S
+      # above), with no runner granted to it this run.
+      elif (($p.running + $p.start) == 0
+            or ($p.start == 0 and $next[$p.repo] != null and $p.oldest >= $next[$p.repo]))
            and ($floor_mb - $p.min * $p.peak + ([$p.running, $p.min] | max) * $p.peak + $p.peak) <= $fit
            and ($floor_n - $p.min + ([$p.running, $p.min] | max) + 1) <= $total
       then .pools[$i].held = true | .reserved += $p.peak | .rslots += 1 | .head //= $p.repo

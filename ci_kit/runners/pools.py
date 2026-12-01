@@ -84,6 +84,11 @@ def _one_pool(where: str, repo, p: dict, raw: dict, r: dict, block: str) -> list
                  f"p95 working set (a charge over the peak only ever holds the queue)")
     if "starve_s" in p and not (_nonneg_int(p["starve_s"]) and p["starve_s"] <= 3600):
         f.append(f"{where}.starve_s must be an integer 0..3600 (s a held job waits before the drain)")
+    if "drain_next_s" in p and not (_nonneg_int(p["drain_next_s"]) and p["drain_next_s"] <= 7200):
+        f.append(f"{where}.drain_next_s must be an integer 0..7200 (s a served pool's oldest job "
+                 f"waits before the drain for its next runner)")
+    if "drain_next_s" in p and _pos(p.get("max_runners")) and p["max_runners"] < 2:
+        f.append(f"{where}.drain_next_s needs max_runners >= 2: a pool of one never has a NEXT runner")
     if "head_start_s" in p and not (_nonneg_int(p["head_start_s"]) and p["head_start_s"] <= 3600):
         f.append(f"{where}.head_start_s must be an integer 0..3600 (s added to its oldest wait)")
     if _nonneg_int(p.get("min_idle")) and _pos(p.get("max_runners")):
