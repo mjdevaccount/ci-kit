@@ -1,0 +1,51 @@
+# changelog-shipped -- a PR's changelog lines filed under an already-tagged release, callable by any repo.
+#
+#   jobs:
+#     changelog:
+#       if: github.event_name == 'pull_request'
+#       uses: mjdevaccount/ci-kit/.github/workflows/changelog-shipped.yml@v1
+#       with:
+#         args: --path CHANGELOG.md --tag-prefix v   # optional; these are the defaults
+#
+# The check it reports is "<caller job> / lint". It compares the changelog at the PR's merge base
+# with its head and needs the merge base AND the tags: fetch-depth 0 below is load-bearing, and the
+# tool exits 2 ("did not finish looking") on a shallow clone or a checkout with no tags.
+name: changelog-shipped
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          runs-on as a JSON label list ('' = the caller repo's CI_RUNNER_LIGHT, else CI_RUNNER, else
+          ubuntu-latest; docs/reusable-workflows.md "runs-on"). Holds no secret.
+        type: string
+        default: ""
+      args:
+        description: extra ci-changelog-shipped flags (--path, --tag-prefix); none by default
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # the gate first: a selftest-only run would be green while never looking at the changelog
+      - name: changelog lines added under an already-tagged release
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-changelog-shipped
+          args: --base-ref origin/${{ github.base_ref || 'main' }} ${{ inputs.args }}
+      - name: changelog gate selftest (it still fires on a misfiled line)
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-changelog-shipped
+          args: --selftest

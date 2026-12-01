@@ -16,6 +16,7 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | workflow | runs | page |
 |---|---|---|
 | [`doc-refs.yml`](#doc-refsyml) | `ci-doc-lint` + its selftest, full history | [gates/docs.md](gates/docs.md) |
+| [`changelog-shipped.yml`](#changelog-shippedyml) | `ci-changelog-shipped` + its selftest, full history and tags | [gates/docs.md](gates/docs.md) |
 | [`dup-code.yml`](#dup-codeyml) | `ci-dup-code` + its selftest | [gates/ratchets.md](gates/ratchets.md) |
 | [`secret-argv.yml`](#secret-argvyml) | `ci-secret-argv-lint` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`hidden-unicode.yml`](#hidden-unicodeyml) | `ci-hidden-unicode` + its selftest | [gates/secrets.md](gates/secrets.md) |
@@ -72,6 +73,24 @@ jobs:
 |---|---|---|---|
 | `runner` | string | `''` | runs-on as a JSON label list, e.g. '["self-hosted","home"]' ('' = the caller repo's CI_RUNNER_LIGHT, else CI_RUNNER, else ubuntu-latest; docs/reusable-workflows.md "runs-on"). |
 | `args` | string | `''` | extra ci-doc-lint flags (--exempt-prefix, --code-doc-dir); none by default |
+
+## changelog-shipped.yml
+
+Fails a PR that adds changelog lines under a `## [X.Y.Z]` section whose tag already exists, the
+clean-merge misfile after a release renames `[Unreleased]`. Needs the merge base and the tags
+(`fetch-depth: 0`); run it on `pull_request` only.
+
+```yaml
+jobs:
+  changelog:
+    if: github.event_name == 'pull_request'
+    uses: mjdevaccount/ci-kit/.github/workflows/changelog-shipped.yml@v1
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
+| `args` | string | `''` | extra ci-changelog-shipped flags (--path, --tag-prefix); none by default |
 
 ## dup-code.yml
 

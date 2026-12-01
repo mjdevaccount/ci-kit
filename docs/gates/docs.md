@@ -8,6 +8,7 @@ asks whether an agent manual's paths **resolve today**, and one re-renders gener
 | `ci-doc-lint` | `ci_kit/doc_lint.py` | did a path this doc names fall from a positive count to zero? |
 | `ci-manual-lint` | `ci_kit/manual_lint.py` | does every path the agent manual names resolve in `git ls-files` today? |
 | `ci-cog` | `ci_kit/cog_gate.py` | does every cog-generated fact match what its generator renders now? |
+| `ci-changelog-shipped` | `ci_kit/changelog_shipped.py` | did this PR add changelog lines under a release that is already tagged? |
 
 ## `ci-doc-lint`: a path that existed and is gone
 
@@ -87,3 +88,20 @@ TRACKED `--suffix` file (default `*.md`, discovered by `git ls-files`) carrying 
 - Exit 1 = cog's stale. A generator that RAISES, or no tracked file carrying a block, is exit 2.
 
 Moved into the kit in v1.50.0.
+
+## `ci-changelog-shipped`: a line filed under a shipped release
+
+A PR adds its entries under `## [Unreleased]`. A release PR then renames that heading to
+`## [X.Y.Z]`, and the tag ships it. When the open PR is updated by a merge of main, git merges
+cleanly: the PR's lines land below the same `### Added` they were written below, which now
+belongs to the shipped version. The next release's notes leave them out, and nothing fails.
+
+The gate compares the changelog at the PR's merge base with its head. It assigns every added
+non-blank line to the nearest `## [...]` heading above it, and reports a line under a version
+whose tag (`<tag-prefix><version>`, default `v`) exists. `[Unreleased]` passes, and so does the
+release PR's own untagged version.
+
+- **Exit 2, never a blind pass.** A shallow clone, no merge base, or versioned lines in a
+  checkout with no tags at all.
+- **Deliberate edits to a shipped section** (a typo in released notes) go red. Do them in a PR
+  of their own, where review reads them.

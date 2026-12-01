@@ -65,7 +65,7 @@ CALLER_READS: dict[str, dict[str, str]] = {
     "major-tag.yml": {"contents": _W},
     **{f"{n}.yml": {"contents": _R} for n in ("relock", "doc-refs", "gitleaks", "dup-code", "secret-argv",
                                                "hidden-unicode", "declared-literal", "ci-green", "app-audit",
-                                               "consumer-words")},
+                                               "consumer-words", "changelog-shipped")},
 }
 # owner case-folded (GitHub resolves it either way); `./` is ci-kit calling its own reusable
 _KIT_USES = re.compile(r"^(?:(?i:mjdevaccount)/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")

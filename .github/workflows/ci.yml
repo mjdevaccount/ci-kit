@@ -275,6 +275,11 @@ jobs:
         with:
           tool: ci-dup-code
           args: --selftest
+      - name: changelog-shipped selftest (a line under a tagged release fires, Unreleased and a release PR pass)
+        uses: ./
+        with:
+          tool: ci-changelog-shipped
+          args: --selftest
       - name: api-diff selftest (a removed route + dropped field fire, an additive spec passes)
         uses: ./
         with:
