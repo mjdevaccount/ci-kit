@@ -31,6 +31,8 @@ def pools(cfg: dict, kit: Kit, block: str) -> list[dict]:
                         "young_mb": p.get("young_mb", p["peak_mb"]),
                         # absent = the allocator's default STARVE_S (rendered only when declared)
                         **({"starve_s": p["starve_s"]} if "starve_s" in p else {}),
+                        # absent = FIRST RUNNER ONLY: a served pool never leads a drain
+                        **({"drain_next_s": p["drain_next_s"]} if "drain_next_s" in p else {}),
                         # absent = 0: the one-job supervisor's pure oldest-wait pick
                         **({"head_start_s": p["head_start_s"]} if "head_start_s" in p else {})})
     return out
