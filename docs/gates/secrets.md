@@ -53,7 +53,7 @@ an hour while the REST asset API served the same bytes (2026-11-08).
 
 | mode | scans |
 |---|---|
-| `range` | a PR's own commits (`base.sha..head.sha`), a push's (`before..after`; a new branch scans after's ancestry), a merge group's, and every ref on any other event |
+| `range` | a PR's own commits (`base.sha..head.sha`), a push's (`before..after`; a new branch scans after's ancestry), a merge group's, and every ref on any other event. A first-parent range of merges only (a merge-queue draft: main + the queued PRs merged in) scans the side the merges bring in (`--no-merges base..head`); still empty after that is exit 2. Text a merge commit adds itself is never scanned (`--no-merges`) |
 | `history` | HEAD's ancestry, **never `--all`**: a fixture on another open branch must not fail this PR |
 | `tree` | the working tree only (`--no-git`) |
 

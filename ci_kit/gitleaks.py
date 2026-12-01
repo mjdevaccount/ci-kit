@@ -11,7 +11,9 @@ No docker either, so it runs on a pool without a docker socket (the secure pool)
 MODES
   range    what gitleaks-action scanned: a PR's own commits (base.sha..head.sha), a push's commits
            (before..after; a new branch scans after's ancestry), a merge group's (base..head),
-           and every ref (gitleaks' default log) on any other event (dispatch, schedule).
+           and every ref (gitleaks' default log) on any other event (dispatch, schedule). A
+           first-parent range of merges only (a merge-queue draft) scans the side the merges
+           bring in instead (`merged_side`); still empty after that is exit 2.
   history  HEAD's ancestry, never `--all` (ci-kit gitleaks.yml, 2026-10-31: an open PR branch's
            fixture failed every other PR in the repo).
   tree     the working tree only (--no-git).
@@ -97,6 +99,25 @@ def range_opts(event_name: str, event: dict) -> str | None:
     if not (base and head):
         release_bin.blind(GATE, f"{event_name} event carries no base/head sha -- cannot scope a range")
     return f"--no-merges --first-parent {base}..{head}"
+
+
+def merged_side(log_opts: str) -> str | None:
+    """The same range WITHOUT `--first-parent`, or None when there is nothing to widen.
+
+    A merge-queue draft (Mergify, 2026-12-01: trade-data#3437) is main plus the queued PRs merged
+    in, so its first-parent range holds only merge commits and `--no-merges` leaves NOTHING: exit 2
+    on every draft. The content those merges bring in sits on their other parents. Dropping
+    `--first-parent` (and keeping `--no-merges`) walks it: the non-merge commits reachable from head
+    and not from base. Asked only after the first-parent range counted 0, so a range that already
+    scans keeps its exact scope; one this still finds empty (head == base, merges of nothing) stays
+    exit 2. NOT SCANNED, as before this: text a merge commit adds ITSELF (a conflict resolution) --
+    `--no-merges` never read merge diffs on any range. A merge queue resolves no conflict, so its
+    drafts add none; a human PR whose first-parent side is only such merges now passes on its
+    merged side where it used to exit 2 by accident (review 2026-12-01)."""
+    parts = log_opts.split()
+    if "--first-parent" not in parts:
+        return None
+    return " ".join(p for p in parts if p != "--first-parent")
 
 
 def scan_args(mode: str, source: str, config: str, ignore: str, log_opts: str | None) -> list[str]:
@@ -268,6 +289,12 @@ def main(argv: list[str] | None = None) -> int:
         log_opts = range_opts(name, event if isinstance(event, dict) else {})
         print(f"{GATE}: {name} -> log opts {log_opts or '(gitleaks default: every ref)'}", file=sys.stderr)
     matched = commits_in(a.source, log_opts) if a.mode == "range" else None
+    if matched == 0 and log_opts is not None and (wide := merged_side(log_opts)) is not None:
+        matched = commits_in(a.source, wide)
+        if matched:
+            print(f"{GATE}: the first-parent range is merges only (e.g. a merge-queue draft): scanning the "
+                  f"side it merges in -> log opts {wide}", file=sys.stderr)
+            log_opts = wide
     exe = release_bin.binary(GITLEAKS, gate=GATE)
     rc, out = _run([str(exe), *scan_args(a.mode, a.source, a.config, a.ignore_path, log_opts)])
     code, msg = verdict(a.mode, rc, out, matched)

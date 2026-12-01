@@ -53,3 +53,12 @@ def _no_unknown_reread(monkeypatch):
     mergeStateStatus read UNKNOWN. Off here; tests/test_pr_list_settle.py drives it explicitly."""
     from ci_kit import pr_list
     monkeypatch.setattr(pr_list, "UNKNOWN_TRIES", 0)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_queue_drift_read(monkeypatch):
+    """pr_autoupdate.main compares required-checks with branch protection through a live `gh api`
+    read (ci_kit/queue_drift.py). Tests driving main with a required list would call GitHub. Off
+    here; tests/test_queue_drift.py drives it explicitly (it keeps the real function by name)."""
+    from ci_kit import queue_drift
+    monkeypatch.setattr(queue_drift, "check", lambda repo, required, read: ("", False))
