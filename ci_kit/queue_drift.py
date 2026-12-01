@@ -1,0 +1,87 @@
+"""THE QUEUE'S COPY OF PROTECTION, compared on every pass (v1.82.0).
+
+`required-checks` is a HAND COPY of branch protection's required contexts: each caller's comment
+says "keep them in step", and nothing kept them in step. The queue ignores a context it does not
+list, so a PR it updates is judged without that check (a red one does not hold it) and can land
+with it red. On 2026-11-30 three consumers had drifted at once, all the same way: a gate was added
+to protection by an admin op, which has no PR to edit the copy in. TradingEdge.Scraper's copy lacked
+three contexts, edge-host's and home-host's two each. mcp's daily required-checks-audit named them
+a day later. This module names drift on the first pass that reads a stale copy.
+
+THE READ. `GET repos/{repo}/branches/{branch}` carries `protection.required_status_checks.contexts`
+and needs only `contents: read`. `.../protection` needs Administration, which no run token holds,
+and that is why the copy exists at all. Required checks from a RULESET are not in that summary, so
+`GET repos/{repo}/rules/branches/{branch}` (also a plain read) adds its `required_status_checks`
+rules. `queue/position` (pr_hold.CONTEXT) is the hold's ORDER status, never a check, so both sides
+drop it (pr_hold's doc: keep it out of required-checks).
+
+THE VERDICT. In step: one summary line. Drift: `::error::` + a summary line naming what is missing
+and what is extra, and the pass ends red (1). The update itself still runs, the same as a refused
+train-tests. Unread (gh failed, no protection summary in the answer): a `::warning::` saying
+UNCHECKED. Never clean, but never red either: the pass exists to update PRs, and the daily audit
+exits 2 on anything it could not read. `required-checks: ''` (every check) has no copy to drift.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Callable
+
+from ci_kit.pr_hold import CONTEXT as QUEUE_CONTEXT
+from ci_kit.pr_hold import default_branch
+
+Gh = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def _json(read: Gh, path: str) -> object:
+    try:
+        return json.loads(read("api", path).stdout or "null")
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+
+
+def protected_contexts(repo: str, branch: str, read: Gh) -> frozenset[str] | None:
+    """The branch's required contexts, classic protection plus ruleset rules; None when unread."""
+    body = _json(read, f"repos/{repo}/branches/{branch}")
+    if not isinstance(body, dict) or not isinstance(body.get("protection"), dict):
+        return None
+    checks = body["protection"].get("required_status_checks") or {}
+    contexts = checks.get("contexts") if isinstance(checks, dict) else None
+    if not isinstance(contexts, list):
+        return None
+    got = {str(c) for c in contexts}
+    rules = _json(read, f"repos/{repo}/rules/branches/{branch}")
+    if not isinstance(rules, list):
+        return None  # a ruleset's required check could be missing from the summary: unread, not clean
+    for rule in rules:
+        if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
+            for c in (rule.get("parameters") or {}).get("required_status_checks") or []:
+                if isinstance(c, dict) and c.get("context"):
+                    got.add(str(c["context"]))
+    return frozenset(got)
+
+
+def drift(required: tuple[str, ...], protected: frozenset[str]) -> tuple[list[str], list[str]]:
+    """(missing from the copy, extra in the copy), `queue/position` dropped from both. Pure."""
+    want, have = set(protected) - {QUEUE_CONTEXT}, set(required) - {QUEUE_CONTEXT}
+    return sorted(want - have), sorted(have - want)
+
+
+def check(repo: str, required: tuple[str, ...], read: Gh) -> tuple[str, bool]:
+    """(summary line, red). ('', False) when there is no copy: `required-checks: ''`."""
+    if not required:
+        return "", False
+    branch = default_branch(repo, read)
+    protected = protected_contexts(repo, branch, read) if branch else None
+    if protected is None:
+        print("::warning title=pr-autoupdate::required-checks vs branch protection UNCHECKED: "
+              f"could not read repos/{repo}/branches/{branch or '<default>'} (contents: read) or its rules")
+        return "required-checks vs protection: UNCHECKED (the branch's protection summary was not readable)", False
+    missing, extra = drift(required, protected)
+    if not missing and not extra:
+        return f"required-checks: in step with {branch}'s protection ({len(set(required) - {QUEUE_CONTEXT})} checks)", False
+    why = (f"required-checks DRIFTED from {branch}'s protection: missing {missing}, extra {extra}. "
+           "The queue ignores a required check it does not list; set `required-checks` to exactly the "
+           "required contexts (queue/position excepted)")
+    print(f"::error title=pr-autoupdate::{why}")
+    return why, True
