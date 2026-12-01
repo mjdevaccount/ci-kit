@@ -123,7 +123,8 @@ def test_every_script_parses(name, tmp_path):
 
 
 def test_the_package_names_no_consumer():
-    hits = [f"{p.relative_to(PKG.parent)}:{i}: {line.strip()}"
+    # relative to the repo root: DOC is outside the package, and a hit there must REPORT, not crash
+    hits = [f"{p.relative_to(DOC.parents[1])}:{i}: {line.strip()}"
             for p in [*sorted(PKG.rglob("*")), DOC] if p.is_file() and p.suffix in {".sh", ".jq", ".py", ".md"}
             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if ESTATE.search(line)]
     assert hits == []
