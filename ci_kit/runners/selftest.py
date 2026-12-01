@@ -169,6 +169,11 @@ ACCEPTS: dict[str, Callable[[], list[str]]] = {
                                          "a declared drain_next_s 1200"),
     "undeclared head_start_s not rendered": _a(good_sealed, lambda c: "head_start_s" not in _out(c, "sealed_runners")["pools"][0],
                                                "head_start_s rendered for a pool that declares none"),
+    "undeclared priority not rendered": _a(good_sealed, lambda c: "priority" not in _out(c, "sealed_runners")["pools"][0],
+                                           "priority rendered for a pool that declares none"),
+    "declared priority rendered on a sealed pool": _a(
+        lambda: _with(good_sealed, lambda c: c["sealed_runners"]["pools"]["a"].update(priority=1)),
+        lambda c: _out(c, "sealed_runners")["pools"][0].get("priority") == 1, "a declared priority"),
     "declared head_start_s rendered on a sealed pool": _a(
         lambda: _with(good_sealed, lambda c: c["sealed_runners"]["pools"]["a"].update(head_start_s=900)),
         lambda c: _out(c, "sealed_runners")["pools"][0].get("head_start_s") == 900, "a declared head_start_s"),
@@ -240,6 +245,7 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "drain_next_s on a pool of one": (good, lambda c: P(c).update(drain_next_s=1200, max_runners=1, min_idle=0)),
     # a head start only a one-job-per-boot supervisor reads: on the shared pool it would fire nowhere
     "head_start_s on a pool no one-job supervisor picks": (good, lambda c: P(c).update(head_start_s=60)),
+    "priority on a pool no one-job supervisor picks": (good, lambda c: P(c).update(priority=1)),
     "peak_mb defaulted": (good, lambda c: (P(c).pop("peak_mb"), c["runners"]["defaults"].update(peak_mb=1))),
     "no vm_reserve_mb": (good, lambda c: c["runners"].pop("vm_reserve_mb")),
     "guest cores over host": (good, lambda c: c["guests"]["obs"].update(cores=8)),
@@ -314,6 +320,10 @@ REFUSALS: dict[str, tuple[Callable[[], dict], Callable[[dict], object]]] = {
     "sealed head_start_s not an int": (good_sealed, lambda c: L(c)["pools"]["a"].update(head_start_s="900")),
     "sealed head_start_s over an hour": (good_sealed, lambda c: L(c)["pools"]["a"].update(head_start_s=3601)),
     "sealed head_start_s defaulted": (good_sealed, lambda c: L(c)["defaults"].update(head_start_s=60)),
+    "sealed priority negative": (good_sealed, lambda c: L(c)["pools"]["a"].update(priority=-1)),
+    "sealed priority not an int": (good_sealed, lambda c: L(c)["pools"]["a"].update(priority="1")),
+    "sealed priority over 9": (good_sealed, lambda c: L(c)["pools"]["a"].update(priority=10)),
+    "sealed priority defaulted": (good_sealed, lambda c: L(c)["defaults"].update(priority=1)),
 }
 
 

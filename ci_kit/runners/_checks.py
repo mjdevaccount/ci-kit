@@ -37,11 +37,14 @@ KEYS = {
     #   reservation, before the allocator drains for it (default 300)
     # drain_next_s: how long a SERVED pool's oldest job waits before the allocator may drain for its
     #   NEXT runner (default: never -- FIRST RUNNER ONLY; alloc.jq DRAIN_NEXT_S)
+    # priority: a one-job-per-boot block's PICK TIER above starved (0..9, default 0): a pool with a
+    #   queued job and a higher priority goes first whatever any rival has waited -- a lane a deploy
+    #   blocks on (2026-12-01: an image job lost six picks to an older backlog and a deploy failed)
     # head_start_s: seconds ADDED to this pool's oldest wait when a one-job-per-boot supervisor picks
     #   which pool's job takes its one VM (default 0 = pure oldest-wait). Bounded: a rival that has
     #   waited head_start_s longer still goes first, so a head start cannot starve a pool forever.
     "pool": {"enabled", "min_idle", "max_runners", "cpus", "memory_mb", "pids", "labels", "peak_mb", "repo",
-             "variable", "young_mb", "starve_s", "drain_next_s", "head_start_s"},
+             "variable", "young_mb", "starve_s", "drain_next_s", "head_start_s", "priority"},
 }
 
 
