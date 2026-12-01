@@ -50,12 +50,16 @@ def protected_contexts(repo: str, branch: str, read: Gh) -> frozenset[str] | Non
     if not isinstance(contexts, list):
         return None
     got = {str(c) for c in contexts}
-    rules = _json(read, f"repos/{repo}/rules/branches/{branch}")
+    # one page of 100: the default 30 could leave a required-checks rule on page 2 (a false "extra")
+    rules = _json(read, f"repos/{repo}/rules/branches/{branch}?per_page=100")
     if not isinstance(rules, list):
         return None  # a ruleset's required check could be missing from the summary: unread, not clean
     for rule in rules:
         if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
-            for c in (rule.get("parameters") or {}).get("required_status_checks") or []:
+            params = rule.get("parameters")
+            if not isinstance(params, dict) or not isinstance(params.get("required_status_checks"), list):
+                return None  # a malformed rule is unread, never a crash past relock=/heal= outputs
+            for c in params["required_status_checks"]:
                 if isinstance(c, dict) and c.get("context"):
                     got.add(str(c["context"]))
     return frozenset(got)

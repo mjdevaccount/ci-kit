@@ -174,7 +174,7 @@ on:
         type: number
         default: 0
       required-checks:
-        description: comma-separated check names the queue reads (your branch protection's required contexts; '' = every check)
+        description: comma-separated check names the queue reads (your branch protection's required contexts; '' = every check). Every pass compares it with the base branch's protection and ends red on drift (ci_kit/queue_drift.py, v1.82.0)
         type: string
         default: ""
       rerun-limit:

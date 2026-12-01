@@ -299,7 +299,9 @@ def test_missing_grant_names_the_permission_behind_a_github_token_refusal() -> N
     assert "`actions: read`" in upd.missing_grant(jobs, refused)
     assert "`checks: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/check-runs"), refused)
     assert "`statuses: read`" in upd.missing_grant(("api", "repos/o/r/commits/abc/status"), refused)
-    assert "lacks a read this call needs" in upd.missing_grant(("api", "repos/o/r/branches/main"), refused)
+    assert "lacks a read this call needs" in upd.missing_grant(("api", "repos/o/r/git/refs/heads/main"), refused)
+    # queue_drift reads the protection summary: a refusal names `contents: read`
+    assert "`contents: read`" in upd.missing_grant(("api", "repos/o/r/branches/main"), refused)
     assert "`actions: read`" in upd.missing_grant(("run", "view", "7", "-R", "o/r", "--log-failed", "--job", "8"), refused)
     assert upd.missing_grant(jobs, "gh: Resource not accessible by personal access token (HTTP 403)") == ""
     assert upd.missing_grant(jobs, "net/http: TLS handshake timeout") == ""

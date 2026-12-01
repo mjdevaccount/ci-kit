@@ -35,7 +35,7 @@ def _reader(contexts: list[str] | None, rules: list | None = None, branch: str =
         if path == f"repos/o/r/branches/{branch}":
             prot = {} if contexts is None else {"required_status_checks": {"contexts": contexts}}
             return _done({"name": branch, "protection": prot})
-        if path == f"repos/o/r/rules/branches/{branch}":
+        if path == f"repos/o/r/rules/branches/{branch}?per_page=100":
             return _done(rules if rules is not None else [])
         raise AssertionError(f"unexpected read {path}")
     read.calls = calls  # type: ignore[attr-defined]
@@ -70,6 +70,13 @@ def test_a_ruleset_required_check_counts_as_protection() -> None:
     line, red = real_check("o/r", tuple(SCRAPER), _reader(SCRAPER, rules))
     assert red and "missing ['review gate']" in line
     assert not real_check("o/r", (*SCRAPER, "review gate"), _reader(SCRAPER, rules))[1]
+
+
+@pytest.mark.parametrize("params", ["x", None, {"required_status_checks": "x"}])
+def test_a_malformed_required_checks_rule_is_unchecked_never_a_crash(params) -> None:
+    rules = [{"type": "required_status_checks", "parameters": params}]
+    line, red = real_check("o/r", tuple(SCRAPER), _reader(SCRAPER, rules))
+    assert not red and "UNCHECKED" in line
 
 
 def test_the_default_branch_is_read_not_assumed() -> None:
