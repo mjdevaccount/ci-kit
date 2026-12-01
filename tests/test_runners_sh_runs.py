@@ -211,3 +211,81 @@ def test_one_unreadable_list_is_rc_1_and_keeps_what_was_read():
 
 def test_every_open_status_is_read():
     assert _sh('echo "${OPEN_STATUSES}"').split() == ["queued", "in_progress", "pending", "waiting", "requested"]
+
+
+# memo_prefetch (2026-12-01): a tick's reads fan out MEMO_PAR at a time. The stub records each call
+# and its start/end (ms); a URL with "bad" in it fails. Pinned: every URL read ONCE (dupes and
+# already-memoized ones skipped), reads overlap when MEMO_PAR > 1 and never when it is 1, a failed
+# read is remembered for the tick (memo_get answers 1 WITHOUT a second request, as the serial
+# memo_get did with its one gh_get), and a good read answers from MEMO with no request at all.
+_PREFETCH = r"""
+SPANS=$(mktemp)
+ms() { date +%s%3N; }
+gh_get() {
+  echo "$1" >> "${CALLS}"
+  local t0; t0=$(ms); sleep 0.4
+  echo "${t0} $(ms)" >> "${SPANS}"
+  [[ "$1" == *bad* ]] && return 1
+  printf '{"url":"%s"}' "$1"
+}
+overlap() { # 1 when any two calls' spans overlapped
+  sort -n "${SPANS}" | awk 'NR > 1 && $1 < end { o = 1 } { if ($2 > end) end = $2 } END { print o + 0 }'
+}
+"""
+
+
+def _prefetch(par: int, body: str) -> list[str]:
+    return _sh(f"MEMO_PAR={par}\n" + _PREFETCH + body).split()
+
+
+def test_memo_prefetch_reads_each_url_once_in_parallel_and_memo_get_answers_from_it():
+    out = _prefetch(4, """
+MEMO[/pre]=held
+memo_prefetch /a /b /a /c /pre /d
+n=$(wc -l < "${CALLS}")
+memo_get /c && echo "c=$(jq -r .url <<<"${MEMO[/c]}")"
+echo "calls ${n} after $(wc -l < "${CALLS}") overlap $(overlap)"
+""")
+    assert out == ["c=/c", "calls", "4", "after", "4", "overlap", "1"]
+
+
+def test_memo_prefetch_remembers_a_failed_read_for_the_tick():
+    out = _prefetch(4, """
+memo_prefetch /ok /bad1
+memo_get /bad1 && echo got || echo failed
+memo_get /ok && echo ok
+echo "calls $(wc -l < "${CALLS}")"
+""")
+    assert out == ["failed", "ok", "calls", "2"]
+
+
+def test_memo_par_1_reads_one_at_a_time():
+    out = _prefetch(1, """
+memo_prefetch /a /b /bad
+memo_get /bad || echo failed
+echo "calls $(wc -l < "${CALLS}") overlap $(overlap)"
+""")
+    assert out == ["failed", "calls", "3", "overlap", "0"]
+
+
+def test_open_run_urls_are_what_open_runs_reads_first():
+    out = _sh("""
+gh_get() { echo "$1" >> "${CALLS}"; echo '{"total_count":0,"workflow_runs":[]}'; }
+open_run_urls r | sort > "${CALLS}.want"
+open_runs r
+sort -u "${CALLS}" | diff - "${CALLS}.want" >/dev/null && echo same || echo differ
+""").split()
+    assert out == ["same"]
+
+
+def test_memo_prefetch_returns_while_the_caller_has_another_child_alive():
+    # the socket supervisor's memory sampler runs the whole tick: a bare `wait` hung on it forever
+    out = _prefetch(4, """
+( while :; do sleep 1; done ) &
+SAMPLER=$!
+start=$(date +%s)
+memo_prefetch /a /b /c /d /e
+echo "returned $(( $(date +%s) - start < 10 ))"
+kill "${SAMPLER}"
+""")
+    assert out == ["returned", "1"]
