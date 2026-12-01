@@ -101,7 +101,10 @@ non-blank line to the nearest `## [...]` heading above it, and reports a line un
 whose tag (`<tag-prefix><version>`, default `v`) exists. `[Unreleased]` passes, and so does the
 release PR's own untagged version.
 
-- **Exit 2, never a blind pass.** A shallow clone, no merge base, or versioned lines in a
-  checkout with no tags at all.
+- **Headings read:** `## [1.2.3]`, `## [v1.2.3]` (already its own tag), and the unbracketed
+  `## 1.2.3` / `## Unreleased`. Link reference definitions (`[1.2.0]: https://...`) belong to no
+  section, so a release PR that updates them passes.
+- **Exit 2, never a blind pass.** A shallow clone, no merge base, versioned lines in a checkout
+  with no tags at all, or a `--path` given explicitly that does not exist.
 - **Deliberate edits to a shipped section** (a typo in released notes) go red. Do them in a PR
   of their own, where review reads them.

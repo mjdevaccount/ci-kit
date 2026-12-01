@@ -37,8 +37,17 @@ from typing import Any
 from ci_kit import discover, site_lint
 
 GATE = "changelog-shipped"
-#: A version heading: `## [1.2.3]`, `## [1.2.3] - 2026-12-01`, `## [2.0.0-rc.1]`.
-HEADING = re.compile(r"^##\s+\[([^\]]+)\]")
+#: A version heading: `## [1.2.3]`, `## [1.2.3] - 2026-12-01`, `## [2.0.0-rc.1]`, `## [v1.2.3]`, and the
+#: unbracketed `## 1.2.3` / `## Unreleased` other generators write. Any other `## ` heading is not a section.
+HEADING = re.compile(r"^##\s+(?:\[([^\]]+)\]|(v?\d+\.\d+\S*|unreleased)(?=\s|$))", re.IGNORECASE)
+#: A link reference definition (`[1.2.0]: https://...`): the release PR rewrites these below the
+#: oldest section, which is not an entry filed under it.
+LINK_REF = re.compile(r"^\[[^\]]+\]:\s")
+
+
+def _section(line: str) -> str | None:
+    m = HEADING.match(line)
+    return None if m is None else (m.group(1) or m.group(2)).strip()
 
 
 @dataclass(frozen=True)
@@ -61,15 +70,21 @@ def added_under(old: str, new: str) -> list[tuple[int, str, str]]:
     a, b = old.splitlines(), new.splitlines()
     section, sections = "", []
     for line in b:
-        m = HEADING.match(line)
-        if m:
-            section = m.group(1).strip()
+        found = _section(line)
+        if found is not None:
+            section = found
         sections.append(section)
     out: list[tuple[int, str, str]] = []
     for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag in ("insert", "replace"):
-            out += [(j + 1, sections[j], b[j]) for j in range(j1, j2) if b[j].strip() and not HEADING.match(b[j])]
+            out += [(j + 1, sections[j], b[j]) for j in range(j1, j2)
+                    if b[j].strip() and _section(b[j]) is None and not LINK_REF.match(b[j])]
     return out
+
+
+def _tag(version: str, prefix: str) -> str:
+    """`## [v1.2.3]` already carries the prefix; `## [1.2.3]` gets it."""
+    return version if prefix and version.startswith(prefix) else f"{prefix}{version}"
 
 
 def findings(old: str, new: str, shipped: Callable[[str], bool]) -> list[Finding]:
@@ -101,6 +116,11 @@ SELFTEST_GOOD = ("# Changelog\n\n## [Unreleased]\n\n### Added\n\n- new thing\n\n
                  "### Added\n\n- shipped thing\n")
 SELFTEST_RELEASE = "# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-12-02\n\n### Added\n\n- new thing\n\n" \
                    "## [1.1.0] - 2026-12-01\n\n### Added\n\n- shipped thing\n"
+SELFTEST_LINKS_OLD = SELFTEST_GOOD + "\n[Unreleased]: u/compare/v1.1.0...HEAD\n[1.1.0]: u/releases/v1.1.0\n"
+SELFTEST_LINKS_RELEASE = SELFTEST_RELEASE + ("\n[Unreleased]: u/compare/v1.2.0...HEAD\n[1.2.0]: u/compare/v1.1.0...v1.2.0\n"
+                                             "[1.1.0]: u/releases/v1.1.0\n")
+SELFTEST_BARE_OLD = "# Changelog\n\n## 1.1.0\n\n- shipped thing\n"
+SELFTEST_BARE_MISFILED = "# Changelog\n\n## 1.1.0\n\n- new thing\n- shipped thing\n"
 
 
 def selftest() -> list[str]:
@@ -113,6 +133,12 @@ def selftest() -> list[str]:
         fails.append("a line added under [Unreleased] fired")
     if findings(SELFTEST_GOOD, SELFTEST_RELEASE, tagged):
         fails.append("a release PR moving [Unreleased] to the untagged 1.2.0 fired")
+    if findings(SELFTEST_LINKS_OLD, SELFTEST_LINKS_RELEASE, tagged):
+        fails.append("a release PR updating the link references below the oldest section fired")
+    if [f.version for f in findings(SELFTEST_BARE_OLD, SELFTEST_BARE_MISFILED, tagged)] != ["1.1.0"]:
+        fails.append("a line added under the unbracketed `## 1.1.0` was not found")
+    if _tag("v1.1.0", "v") != "v1.1.0" or _tag("1.1.0", "v") != "v1.1.0":
+        fails.append("a `v`-prefixed heading is not looked up as its own tag")
     if not findings(SELFTEST_OLD, SELFTEST_MISFILED, lambda _v: True):
         fails.append("blind: nothing fired with every version tagged")
     return fails
@@ -121,21 +147,25 @@ def selftest() -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(prog="ci-changelog-shipped", description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--path", default="CHANGELOG.md", help="the changelog, repo-relative")
+    ap.add_argument("--path", default=None, help="the changelog, repo-relative (default CHANGELOG.md; a path "
+                    "given explicitly must exist)")
     ap.add_argument("--base-ref", default=os.environ.get("CI_KIT_CHANGELOG_BASE_REF") or "origin/main")
     ap.add_argument("--tag-prefix", default="v", help="a version's tag is <prefix><version>")
     ap.add_argument("--root", type=pathlib.Path, default=None)
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
+    path = args.path or "CHANGELOG.md"
     state: dict[str, Any] = {"note": "", "checked": 0}
 
     def scan() -> list[Finding]:
         root = discover.repo_root((args.root or pathlib.Path.cwd()).resolve())
-        new_path = root / args.path
+        new_path = root / path
         if not new_path.exists():
-            state["note"] = f" -- no {args.path} in the working tree"
+            if args.path is not None:
+                _blind(f"--path {path} does not exist in the working tree: a wrong path would pass forever")
+            state["note"] = f" -- no {path} in the working tree"
             return []
-        old = _base_text(root, args.path, args.base_ref)
+        old = _base_text(root, path, args.base_ref)
         new = new_path.read_text(encoding="utf-8")
         tags = set(_git(root, "tag", "-l", f"{args.tag_prefix}*").stdout.split())
         versioned = [x for x in added_under(old, new) if x[1] and x[1].lower() != "unreleased"]
@@ -143,12 +173,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             _blind(f"lines were added under a version, but the checkout holds no `{args.tag_prefix}*` tag; "
                    "fetch tags (actions/checkout fetch-depth: 0)")
         state["checked"] = len(added_under(old, new))
-        return findings(old, new, lambda v: f"{args.tag_prefix}{v}" in tags)
+        return findings(old, new, lambda v: _tag(v, args.tag_prefix) in tags)
 
     return site_lint.check(
         ["--selftest"] if args.selftest else [], gate=GATE, scan=scan, selftest=selftest,
-        header=lambda n: f"{GATE}: {n} line(s) added under a version that is already tagged in {args.path}:",
-        describe=lambda f: f"{args.path}:{f.line} [{f.version}] {f.text.strip()[:100]}",
+        header=lambda n: f"{GATE}: {n} line(s) added under a version that is already tagged in {path}:",
+        describe=lambda f: f"{path}:{f.line} [{f.version}] {f.text.strip()[:100]}",
         advice=["a release already shipped this section; these lines were never part of it (often a clean",
                 "merge of main after a release renamed [Unreleased]). Move them under ## [Unreleased]."],
         ok=lambda: f"{GATE}: OK -- {state['checked']} added line(s), none under a tagged version{state['note']}")

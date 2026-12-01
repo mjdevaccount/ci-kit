@@ -61,3 +61,28 @@ def test_no_changelog_is_clean(new_repo) -> None:
 
 def test_the_selftest_passes() -> None:
     assert cs.selftest() == []
+
+
+def test_a_release_pr_updating_link_references_passes(new_repo) -> None:
+    r = _run(_pr(new_repo, cs.SELFTEST_LINKS_OLD, cs.SELFTEST_LINKS_RELEASE))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_v_prefixed_heading_is_its_own_tag(new_repo) -> None:
+    old = cs.SELFTEST_OLD.replace("[1.1.0]", "[v1.1.0]")
+    new = cs.SELFTEST_MISFILED.replace("[1.1.0]", "[v1.1.0]")
+    r = _run(_pr(new_repo, old, new))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "[v1.1.0] - new thing" in r.stdout
+
+
+def test_an_unbracketed_version_heading_fires(new_repo) -> None:
+    r = _run(_pr(new_repo, cs.SELFTEST_BARE_OLD, cs.SELFTEST_BARE_MISFILED))
+    assert r.returncode == 1, r.stdout + r.stderr
+
+
+def test_an_explicit_path_that_does_not_exist_is_blind(new_repo) -> None:
+    r = _pr(new_repo, cs.SELFTEST_OLD, cs.SELFTEST_GOOD)
+    res = run_tool("changelog_shipped", r, "--base-ref", "main", "--path", "docs/CHANGELOG.md")
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "DID NOT FINISH LOOKING" in res.stderr
