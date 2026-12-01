@@ -23,36 +23,24 @@ import shutil
 import subprocess
 import tempfile
 
-import pytest
-from _supervisor_sh import sh_function
+from _supervisor_sh import bash_path, sh_function
 
 from ci_kit.runners.scripts import SH_DIR
 
 SUP = (SH_DIR / "supervisor.sh").read_text(encoding="utf-8")
 
 
-def _bash() -> str:
-    bash = shutil.which("bash")  # resolved: a bare "bash" on Windows is System32's WSL launcher
-    if bash is None:
-        if os.environ.get("CI"):
-            pytest.fail("bash must be on PATH: the supervisor's rules cannot be run")
-        pytest.skip("bash not on PATH (workstation)")
-    return bash
-
-
 def _run(body: str) -> subprocess.CompletedProcess:
     run_dir = tempfile.mkdtemp()
     fns = "\n".join(sh_function(n, SUP) for n in ("emit", "maint_bg", "maint_join"))
     script = (
-        "set -uo pipefail\n"
-        f"RUN='{run_dir.replace(os.sep, '/')}'\nMP=kit_\nmetrics=()\n"
-        "MAINT_PIDS=()\nMAINT_NAMES=()\n" + fns + "\n" + body
+        f"set -uo pipefail\nRUN='{run_dir.replace(os.sep, '/')}'\nMP=kit_\nmetrics=()\nMAINT_PIDS=()\nMAINT_NAMES=()\n" + fns + "\n" + body
     )
     fd, path = tempfile.mkstemp(suffix=".sh")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(script)
-        return subprocess.run([_bash(), path], capture_output=True, text=True, check=False, timeout=60)
+        return subprocess.run([bash_path(), path], capture_output=True, text=True, check=False, timeout=60)
     finally:
         os.unlink(path)
         shutil.rmtree(run_dir, ignore_errors=True)
