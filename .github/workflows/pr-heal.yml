@@ -227,7 +227,7 @@ jobs:
         run: >-
           python3 -m ci_kit.pr_ladder plan --repo "$GITHUB_REPOSITORY" --pr "$PR" --head "$HEAD"
           --claude "$CLAUDE" --runs "$RUNS" --checks "$CHECKS" --context-out "$RUNNER_TEMP/context.md"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.plan.outputs.go == 'true'
         with:
           name: heal-context-${{ inputs.pr }}
@@ -259,19 +259,19 @@ jobs:
           MODE: ${{ inputs.mode }}
           BASE: ${{ needs.plan.outputs.base }}
         run: python3 -m ci_kit.pr_regen prepare --mode "$MODE" --base "$BASE" --state-file "$RUNNER_TEMP/regen.json"
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         if: steps.prepare.outputs.state == 'regen'
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.12"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.prepare.outputs.state == 'regen' && steps.prepare.outputs.node == 'true'
         with:
           node-version: 26
           package-manager-cache: false
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         if: steps.prepare.outputs.state == 'regen' && (steps.prepare.outputs.dotnet == 'true' || inputs.dotnet-version != '')
         with:
           dotnet-version: ${{ inputs.dotnet-version || '10.0.x' }}
@@ -293,7 +293,7 @@ jobs:
           PYTHONPATH: ${{ steps.kit.outputs.dir }}
           FAILED: ${{ steps.run.outcome == 'failure' && (steps.run.outputs.failed || 'a generator or the install') || '' }}
         run: python3 -m ci_kit.pr_regen collect --state-file "$RUNNER_TEMP/regen.json" --out "$RUNNER_TEMP/heal" --failed "$FAILED"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.collect.outputs.state == 'regen' || steps.collect.outputs.state == 'merge'
         with:
           name: heal-regen-${{ inputs.pr }}
@@ -359,7 +359,7 @@ jobs:
         id: kit
         uses: mjdevaccount/ci-kit/.github/actions/heal-kit@v1
         with: {checkout: "${{ inputs.head }}", ref: "${{ needs.plan.outputs.kit-sha }}", base: "${{ needs.plan.outputs.base }}"}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: heal-context-${{ inputs.pr }}
           path: ${{ runner.temp }}/context
@@ -369,19 +369,19 @@ jobs:
           MODE: ${{ inputs.mode }}
           BASE: ${{ needs.plan.outputs.base }}
         run: python3 -m ci_kit.pr_fix prepare --mode "$MODE" --base "$BASE" --state-file "$RUNNER_TEMP/fix.json"
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.12"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
           enable-cache: true
       # node: the CLI below (the sealed image has none) and an npm project
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           package-manager-cache: false
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         if: inputs.dotnet-version != ''
         with:
           dotnet-version: ${{ inputs.dotnet-version }}
@@ -431,7 +431,7 @@ jobs:
         run: >-
           python3 -m ci_kit.pr_fix run --state-file "$RUNNER_TEMP/fix.json" --out "$RUNNER_TEMP/heal"
           --model "$MODEL" --context "$RUNNER_TEMP/context/context.md" --max-lines "$MAX_LINES"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.fix.outputs.state == 'fixed'
         with:
           name: heal-fix-${{ inputs.pr }}
@@ -461,7 +461,7 @@ jobs:
         id: kit
         uses: mjdevaccount/ci-kit/.github/actions/heal-kit@v1
         with: {checkout: "${{ needs.plan.outputs.ref }}", ref: "${{ needs.plan.outputs.kit-sha }}", base: "${{ needs.plan.outputs.base }}"}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.fix.outputs.state == 'fixed' && format('heal-fix-{0}', inputs.pr) || format('heal-regen-{0}', inputs.pr) }}
           path: ${{ runner.temp }}/heal
