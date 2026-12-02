@@ -270,7 +270,7 @@ jobs:
       # 'true' only once a carried PASS was commented AND its record uploaded here: `verdict` is skipped
       finished: ${{ steps.finish.outputs.done == 'true' && steps.upload.outcome == 'success' && 'true' || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -334,7 +334,7 @@ jobs:
           { echo 'guard:'; printf '%s\n' "$GUARD_PATHS" | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*/  /'; } \
             > "$RUNNER_TEMP/review-gate-filters.yml"
           cat "$RUNNER_TEMP/review-gate-filters.yml"
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: tier
         if: steps.train.outputs.is_train != 'true'
         with:
@@ -538,7 +538,7 @@ jobs:
         continue-on-error: true
         # a hung upload must not eat the job's timeout: past 1 min it fails, `finished` stays empty
         timeout-minutes: 1
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: review-verdict-${{ github.event.pull_request.number }}
           path: ${{ runner.temp }}/verdict.json
@@ -607,18 +607,18 @@ jobs:
             --attempt "$GITHUB_RUN_ATTEMPT" \
             || printf 'defer=false\nwhy=admission crashed; reviewing\n' >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.admit.outputs.defer != 'true'
         with:
           fetch-depth: 0
 
       # the reviewer's first move is proving a guard's red path, which needs the real toolchain
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         if: steps.admit.outputs.defer != 'true'
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.10"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.12"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
           enable-cache: true
       # node for the caller's `install` and the CLI below: the hosted image ships it, the SEALED
@@ -626,7 +626,7 @@ jobs:
       # sealed run). Gated as Install, so a caller's `install: npm ci` finds node too. A failed
       # setup-node must still reach Review (as a failed install does), which names the BLIND's
       # cause. No package-manager cache: the caller's lockfile is not this CLI's.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.admit.outputs.defer != 'true'
         continue-on-error: true
         with:
@@ -923,7 +923,7 @@ jobs:
         continue-on-error: true
         # a hung upload must not eat the 5-min job: `review deferred` and the verdict below still run
         timeout-minutes: 1
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: review-verdict-${{ github.event.pull_request.number }}
           path: ${{ runner.temp }}/verdict.json

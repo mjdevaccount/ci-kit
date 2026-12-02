@@ -35,7 +35,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # the gate first, and it must leave a RECEIPT: an exit 0 that never scanned (-h, a mode flag
       # in args) writes none
       - name: no stale receipt

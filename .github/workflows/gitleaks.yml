@@ -77,7 +77,7 @@ jobs:
             action) echo "mode=range" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::gitleaks mode '$MODE' is not tree|history|range: NOTHING WAS SCANNED"; exit 2 ;;
           esac
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # full history for history/range: a leak buried two commits deep must still fail
           fetch-depth: ${{ steps.mode.outputs.mode == 'tree' && 1 || 0 }}

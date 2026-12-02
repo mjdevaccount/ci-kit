@@ -34,7 +34,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # the gate first: a selftest-only run would be green while never looking at the tree
       - name: no invisible / bidi / control character in any tracked text file
         uses: mjdevaccount/ci-kit@v1

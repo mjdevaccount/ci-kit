@@ -44,7 +44,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: echo "::notice title=dependency-review::event $EVENT has no base..head; nothing to review"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         with:
           persist-credentials: false
