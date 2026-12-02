@@ -63,9 +63,11 @@ CALLER_READS: dict[str, dict[str, str]] = {
     "review-gate.yml": {"contents": _R, "pull-requests": _W, "actions": _R},
     "version-tag.yml": {"contents": _W, "actions": _W},
     "major-tag.yml": {"contents": _W},
+    "scorecard.yml": {"contents": _R, "actions": _R, "security-events": _W},
     **{f"{n}.yml": {"contents": _R} for n in ("relock", "doc-refs", "gitleaks", "dup-code", "secret-argv",
                                                "hidden-unicode", "declared-literal", "ci-green", "app-audit",
-                                               "consumer-words", "changelog-shipped")},
+                                               "consumer-words", "changelog-shipped", "repo-settings",
+                                               "dependency-review")},
 }
 # owner case-folded (GitHub resolves it either way); `./` is ci-kit calling its own reusable
 _KIT_USES = re.compile(r"^(?:(?i:mjdevaccount)/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")

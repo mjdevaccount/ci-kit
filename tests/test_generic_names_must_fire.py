@@ -114,7 +114,7 @@ RUNNER_INPUTS = {"ci-green.yml": ["secure-runner"], "merge-train.yml": ["secure-
                  "pr-autoupdate.yml": ["secure-runner"], "relock.yml": ["secure-runner"],
                  "pr-heal.yml": ["secure-runner", "sealed-runner"],
                  "review-gate.yml": ["secure-runner", "sealed-runner"],
-                 "app-audit.yml": ["secure-runner"]}
+                 "app-audit.yml": ["secure-runner"], "repo-settings.yml": ["secure-runner"]}
 
 
 def _call_inputs(wf: dict) -> dict:
