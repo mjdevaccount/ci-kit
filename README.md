@@ -234,6 +234,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-app-audit` | each declared GitHub App's permissions, events and installations match live (`apps` extra) | [github-apps](docs/github-apps.md) |
 | `ci-pr-token-check` | the pr-token record lines in a log or annotation dump parse and are clean | [github-apps](docs/github-apps.md#reading-the-pr-token-record) |
 | `ci-repo-settings-audit` | every repository of an account is declared and its security settings (secret scanning, Dependabot alerts, CodeQL, immutable releases, ...) match live (`apps` extra) | [repo-settings](docs/repo-settings.md) |
+| `ci-attest-verify` | a uv.lock's git pins are releases their producer ATTESTED (SLSA provenance, `gh attestation verify`) from the very commit the lock installs | [attest-verify.md](docs/attest-verify.md) |
 
 </details>
 

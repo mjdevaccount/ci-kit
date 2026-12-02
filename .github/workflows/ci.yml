@@ -247,6 +247,11 @@ jobs:
         with:
           tool: ci-repo-settings-audit
           args: --selftest
+      - name: attest-verify selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-attest-verify
+          args: --selftest
       - name: write a sample pr-token record
         shell: bash
         run: |
