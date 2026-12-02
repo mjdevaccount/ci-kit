@@ -197,6 +197,12 @@ def parse_manifest(data: object) -> list[AppSpec]:
 
 
 def load_manifest(path: pathlib.Path) -> list[AppSpec]:
+    return parse_manifest(read_manifest_doc(path))
+
+
+def read_manifest_doc(path: pathlib.Path) -> object:
+    """A YAML or JSON manifest file -> its document. Unreadable = Blind, unparseable = Invalid.
+    Shared by every manifest-driven audit here (ci-app-audit, ci-repo-settings-audit)."""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -211,7 +217,7 @@ def load_manifest(path: pathlib.Path) -> list[AppSpec]:
         raise Blind("reading a YAML manifest needs PyYAML (install ci-kit[apps])") from e
     except Exception as e:  # noqa: BLE001 -- JSONDecodeError, yaml.YAMLError: the file is not a manifest
         raise Invalid(f"manifest {path}: {type(e).__name__}: {e}") from e
-    return parse_manifest(data)
+    return data
 
 
 # ── the live read ────────────────────────────────────────────────────────────────────────────────

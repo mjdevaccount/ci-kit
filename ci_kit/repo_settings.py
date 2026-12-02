@@ -57,7 +57,6 @@ comparison and the exit contract are this module, on github_apps' transport.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import pathlib
 import sys
@@ -143,21 +142,7 @@ def parse_manifest(data: object) -> Manifest:
 
 
 def load_manifest(path: pathlib.Path) -> Manifest:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        raise Blind(f"manifest {path}: {type(e).__name__}: {e}") from e
-    try:
-        if path.suffix.lower() == ".json":
-            data = json.loads(text)
-        else:
-            import yaml  # the `apps` extra
-            data = yaml.safe_load(text)
-    except ImportError as e:
-        raise Blind("reading a YAML manifest needs PyYAML (install ci-kit[apps])") from e
-    except Exception as e:  # noqa: BLE001 -- JSONDecodeError, yaml.YAMLError: the file is not a manifest
-        raise Invalid(f"manifest {path}: {type(e).__name__}: {e}") from e
-    return parse_manifest(data)
+    return parse_manifest(ga.read_manifest_doc(path))
 
 
 # ── the live read ────────────────────────────────────────────────────────────────────────────────
