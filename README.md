@@ -38,7 +38,7 @@ an argument you pass.
 | **[Library](docs/library.md)** | The parsers, discovery, site-lint and ratchet primitives the gates are built on, for writing your own gate with the same exit contract. |
 
 Also included: a shared **[Renovate preset](renovate/default.json5)** (one line in a consumer's
-`renovate.json`), and **[19 reusable workflows](docs/reusable-workflows.md)**, each documented
+`renovate.json`), and **[21 reusable workflows](docs/reusable-workflows.md)**, each documented
 with every input and a caller stanza.
 
 ## Quickstart
@@ -157,7 +157,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
-<summary><b>Structure and contracts</b> (9)</summary>
+<summary><b>Structure and contracts</b> (10)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
@@ -166,6 +166,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-gate-lint` | a job that can skip funnels into one always-run aggregate; `--callers`: a reusable's caller grants the permissions it declares (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-setup-uv` | every `astral-sh/setup-uv` step installs one exact, Renovate-annotated uv from GitHub Releases, never `latest` (`workflow` extra) | [gates/structure](docs/gates/structure.md#ci-setup-uv) |
 | `ci-api-diff` | a committed OpenAPI contract may grow, never break (oasdiff) | [gates/structure](docs/gates/structure.md) |
+| `ci-mcp-contract` | an MCP server's `tools/list` equals its committed snapshot, and every tool is described and annotated (pinned MCP Inspector CLI) | [gates/structure](docs/gates/structure.md#ci-mcp-contract) |
 | `ci-image-pr-filter` | every Dockerfile COPY is listed in the image PR build's paths-filter (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-migration-open-prs` | a migration number is not already taken on the base or by an older open PR | [gates/structure](docs/gates/structure.md) |
 | `ci-stage-imports` | every import an image stage's entrypoints can reach, function scope included, is installed in that stage (`lock` extra; `--installed` is stdlib-only) | [gates/structure](docs/gates/structure.md#ci-stage-imports) |

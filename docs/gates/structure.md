@@ -10,6 +10,7 @@ small CLI, with the same 0/1/2 contract and a `--selftest`.
 | `ci-gate-lint` | `ci_kit/ci_gate.py` | a workflow whose skippable jobs do not funnel into one always-running aggregate; a reusable caller whose `permissions:` lack a read it needs |
 | `ci-setup-uv` | `ci_kit/setup_uv.py` | a setup-uv step that resolves `latest`, has no Renovate annotation, uses the mirror, or disagrees with another step's uv |
 | `ci-api-diff` | `ci_kit/api_diff.py` | a breaking change to a committed OpenAPI contract (oasdiff) |
+| `ci-mcp-contract` | `ci_kit/mcp_contract.py` | an MCP server whose `tools/list` differs from its committed snapshot, or a tool with no description or annotations (pinned Inspector CLI) |
 | `ci-image-pr-filter` | `ci_kit/image_pr_filter.py` | a Dockerfile COPY that the PR build's paths-filter does not list |
 | `ci-migration-open-prs` | `ci_kit/migration_open_prs.py` | a migration number already taken on the base or by an older open PR |
 | `ci-stage-imports` | `ci_kit/stage_imports.py` | an import a stage's entrypoints can reach that the stage does not install |
@@ -87,6 +88,46 @@ dropped, a request parameter made required) is **exit 1**.
 - `--base A --revision B` compares two files.
 - Library: `changes()` (classified) and `structural()` (what moved, by operation and component,
   including description-only edits the changelog does not classify).
+
+## `ci-mcp-contract`
+
+An MCP server's `tools/list` is a **contract**: every client config, agent definition and hook that
+names a tool is written against it, and a rename silently disarms whatever named the old tool. The
+gate starts the server, asks for its tools through the
+[MCP Inspector CLI](https://github.com/modelcontextprotocol/inspector) (`--cli --method
+tools/list`; stdio, HTTP or SSE, every page), and holds the answer to a snapshot committed next to
+the code.
+
+- `--check SNAPSHOT -- <server command | URL>`: any difference in the served tools (name,
+  description, input/output schema, annotations, `_meta`) is **exit 1**, reported as the names
+  added and removed (a rename is one of each) above a unified diff. Only the snapshot's `tools` is
+  compared, sorted by name: serving order, the server's version and the negotiated protocol are
+  not the contract, so an SDK bump alone stays green.
+- `--write SNAPSHOT -- ...` regenerates it; an intended change commits the new snapshot in the same
+  PR, where a reviewer reads the contract move as a diff.
+- Every tool needs a non-empty description and MCP annotations: `readOnlyHint` always,
+  `destructiveHint` on every tool that is not read-only. A tool served twice, or none at all, is a
+  finding.
+- `--forbid-file F`: one Python regex per line that no tool name may match, read in snake_case
+  (`placeOrder` is `place_order`), for a server that must never expose a class of verb.
+- `--env NAME[=VALUE]`: the Inspector starts a stdio server with a minimal environment (PATH, HOME
+  and a few more), not the caller's, so each variable the server needs is passed explicitly; `NAME`
+  alone inherits this process's value, `$VAR` in a VALUE is expanded (unset: exit 2; `$$` is a literal `$`). `--cwd`, `--timeout S`
+  (default 120, cold imports count). `--served FILE` reads a saved list instead of starting a
+  server.
+- **The Inspector is pinned by lockfile**: `ci_kit/npm/mcp-inspector/package-lock.json` holds it
+  and every transitive package by integrity hash; `npm ci --ignore-scripts` installs that tree once
+  into `$CI_KIT_CACHE_DIR` (default `~/.cache/ci-kit`). It needs Node.js on PATH (`engines`:
+  `^22.23.4 || ^24.22.1 || >=26.12.1`). `$CI_KIT_MCP_INSPECTOR` names a launcher to use instead.
+- **The Inspector must be transparent**: measured on 2.17.0, it returns every field the MCP spec
+  defines for a tool unchanged and drops only keys the spec does not define. The selftest serves a
+  tool carrying every spec field through the real Inspector and requires it back byte-equal, so a
+  version bump that starts rewriting tools is red in the kit's CI before any caller's snapshot is.
+- Exit 2: no server, the server never answered (its stderr tail is printed), Node.js or the
+  Inspector unavailable, a missing or non-JSON snapshot, an empty or broken forbid file. The
+  selftest without Node.js is 2 as well: half a proof is not a pass.
+- Not checked (the Inspector's client reads past it): a non-JSON line a stdio server prints on
+  stdout. A server that prints a banner there still lists its tools here.
 
 ## `ci-image-pr-filter`
 
