@@ -66,7 +66,7 @@ CALLER_READS: dict[str, dict[str, str]] = {
     "scorecard.yml": {"contents": _R, "actions": _R, "security-events": _W},
     **{f"{n}.yml": {"contents": _R} for n in ("relock", "doc-refs", "gitleaks", "dup-code", "secret-argv",
                                                "hidden-unicode", "declared-literal", "ci-green", "app-audit",
-                                               "consumer-words", "changelog-shipped", "repo-settings",
+                                               "consumer-words", "changelog-shipped", "repo-settings", "mcp-contract",
                                                "dependency-review")},
 }
 # owner case-folded (GitHub resolves it either way); `./` is ci-kit calling its own reusable
