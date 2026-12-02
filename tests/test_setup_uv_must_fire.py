@@ -78,6 +78,26 @@ def test_an_alias_of_an_unpinned_anchor_still_fires(new_repo) -> None:
     assert r.returncode == 1 and r.stdout.count("unpinned --") == 2, r.stdout
 
 
+DIGEST = "astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1"
+
+
+def test_a_digest_pin_with_its_version_comment_passes(new_repo) -> None:
+    """Scorecard's PinnedDependencies wants a SHA, and helpers:pinGitHubActionDigests writes
+    `@<sha> # vX.Y.Z` (ci-kit#233). The gate reads the `with:` block, never the ref, so the
+    digest form is clean -- and still counted as a written step."""
+    wf = _wf(GOOD_W, GOOD_W).replace("astral-sh/setup-uv@v10.4.0", DIGEST)
+    r = _gate(new_repo, {".github/workflows/ci.yml": wf})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "2 setup-uv step(s) in 1 file(s)" in r.stdout, r.stdout
+
+
+def test_a_digest_pinned_step_without_its_annotation_still_fires(new_repo) -> None:
+    bare = GOOD_W.replace(f"          {ANNOTATION}" + chr(10), "")
+    wf = _wf(GOOD_W, bare).replace("astral-sh/setup-uv@v10.4.0", DIGEST)
+    r = _gate(new_repo, {".github/workflows/ci.yml": wf})
+    assert r.returncode == 1 and "unannotated -- 2 setup-uv step(s) written, 1" in r.stdout, r.stdout
+
+
 def test_two_versions_are_a_split(new_repo) -> None:
     r = _gate(new_repo, {".github/workflows/a.yml": _wf(GOOD_W),
                          ".github/workflows/b.yml": _wf(GOOD_W.replace("0.13.10", "0.13.9"))})

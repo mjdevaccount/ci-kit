@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 from test_renovate_first_party_rules import KIT_WINDOW
-from test_renovate_floating_digest import _resolve
+from test_renovate_floating_digest import _preset, _resolve
 
 WF = ".github/workflows/ci.yml"
 
@@ -119,3 +119,42 @@ def test_grouping_keeps_its_exclusions() -> None:
                          ".github/workflows/review-gate.yml")).get("groupName") != "github actions"
     assert _resolve(_pin("mjdevaccount/work-timeline", "minor", WF,
                          "github-tags")).get("groupName") != "github actions"
+
+
+ACTION_FILES = ["action.yml", "action.yaml", ".github/actions/setup/action.yml"]
+
+
+@pytest.mark.parametrize("package_file", ACTION_FILES)
+@pytest.mark.parametrize("update_type", ["minor", "patch"])
+def test_a_composite_action_tool_pin_moves_with_the_workflows(package_file: str, update_type: str) -> None:
+    """ci-kit#233 (2026-12-02): the github actions branch moved the workflows' uv 0.13.10 -> 0.13.12
+    and left action.yml's -- that pin was neither grouped nor in the no-age-wait lane -- so
+    ci-setup-uv saw two uv versions (`split`) and the PR went red. A composite action's pin now
+    resolves exactly like the workflow pin it must equal."""
+    wf = _resolve(_pin("astral-sh/uv", update_type, WF, "github-releases"))
+    act = _resolve(_pin("astral-sh/uv", update_type, package_file, "github-releases"))
+    assert act["groupName"] == wf["groupName"] == "github actions"
+    for k in ("minimumReleaseAge", "automerge", "schedule"):
+        assert act.get(k) == wf.get(k), k
+
+
+@pytest.mark.parametrize("package_file", ["tools/myaction.yml", "action.yml.bak", "docs/action.yml.md"])
+def test_a_file_only_named_like_an_action_keeps_the_default(package_file: str) -> None:
+    """Near misses of the action.yml regex: not CI tooling, so no fast lane and no group."""
+    cfg = _resolve(_pin("some/tool", "minor", package_file, "github-releases"))
+    assert cfg["minimumReleaseAge"] == "3 days"
+    assert cfg.get("groupName") != "github actions"
+
+
+def test_the_action_file_rule_is_the_annotation_managers_own_pattern() -> None:
+    """The grouping and fast-lane rules name action.yml exactly as the manager that READS the pin
+    does; two spellings would let one widen while the other stays behind."""
+    preset = _preset()
+    manager = next(m for m in preset["customManagers"]
+                   if m.get("description", "").startswith("third-party version pinned under a"))
+    action_pat = next(p for p in manager["managerFilePatterns"] if "action" in p)
+    rules = [r for r in preset["packageRules"]
+             if r.get("matchManagers") == ["custom.regex"] and ".github/workflows/**" in r.get("matchFileNames", [])]
+    assert len(rules) == 2, [r.get("description") for r in rules]
+    for r in rules:
+        assert action_pat in r["matchFileNames"], r["description"]
