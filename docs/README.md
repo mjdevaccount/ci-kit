@@ -27,6 +27,7 @@ gate must prove it can fire, and the dependency policy. Everything else is a ref
 | [runners.md](runners.md) | `ci-runners`: self-hosted runner capacity (the `runners` extra) |
 | [github-apps.md](github-apps.md) | `ci-app-audit`: GitHub Apps declared and held to live (the `apps` extra); reading the pr-token record (`ci-pr-token-check`) |
 | [repo-settings.md](repo-settings.md) | `ci-repo-settings-audit`: an account's repository security settings declared and held to live (the `apps` extra) |
+| [attest-verify.md](attest-verify.md) | `ci-attest-verify`: a consumer's git-pinned releases verified against their build provenance (the locked commit, the release workflow) |
 
 ## Using and changing the kit
 

@@ -247,6 +247,11 @@ jobs:
         with:
           tool: ci-repo-settings-audit
           args: --selftest
+      - name: attest-verify selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-attest-verify
+          args: --selftest
       - name: write a sample pr-token record
         shell: bash
         run: |
@@ -436,6 +441,14 @@ jobs:
           # renovate: datasource=npm depName=renovate
           RENOVATE_VERSION: 45.6.6
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict --no-global renovate/default.json5 renovate.json
+
+  # ci-kit's own dependency-review reusable, called the way the public consumers call it: a PR
+  # adding a dependency with a known moderate+ advisory is red. Reports as "dependency-review /
+  # review", a required context in branch protection (as gitleaks' is).
+  dependency-review:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-review.yml
 
   gitleaks:
     name: gitleaks (secret scan)
