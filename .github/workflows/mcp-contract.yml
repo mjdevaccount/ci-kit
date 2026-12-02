@@ -1,0 +1,130 @@
+# mcp-contract -- an MCP server's tools/list equals the snapshot committed next to it, and every
+# tool is described and annotated (ci-mcp-contract, asked through the pinned MCP Inspector CLI).
+#
+#   jobs:
+#     mcp-contract:
+#       uses: mjdevaccount/ci-kit/.github/workflows/mcp-contract.yml@v1
+#       with:
+#         install: uv sync --frozen
+#         server: uv run --no-sync my-mcp-server
+#         snapshot: ci/mcp-tools.snapshot.json
+#         env: |
+#           MY_SERVER_DB=$RUNNER_TEMP/scratch.db
+#         forbid-file: ci/mcp-forbidden-tool-names.txt   # optional
+#
+# Reports as "<caller job> / contract". Regenerate the snapshot when a change is intended, and
+# commit it in the same change, where a reviewer reads the contract move as a diff (Node.js on
+# PATH; the gate installs its own pinned Inspector):
+#
+#   uvx --from git+https://github.com/mjdevaccount/ci-kit@vX.Y.Z ci-mcp-contract \
+#     --write ci/mcp-tools.snapshot.json -- uv run --no-sync my-mcp-server
+#
+# The server does NOT inherit the job's environment (the Inspector starts it with PATH, HOME and
+# a few more): every variable it needs goes in `env`, one NAME or NAME=VALUE per line, `$VAR`
+# expanded by the gate. Values and the server command are word-split: no spaces inside one.
+name: mcp-contract
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which).
+        type: string
+        default: ""
+      server:
+        description: the server command after checkout + install, or its URL (http/sse); required
+        type: string
+        required: true
+      snapshot:
+        description: the committed tools/list snapshot, repo-relative; required
+        type: string
+        required: true
+      install:
+        description: >-
+          bash run after checkout, before the server starts (e.g. `uv sync --frozen`, `npm ci`,
+          `dotnet build -c Release`); uv and Node.js are already on PATH. '' = nothing to install.
+        type: string
+        default: ""
+      python-version:
+        description: the Python uv installs and pins for `install` (UV_PYTHON); '' = uv's own choice
+        type: string
+        default: ""
+      env:
+        description: one NAME (inherit) or NAME=VALUE per line, handed to the server; `$VAR` expanded
+        type: string
+        default: ""
+      forbid-file:
+        description: regexes (one per line) no tool name may match; '' = none
+        type: string
+        default: ""
+      timeout:
+        description: seconds the server has to answer tools/list (cold imports count)
+        type: number
+        default: 120
+      timeout-minutes:
+        description: the job's ceiling
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: contract
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # the Inspector CLI needs Node.js ^22.23.4 / ^24.22.1 / >=26.12.1 (its package `engines`)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          download-from-astral-mirror: false
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.12"   # exact: a tool-cache hit = no network (action.yml)
+          python-version: ${{ inputs.python-version }}
+      - name: install
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: |
+          set -euo pipefail
+          eval "$INSTALL"
+      # the checker proves it can fail -- planted rename, missing annotation, dead server -- through
+      # the same pinned Inspector, before its pass on the caller's server is trusted
+      - name: ci-mcp-contract selftest
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-mcp-contract
+          args: --selftest
+      - name: compose the gate's arguments
+        id: args
+        env:
+          SERVER: ${{ inputs.server }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          ENV_LINES: ${{ inputs.env }}
+          FORBID: ${{ inputs.forbid-file }}
+          TIMEOUT: ${{ inputs.timeout }}
+        run: |
+          set -euo pipefail
+          args="--check $SNAPSHOT --timeout $TIMEOUT"
+          if [ -n "$FORBID" ]; then args="$args --forbid-file $FORBID"; fi
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+            [ -z "$line" ] && continue
+            case "$line" in
+              *[[:space:]]*) echo "::error::env line '${line%%=*}=...' holds whitespace; the gate's args are word-split"; exit 2 ;;
+            esac
+            args="$args --env $line"
+          done <<< "$ENV_LINES"
+          printf 'args=%s -- %s\n' "$args" "$SERVER" >> "$GITHUB_OUTPUT"
+      - name: tools/list matches the committed snapshot, every tool annotated
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-mcp-contract
+          args: ${{ steps.args.outputs.args }}

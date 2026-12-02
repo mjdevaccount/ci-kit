@@ -22,6 +22,7 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | [`hidden-unicode.yml`](#hidden-unicodeyml) | `ci-hidden-unicode` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`declared-literal.yml`](#declared-literalyml) | `ci-declared-literal` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`consumer-words.yml`](#consumer-wordsyml) | `ci-consumer-words` + its selftest | [gates/secrets.md](gates/secrets.md) |
+| [`mcp-contract.yml`](#mcp-contractyml) | `ci-mcp-contract` + its selftest: an MCP server's `tools/list` against its snapshot | [gates/structure.md](gates/structure.md#ci-mcp-contract) |
 | [`gitleaks.yml`](#gitleaksyml) | `ci-gitleaks` secret scan | [gates/secrets.md](gates/secrets.md) |
 | [`version-tag.yml`](#version-tagyml) | `ci-version-tag` | [versioning.md](versioning.md) |
 | [`major-tag.yml`](#major-tagyml) | moves the floating `vX` tag | [versioning.md](versioning.md) |
@@ -180,6 +181,42 @@ jobs:
 |---|---|---|---|
 | `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
 | `args` | string | **required** | the caller's policy, normally `@<path to args file>`; plain flags, no quotes |
+
+## mcp-contract.yml
+
+An MCP server's `tools/list` equals the snapshot committed next to it, and every tool is described
+and annotated ([gates/structure.md](gates/structure.md#ci-mcp-contract)). The job checks out,
+sets up Node.js and uv, runs `install`, runs the gate's selftest, then the gate on `server`.
+Reports as `<caller job> / contract`.
+
+```yaml
+jobs:
+  mcp-contract:
+    uses: mjdevaccount/ci-kit/.github/workflows/mcp-contract.yml@v1
+    with:
+      install: uv sync --frozen
+      server: uv run --no-sync my-mcp-server
+      snapshot: ci/mcp-tools.snapshot.json
+      env: |
+        MY_SERVER_DB=$RUNNER_TEMP/scratch.db
+      forbid-file: ci/mcp-forbidden-tool-names.txt
+```
+
+The server does **not** inherit the job's environment: name every variable it needs in `env`.
+`server` and each `env` line are word-split (no spaces inside one); a `$VAR` in an `env` value is
+expanded by the gate.
+
+| input | type | default | what |
+|---|---|---|---|
+| `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
+| `server` | string | **required** | the server command after checkout + install, or its URL (http/sse) |
+| `snapshot` | string | **required** | the committed tools/list snapshot, repo-relative |
+| `install` | string | `''` | bash run after checkout, before the server starts; uv and Node.js are already on PATH |
+| `python-version` | string | `''` | the Python uv installs and pins for `install` (UV_PYTHON); '' = uv's own choice |
+| `env` | string | `''` | one NAME (inherit) or NAME=VALUE per line, handed to the server; `$VAR` expanded |
+| `forbid-file` | string | `''` | regexes (one per line) no tool name may match; '' = none |
+| `timeout` | number | `120` | seconds the server has to answer tools/list (cold imports count) |
+| `timeout-minutes` | number | `15` | the job's ceiling |
 
 ## gitleaks.yml
 
