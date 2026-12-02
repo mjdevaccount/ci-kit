@@ -223,6 +223,8 @@ on:
         description: pass | block | blind | parked ('' when the diff was not in the tier)
         value: ${{ jobs.review.outputs.result || jobs.decide.outputs.result }}
 
+permissions: {}   # every job below declares its own block
+
 jobs:
   decide:
     # Everything that runs NO PR code and needs no model credential, on the SECURE pool (v1.29.0):
