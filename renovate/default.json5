@@ -327,9 +327,14 @@
       automerge: true,
     },
     {
-      description: "CI-only tooling: a `# renovate:` annotation pin in a workflow or ci-kit's gates lands on green, no age wait",
+      description: "CI-only tooling: a `# renovate:` annotation pin in a workflow, a composite action or ci-kit's gates lands on green, no age wait",
       matchManagers: ["custom.regex"],
-      matchFileNames: [".github/workflows/**", "ci_kit/**"],
+      // A composite action's action.yml (the root one, or .github/actions/*/action.yml) is CI
+      // tooling too: its setup-uv pin is the SAME uv the workflows pin, and ci-setup-uv refuses two
+      // values repo-wide (`split`). Left out (2026-12-02), ci-kit#233 moved the workflows' uv and
+      // not action.yml's -- the age wait and the separate branch held it back -- and went red.
+      // The regex is managerFilePatterns' own action.yml shape, so the two cannot drift apart.
+      matchFileNames: [".github/workflows/**", "/(^|/)action\\.ya?ml$/", "ci_kit/**"],
       matchPackageNames: ["!/^mjdevaccount\\//i", "!@anthropic-ai/claude-code"],
       minimumReleaseAge: null,
       schedule: ["* 0-11 * * *"],
@@ -358,9 +363,9 @@
     // red until a session moves the sha256 table, and grouped it would hold every action bump with it.
     // NOT majors (they keep their own PR) and NOT the review gate's engine.
     {
-      description: "CI-only workflow annotation pins share the github actions PR",
+      description: "CI-only workflow and composite-action annotation pins share the github actions PR",
       matchManagers: ["custom.regex"],
-      matchFileNames: [".github/workflows/**"],
+      matchFileNames: [".github/workflows/**", "/(^|/)action\\.ya?ml$/"],
       matchPackageNames: ["!/^mjdevaccount\\//i", "!@anthropic-ai/claude-code"],
       matchUpdateTypes: ["minor", "patch", "digest"],
       groupName: "github actions",
