@@ -57,8 +57,8 @@ def tool(name: str, ro: bool | None = True, destructive: bool | None = None, des
     return {"name": name, "description": desc, "inputSchema": {"type": "object"}, "annotations": ann}
 
 
-BASE = [tool("get_alpha"), tool("list_beta"), tool("log_gamma", False, False), tool("delete_delta", False, True),
-        tool("get_epsilon")]
+BASE = [tool("get_apple"), tool("list_birch"), tool("log_cedar", False, False), tool("delete_dune", False, True),
+        tool("get_ember")]
 RICH = {"name": "rich_tool", "title": "Rich tool", "description": "Every spec field a tool may carry.",
         "inputSchema": {"type": "object", "properties": {"x": {"type": "string", "description": "an input"}},
                         "required": ["x"]},
@@ -73,13 +73,13 @@ def _pure_fails(forbid: list) -> list[str]:
         fails.append(f"a clean list produced findings: {mc.lint(BASE, forbid)}")
     if mc.snapshot_diff(BASE, list(reversed(BASE))):
         fails.append("serving order alone turned the snapshot red")
-    diff = mc.snapshot_diff(BASE, [tool("get_alpha_v2"), *BASE[1:]])
-    if not any("added" in d and "get_alpha_v2" in d for d in diff) or not any(
-            "removed" in d and "'get_alpha'" in d for d in diff):
+    diff = mc.snapshot_diff(BASE, [tool("get_apple_v2"), *BASE[1:]])
+    if not any("added" in d and "get_apple_v2" in d for d in diff) or not any(
+            "removed" in d and "'get_apple'" in d for d in diff):
         fails.append(f"a rename did not name both sides: {diff[:2]}")
-    if not mc.snapshot_diff(BASE, [tool("get_alpha", desc="Something else."), *BASE[1:]]):
+    if not mc.snapshot_diff(BASE, [tool("get_apple", desc="Something else."), *BASE[1:]]):
         fails.append("a reworded description did not turn the diff red")
-    if not mc.snapshot_diff(BASE, [*BASE[:3], tool("delete_delta", False, False), *BASE[4:]]):
+    if not mc.snapshot_diff(BASE, [*BASE[:3], tool("delete_dune", False, False), *BASE[4:]]):
         fails.append("a flipped destructiveHint did not turn the diff red")
     found = " ".join(mc.lint([tool("a_tool", ro=None), tool("b_tool", False, None), tool("c_tool", desc=" "),
                               tool("d_tool"), tool("d_tool")], []))
@@ -119,14 +119,14 @@ def _e2e_fails(tmp: pathlib.Path, forbid_path: pathlib.Path) -> list[str]:
     if by_name.get("rich_tool") != RICH:
         fails.append(f"the Inspector did not pass a tool through unchanged: served {RICH} got {by_name.get('rich_tool')}")
     suffixed = mc.mcp_inspector.list_tools(target(BASE[:1]), env=["FAKE_SUFFIX=_x"], timeout_s=60)
-    if [t.get("name") for t in suffixed] != ["get_alpha_x"]:
+    if [t.get("name") for t in suffixed] != ["get_apple_x"]:
         fails.append(f"--env did not reach the server: {[t.get('name') for t in suffixed]}")
     snap = tmp / "snap.json"
     runs = {
         "write": _quiet(mc.run, "write", snap, forbid_file=forbid_path, target=target(BASE), timeout_s=60),
         "check": _quiet(mc.run, "check", snap, forbid_file=forbid_path, target=target(BASE), timeout_s=60),
         "version bump": _quiet(mc.run, "check", snap, target=target(BASE), env=["FAKE_VER=9"], timeout_s=60),
-        "rename": _quiet(mc.run, "check", snap, target=target([tool("get_alpha_v2"), *BASE[1:]]), timeout_s=60),
+        "rename": _quiet(mc.run, "check", snap, target=target([tool("get_apple_v2"), *BASE[1:]]), timeout_s=60),
         "missing snapshot": _quiet(mc.run, "check", tmp / "missing.json", target=target(BASE), timeout_s=60),
         "dead server": _quiet(mc.run, "check", snap, target=[sys.executable, "-c", "pass"], timeout_s=20),
     }
@@ -134,7 +134,7 @@ def _e2e_fails(tmp: pathlib.Path, forbid_path: pathlib.Path) -> list[str]:
     for case, (rc, out) in runs.items():
         if rc != want[case]:
             fails.append(f"run() {case}: exit {rc}, want {want[case]}: {out.strip()[-400:]}")
-    if "get_alpha_v2" not in runs["rename"][1]:
+    if "get_apple_v2" not in runs["rename"][1]:
         fails.append("the rename's finding does not name the new tool")
     return fails
 

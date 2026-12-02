@@ -36,14 +36,14 @@ def test_good_an_equal_list_in_another_order_with_other_top_level_keys_is_clean(
 
 
 def test_bad_a_rename_names_both_sides(tmp_path, snap, capsys) -> None:
-    served = _save(tmp_path / "served.json", [st.tool("get_alpha_v2"), *st.BASE[1:]])
+    served = _save(tmp_path / "served.json", [st.tool("get_apple_v2"), *st.BASE[1:]])
     assert mc.main(["--check", str(snap), "--served", str(served)]) == 1
     out = capsys.readouterr().out
-    assert "tools added: ['get_alpha_v2']" in out and "tools removed: ['get_alpha']" in out
+    assert "tools added: ['get_apple_v2']" in out and "tools removed: ['get_apple']" in out
 
 
 def test_bad_a_changed_annotation_is_a_contract_change(tmp_path, snap) -> None:
-    served = _save(tmp_path / "served.json", [*st.BASE[:3], st.tool("delete_delta", False, False), *st.BASE[4:]])
+    served = _save(tmp_path / "served.json", [*st.BASE[:3], st.tool("delete_dune", False, False), *st.BASE[4:]])
     assert mc.main(["--check", str(snap), "--served", str(served)]) == 1
 
 
@@ -135,7 +135,7 @@ def test_end_to_end_a_live_rename_is_red_and_a_dead_server_is_blind(tmp_path, ca
     target = ["--", sys.executable, str(server), str(raw)]
     assert mc.main(["--write", str(snap), *target]) == 0
     assert mc.main(["--check", str(snap), *target]) == 0
-    raw.write_text(json.dumps([st.tool("get_alpha_v2"), *st.BASE[1:]]), encoding="utf-8")
+    raw.write_text(json.dumps([st.tool("get_apple_v2"), *st.BASE[1:]]), encoding="utf-8")
     assert mc.main(["--check", str(snap), *target]) == 1
-    assert "get_alpha_v2" in capsys.readouterr().out
+    assert "get_apple_v2" in capsys.readouterr().out
     assert mc.main(["--check", str(snap), "--timeout", "20", "--", sys.executable, "-c", "pass"]) == 2
