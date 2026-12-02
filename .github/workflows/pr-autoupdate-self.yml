@@ -74,7 +74,7 @@ jobs:
       # EXACTLY the branch-protection required contexts (gh api .../branches/main/protection
       # -q .required_status_checks.contexts), matched by name against the PR's statusCheckRollup.
       # A context added to protection but not here is ignored by the queue: keep them in step.
-      required-checks: "test,gitleaks (secret scan) / scan"
+      required-checks: "test,gitleaks (secret scan) / scan,dependency-review / review"
     secrets:
       token: ${{ secrets.PR_UPDATE_TOKEN }}
       ntfy-url: ${{ secrets.NTFY_URL }}
