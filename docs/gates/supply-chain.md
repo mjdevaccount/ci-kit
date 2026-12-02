@@ -170,7 +170,8 @@ Two thin reusables around first-party actions, pinned by SHA
   A vulnerability published after the merge is Dependabot alerts' job, held on by
   [`repo-settings.yml`](../repo-settings.md) and read by the preset's `vulnerabilityAlerts` below.
 - **`scorecard.yml`**: `ossf/scorecard-action` on the default branch, its SARIF uploaded to code
-  scanning (category `scorecard`). A failing check is an open alert, counted with CodeQL's.
+  scanning under the categories its SARIF names (`supply-chain/online-scm`, `/local`,
+  `/branch-protection`). A failing check is an open alert, counted with CodeQL's.
 
 Both need a public repository (dependency review and code scanning are GHAS features on private ones).
 
