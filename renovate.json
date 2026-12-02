@@ -1,4 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>mjdevaccount/ci-kit//renovate/default.json5"]
+  "extends": [
+    "github>mjdevaccount/ci-kit//renovate/default.json5",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "packageRules": [
+    {
+      "description": [
+        "ci-kit's workflows are what every consumer runs, so their third-party and first-party (actions/*) `uses:`",
+        "pins are SHA digests (Scorecard PinnedDependencies, 2026-12-02: ~50 tag pins once ci-kit scored itself).",
+        "helpers:pinGitHubActionDigests pins them and keeps the `# vX` comment; the preset's 'github actions' group",
+        "lands the pin/digest PRs. NOT ci-kit's own refs (`mjdevaccount/ci-kit@v1`, `.../actions/*@v1`): `v1` is the",
+        "release channel consumers follow by design, moved only by ci-kit's release process."
+      ],
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["/^mjdevaccount\//i"],
+      "pinDigests": false
+    }
+  ]
 }

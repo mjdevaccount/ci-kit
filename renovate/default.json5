@@ -81,7 +81,16 @@
   // branch still stops the auto-merge, which is the point of the rule.
   gitIgnoredAuthors: ["41898282+github-actions[bot]@users.noreply.github.com"],
 
-  // Security fixes skip both the window and the age wait.
+  // Security fixes skip both the window and the age wait -- for a package a manifest NAMES. A
+  // TRANSITIVE vulnerability (in the lockfile only) gets no PR from this block: Renovate remediates
+  // what a manifest declares, so the fix rides lockFileMaintenance below, up to a week later.
+  // Measured 2026-12-02: all 5 open Dependabot alerts estate-wide were transitive (trade-ui 4, one
+  // critical; trade-data 1); a forced run opened no security PR, a forced lock refresh
+  // (trade-ui#925) moved the critical's package 7.0.6 -> 7.1.2. A fix that is a MAJOR above what the
+  // parent's range allows no lock refresh can reach: that one needs the parent bumped or an
+  // `overrides` entry. The local-mcp gh-security brief row names each repo's open alerts with the
+  // worst severity meanwhile; a critical one is the reason to tick that repo's dashboard
+  // 'lock file maintenance' box instead of waiting for Saturday.
   vulnerabilityAlerts: {
     enabled: true,
     schedule: ["at any time"],
@@ -117,8 +126,9 @@
   //     (lib/workers/repository/update/branch/index.ts returns `update-not-scheduled` before
   //     tryBranchAutomerge / checkAutoMerge), so `false` there would strand a green lock PR
   //     until next Saturday.
-  // A conflict still gets one recreate (a rebase request bypasses the skip). Security fixes do
-  // NOT ride this PR: vulnerabilityAlerts above opens its own PR at any time with no age wait.
+  // A conflict still gets one recreate (a rebase request bypasses the skip). A security fix for a
+  // DIRECT dependency does not ride this PR (vulnerabilityAlerts above opens its own, any time);
+  // a TRANSITIVE one does -- see the note on vulnerabilityAlerts.
   lockFileMaintenance: {
     enabled: true,
     schedule: ["* 0-5 * * 6"],
