@@ -48,6 +48,7 @@ class FakeGitHub:
             ("lib-a", "private-vulnerability-reporting"): {"enabled": True},
             ("lib-a", "code-scanning/default-setup"): {"state": "configured", "languages": ["actions", "python"]}}
         self.fail = ""
+        self.selection = "all"  # the installation's repository_selection
         self.calls: list[str] = []
 
     def __call__(self, method: str, path: str, bearer: str, body: dict | None = None) -> object:
@@ -58,27 +59,31 @@ class FakeGitHub:
             raise HTTPStatus(f"{method} {path}: HTTP 500", 500)
         bare = path.split("?", 1)[0]
         if bare == "/installation/repositories":
-            return {"repositories": [] if not path.endswith("&page=1") else
+            return {"repository_selection": self.selection, "repositories": [] if not path.endswith("&page=1") else
                     [{k: v for k, v in r.items() if k != "security_and_analysis"} for r in self.repos.values()]}
         parts = bare.split("/", 4)  # '', repos, owner, name, rest
         if len(parts) >= 4 and parts[1] == "repos" and parts[3] in self.repos:
             if len(parts) == 4:
                 return dict(self.repos[parts[3]])
             got = self.flags.get((parts[3], parts[4]))
+            if parts[4] == "automated-security-fixes" and not self.flags.get((parts[3], "vulnerability-alerts")):
+                got = None  # GitHub: 404 "if Dependabot is not enabled for the repository"
             if got is None or got is False:
                 raise HTTPStatus(f"{method} {path}: HTTP 404", 404)
             return {} if got is True else got
         raise HTTPStatus(f"{method} {path}: HTTP 404", 404)
 
 
-def run(manifest: dict, world: Callable, extra: list[str] | None = None) -> int:
+def run(manifest: dict, world: Callable, extra: list[str] | None = None, out: io.StringIO | None = None) -> int:
+    """main() over `world`; stdout + stderr land in `out` when given (else discarded)."""
     with tempfile.TemporaryDirectory() as d:
         p = pathlib.Path(d) / "m.json"
         p.write_text(json.dumps(manifest), encoding="utf-8")
         old = os.environ.get("GH_TOKEN")
         os.environ["GH_TOKEN"] = "tok"
         try:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            sink = out if out is not None else io.StringIO()
+            with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
                 return main(["--manifest", str(p), *(extra or [])], call=world)
         finally:
             os.environ.pop("GH_TOKEN") if old is None else os.environ.__setitem__("GH_TOKEN", old)
@@ -94,7 +99,9 @@ def selftest() -> list[str]:
         fails.append(f"bad: Dependabot alerts turned off exit {rc}, want 1")
     w = FakeGitHub()
     w.fail = "/repos/example-user/lib-a/immutable-releases"
-    if (rc := run(SELFTEST_MANIFEST, w)) != 2:
-        fails.append(f"blind: a settings read answering 500 exit {rc}, want 2")
+    w.flags[("lib-a", "vulnerability-alerts")] = False  # read AFTER the blind key, same repository
+    if (rc := run(SELFTEST_MANIFEST, w, out=(o := io.StringIO()))) != 2 \
+            or "lib-a: vulnerability_alerts declared on, live off" not in o.getvalue():
+        fails.append(f"blind: a settings read answering 500 exit {rc} (want 2) or hid the same repo's drift")
     return fails
 

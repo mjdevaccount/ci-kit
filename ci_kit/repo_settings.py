@@ -164,6 +164,13 @@ def load_manifest(path: pathlib.Path) -> Manifest:
 def list_repos(call: Transport, owner: str, token: str) -> tuple[dict[str, dict], str]:
     """(lower name -> repo object, where the list came from). Non-archived, the owner's only."""
     try:
+        head = call("GET", "/installation/repositories?per_page=1", token, None)
+        sel = head.get("repository_selection") if isinstance(head, dict) else None
+        if sel != "all":
+            # a `selected` installation never gains a new repository: the undeclared-repo check
+            # would go quiet on exactly the repository that starts with every switch off
+            raise Blind(f"the token's installation covers repository_selection={sel!r}, not all: "
+                        "a repository outside it would never be flagged as undeclared")
         got, src = ga.pages(call, "/installation/repositories", token, "repositories"), "installation"
     except HTTPStatus as e:
         if e.code not in (401, 403, 404):
@@ -205,7 +212,14 @@ def read_setting(call: Transport, owner: str, repo: dict, key: str, token: str) 
                 return False
             raise
     if key in ENABLED_PATHS:
-        return _enabled_flag(call, f"{base}/{ENABLED_PATHS[key]}", token)
+        try:
+            return _enabled_flag(call, f"{base}/{ENABLED_PATHS[key]}", token)
+        except HTTPStatus as e:
+            # GitHub documents automated-security-fixes as 404 "if Dependabot is not enabled": with
+            # alerts off, security updates are off -- an answer, not a failed read
+            if e.code == 404 and key == "dependabot_security_updates":
+                return False
+            raise
     if key == "code_scanning":
         got = call("GET", f"{base}/code-scanning/default-setup", token, None)
         if not isinstance(got, dict) or got.get("state") not in ("configured", "not-configured"):
@@ -232,16 +246,27 @@ def audit(m: Manifest, call: Transport, token: str) -> tuple[list[str], list[str
     checked = 0
     for name in sorted(set(m.repos) & set(live)):
         repo = live[name]
-        try:
-            if any(k in SA_KEYS for k in m.repos[name]):
-                repo = {**repo, **_obj(call("GET", f"/repos/{m.owner}/{repo['name']}", token, None))}
-            for key, want in sorted(m.repos[name].items()):
-                got = read_setting(call, m.owner, repo, key, token)
-                checked += 1
-                if got != want:
-                    findings.append(f"{repo['name']}: {key} declared {_show(want)}, live {_show(got)}")
-        except Blind as e:
-            blind.append(f"{repo.get('name', name)}: {e}")
+        full: dict | Blind | None = None  # the full repository object, read once, for the SA keys
+        rname = str(repo.get("name") or name)
+        for key, want in sorted(m.repos[name].items()):
+            # per KEY, not per repository: one unreadable setting must not hide the others' drift
+            try:
+                if key in SA_KEYS:
+                    if isinstance(full, Blind):
+                        raise full  # the repository object was unreadable: never re-GET per key
+                    if full is None:
+                        full = {**repo, **_obj(call("GET", f"/repos/{m.owner}/{rname}", token, None))}
+                    got = read_setting(call, m.owner, full, key, token)
+                else:
+                    got = read_setting(call, m.owner, repo, key, token)
+            except Blind as e:
+                if key in SA_KEYS and full is None:
+                    full = e
+                blind.append(f"{rname}: {key}: {e}")
+                continue
+            checked += 1
+            if got != want:
+                findings.append(f"{rname}: {key} declared {_show(want)}, live {_show(got)}")
     notes = [f"{len(live)} live repositories of {m.owner} (from the {src} list), {len(m.repos)} declared, "
              f"{checked} setting(s) read"]
     return findings, notes, blind
@@ -290,7 +315,7 @@ def main(argv: list[str] | None = None, call: Transport = ga.urllib_transport) -
         if not a.validate:
             return _blind(str(e))
         print(f"::error title={PROG}::INVALID {e}" if in_actions else f"INVALID {e}")
-        ga._summary([f"**{PROG}: the manifest is invalid** -- {e}"])
+        _summary([f"**{PROG}: the manifest is invalid** -- {e}"])
         return 1
     except Blind as e:
         return _blind(str(e))
@@ -303,15 +328,23 @@ def main(argv: list[str] | None = None, call: Transport = ga.urllib_transport) -
     for x in blind:
         print(f"{PROG}: COULD NOT LOOK: {x}", file=sys.stderr)
     print(f"{PROG}: repos={len(m.repos)} findings={len(findings)} unread={len(blind)}")
-    ga._summary([f"**{PROG}**: {len(m.repos)} repositories, {len(findings)} drift finding(s), "
+    _summary([f"**{PROG}**: {len(m.repos)} repositories, {len(findings)} drift finding(s), "
                  f"{len(blind)} unread", *notes, *findings, *(f"could not look: {x}" for x in blind)])
     return 2 if blind else 1 if findings else 0
 
 
 def _blind(why: str) -> int:
     print(f"{PROG}: COULD NOT LOOK: {why}", file=sys.stderr)
-    ga._summary([f"**{PROG}: could not look** -- {why}"])
+    _summary([f"**{PROG}: could not look** -- {why}"])
     return 2
+
+
+def _summary(lines: list[str]) -> None:
+    """The step summary is a courtesy copy: failing to write it must not turn an exit into 1."""
+    try:
+        ga._summary(lines)
+    except OSError as e:
+        print(f"{PROG}: step summary not written: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

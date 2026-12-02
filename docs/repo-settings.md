@@ -51,14 +51,17 @@ repos:                              # EVERY non-archived repository, each with i
 GitHub returns `security_and_analysis: null` for a private repository without paid GHAS, so the
 secret-scanning keys belong on public repositories only; declared on such a private one they are
 exit 2 (unreadable), never a silent "off". `dependabot_security_updates` is read from its own
-endpoint for that reason.
+endpoint for that reason; its 404 (GitHub's answer when Dependabot alerts are off) reads as off,
+any other flag endpoint's 404 stays unreadable.
 
 ## The token
 
 `--token-env VAR` (default `GH_TOKEN`, then `GITHUB_TOKEN`), never argv, never printed. It needs
 **Administration read** on every audited repository: an App installation token (the repository
 list is `GET /installation/repositories`), or the owner's own token (`GET /user/repos?affiliation=owner`
-when the installation list answers 401/403/404).
+when the installation list answers 401/403/404). An installation whose `repository_selection` is
+not `all` is exit 2: a new repository outside it would never be flagged as undeclared. (The owner
+list has no such field: a fine-grained token narrowed to some repositories narrows the check too.)
 
 ## Exit codes
 
@@ -66,7 +69,7 @@ when the installation list answers 401/403/404).
 |---|---|
 | 0 | every declared setting matches live, every live repository is declared |
 | 1 | drift, one line each: `lib-a: vulnerability_alerts declared on, live off`; an undeclared live repository; a declared one gone. Under `--validate`: the manifest is invalid |
-| 2 | could not look: the manifest unreadable (or invalid, outside `--validate`), no token, a list or setting read that failed, a declared key GitHub did not return. One unreadable repository never hides another's drift |
+| 2 | could not look: the manifest unreadable (or invalid, outside `--validate`), no token, a list or setting read that failed, a declared key GitHub did not return. Reads are per setting: one unreadable setting never hides another's drift, on the same repository or another |
 
 ## CLI
 
