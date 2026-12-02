@@ -58,4 +58,5 @@ jobs:
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ inputs.results-file }}
+          # ignored in practice: Scorecard's SARIF sets runAutomationDetails (supply-chain/*), which wins
           category: scorecard

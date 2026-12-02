@@ -641,10 +641,15 @@ jobs:
 ## scorecard.yml
 
 OpenSSF Scorecard (`ossf/scorecard-action`, pinned by SHA) on the default branch; the SARIF is
-uploaded to the repository's code scanning (category `scorecard`), so each failing check is an open
-alert on the Security tab, and to a 5-day artifact. `publish_results` is off: publishing (the API
+uploaded to the repository's code scanning, so each failing check is an open alert on the Security
+tab, and to a 5-day artifact. `publish_results` is off: publishing (the API
 entry and badge) is checked against the producing workflow, so a repository that wants the badge
 runs the action in its own file. The caller grants `security-events: write`.
+
+The analyses land under the categories Scorecard's SARIF names for itself
+(`supply-chain/online-scm`, `supply-chain/local`, `supply-chain/branch-protection`), not under
+the upload step's `category: scorecard`: a SARIF's own `runAutomationDetails` wins. Filter alerts by
+the tool name (`Scorecard`), never by a category.
 
 ```yaml
 on:
