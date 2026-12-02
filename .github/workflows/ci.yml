@@ -442,6 +442,14 @@ jobs:
           RENOVATE_VERSION: 45.6.6
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict --no-global renovate/default.json5 renovate.json
 
+  # ci-kit's own dependency-review reusable, called the way the public consumers call it: a PR
+  # adding a dependency with a known moderate+ advisory is red. Reports as "dependency-review /
+  # review", a required context in branch protection (as gitleaks' is).
+  dependency-review:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependency-review.yml
+
   gitleaks:
     name: gitleaks (secret scan)
     permissions:
