@@ -350,6 +350,21 @@
 
     // ---- grouping: one PR per ecosystem per week, not forty -------------------------------
     { matchManagers: ["github-actions"], matchUpdateTypes: ["minor", "patch", "digest", "pinDigest"], groupName: "github actions" },
+    // A workflow's `# renovate:` tool pin (uv, the Renovate validator, ...) joins the SAME group
+    // (2026-12-02). Separately, setup-uv and the uv it installs opened two PRs in every consumer on
+    // one day -- four consumers, eight full CI runs, eight places in a one-at-a-time merge queue --
+    // for one toolchain move. Both are CI-only tooling (the fast-lane rules above give them the same
+    // schedule and automerge), so one branch proves both. NOT ci_kit/** gate binaries: their PR is
+    // red until a session moves the sha256 table, and grouped it would hold every action bump with it.
+    // NOT majors (they keep their own PR) and NOT the review gate's engine.
+    {
+      description: "CI-only workflow annotation pins share the github actions PR",
+      matchManagers: ["custom.regex"],
+      matchFileNames: [".github/workflows/**"],
+      matchPackageNames: ["!/^mjdevaccount\\//i", "!@anthropic-ai/claude-code"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "github actions",
+    },
     // First-party kits: NOT in the actions group. A kit release is one branch per kit, keyed on
     // depName `mjdevaccount/<kit>`, holding its `uses:` lines AND the customManagers pins above --
     // grouped into "github actions" the `uses:` half would land apart from the rest, and

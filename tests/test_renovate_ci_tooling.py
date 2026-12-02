@@ -98,3 +98,24 @@ def test_first_party_kit_major_keeps_its_own_rules() -> None:
     cfg = _resolve(_action("mjdevaccount/ci-kit", "major"))
     assert cfg["minimumReleaseAge"] is None  # first-party rule, not this one
     assert cfg["groupName"] is None
+
+
+@pytest.mark.parametrize("update_type", ["minor", "patch", "digest"])
+def test_a_workflow_tool_pin_shares_the_actions_pr(update_type: str) -> None:
+    """setup-uv and the uv it installs moved on one day as two PRs in every consumer (2026-12-02):
+    one toolchain move, twice the queue. Both now resolve to the one `github actions` branch."""
+    uv = _resolve(_pin("astral-sh/uv", update_type, WF, "github-releases"))
+    setup = _resolve(_action("astral-sh/setup-uv", update_type))
+    assert uv["groupName"] == setup["groupName"] == "github actions"
+    _fast(uv)
+
+
+def test_grouping_keeps_its_exclusions() -> None:
+    """A tool major, a kit gate binary, the review gate's CLI and a first-party kit stay apart."""
+    assert _resolve(_pin("astral-sh/uv", "major", WF, "github-releases")).get("groupName") != "github actions"
+    assert _resolve(_pin("gitleaks/gitleaks", "minor", "ci_kit/gitleaks.py",
+                         "github-releases")).get("groupName") != "github actions"
+    assert _resolve(_pin("@anthropic-ai/claude-code", "minor",
+                         ".github/workflows/review-gate.yml")).get("groupName") != "github actions"
+    assert _resolve(_pin("mjdevaccount/work-timeline", "minor", WF,
+                         "github-tags")).get("groupName") != "github actions"
