@@ -11,6 +11,12 @@ from ci_kit import attest_verify as av
 from ci_kit import attest_verify_selftest as st
 
 
+@pytest.fixture(autouse=True)
+def _local_output(monkeypatch) -> None:
+    # the assertions read the local spelling (verified / predates / FAILED), not Actions' annotations
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
 def test_the_selftest_passes() -> None:
     assert st.selftest() == []
     assert av.main(["--selftest"]) == 0
@@ -48,7 +54,7 @@ def test_an_unverifiable_pin_fails_must_fire(plant) -> None:
     plant(w)
     out = io.StringIO()
     assert st.run(w, out=out) == 1
-    assert "FAILED" in out.getvalue() and "gamma" in out.getvalue() or "alpha" in out.getvalue()
+    assert "FAILED    " in out.getvalue() and "failed=1" in out.getvalue()
 
 
 def test_a_tag_moved_to_another_commit_fails_must_fire() -> None:
