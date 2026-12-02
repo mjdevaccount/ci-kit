@@ -32,6 +32,9 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | [`merge-train.yml`](#merge-trainyml) | `ci-merge-train` | [pr-ops/merge-train.md](pr-ops/merge-train.md) |
 | [`review-gate.yml`](#review-gateyml) | the pre-merge model review gate | [review-gate.md](review-gate.md) |
 | [`app-audit.yml`](#app-audityml) | `ci-app-audit`: declared GitHub Apps against live | [github-apps.md](github-apps.md) |
+| [`repo-settings.yml`](#repo-settingsyml) | `ci-repo-settings-audit`: declared repository security settings against live | [repo-settings.md](repo-settings.md) |
+| [`dependency-review.yml`](#dependency-reviewyml) | a PR adding a vulnerable dependency is red (GitHub's dependency-review-action) | [gates/supply-chain.md](gates/supply-chain.md) |
+| [`scorecard.yml`](#scorecardyml) | OpenSSF Scorecard, its SARIF in code scanning | [gates/supply-chain.md](gates/supply-chain.md) |
 
 Not reusable (ci-kit's own): `ci.yml` (this repo's CI), `pr-autoupdate-self.yml` (ci-kit's own
 updater, [pr-ops/autoupdate.md](pr-ops/autoupdate.md#ci-kits-own-updater)) and `tag-version.yml`
@@ -50,7 +53,7 @@ updater, [pr-ops/autoupdate.md](pr-ops/autoupdate.md#ci-kits-own-updater)) and `
 - **Secret-holding jobs** run hosted unless the caller turns on their pool: `secure-runner` /
   `sealed-runner` inputs, else the `CI_SECURE_RUNNER` / `CI_SEALED_RUNNER` on/off switches for the
   fixed labels `["self-hosted","home-secure"]` / `["self-hosted","home-sealed"]`. Secure: the token
-  jobs of pr-autoupdate, merge-train, ci-green, pr-heal, relock, app-audit (it holds an App key) and
+  jobs of pr-autoupdate, merge-train, ci-green, pr-heal, relock, app-audit and repo-settings (each holds an App key) and
   the review gate's `decide` and `verdict`; sealed: the review gate's `model review` and pr-heal's `fix`. Never the shared
   `CI_RUNNER` pool. Precedence and rationale: [pr-ops/push-token.md](pr-ops/push-token.md#pools).
 - pr-heal's `regen` job runs PR code with no secret, so it runs on `CI_RUNNER` or hosted; relock's
@@ -582,3 +585,79 @@ jobs:
 |---|---|
 | `app-private-key` | the keyed App's private key (PEM) |
 | `app-level-token` | a token that can read the app-level Apps (GET /apps/<slug>); default the job's own token (unused with app-level-reader) |
+
+## repo-settings.yml
+
+`ci-repo-settings-audit` over the caller's settings manifest, then its selftest
+([repo-settings.md](repo-settings.md)). Run it on a schedule: the settings change on GitHub's
+settings pages, which no commit or run records. The read token is an `administration:read`
+installation token minted from the caller's App and revoked at job end; it reaches the tool
+through the environment only.
+
+```yaml
+on:
+  schedule: [{cron: "17 6 * * *"}]
+  workflow_dispatch:
+jobs:
+  repos:
+    uses: mjdevaccount/ci-kit/.github/workflows/repo-settings.yml@v1
+    with:
+      manifest: ci/github-repo-settings.yml
+      client-id: Iv23liEXAMPLE
+    secrets:
+      app-private-key: ${{ secrets.EXAMPLE_BOT_PRIVATE_KEY }}
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `manifest` | string | `ci/github-repo-settings.yml` | the settings manifest (YAML or JSON) in the caller's checkout |
+| `client-id` | string | `''` | the client id (or app id) of the App whose key is `app-private-key` ('' = read with `read-token`) |
+| `secure-runner` | string | `''` | the secure pool's runs-on, a JSON label list ('' = the CI_SECURE_RUNNER switch, else hosted) -- docs/pr-ops/push-token.md |
+
+| secret | what |
+|---|---|
+| `app-private-key` | the App's private key (PEM); the job mints an administration:read installation token from it |
+| `read-token` | a token with Administration read on every audited repository, used when no App is given |
+
+## dependency-review.yml
+
+GitHub's `actions/dependency-review-action` (pinned by SHA) on a pull request: a PR that adds or
+changes a package with a known advisory at or above `fail-on-severity` is red. Free on public
+repositories (a private one needs GHAS). On any other event the job says so and passes.
+
+```yaml
+on: { pull_request: {} }
+jobs:
+  dependency-review:
+    permissions: { contents: read }
+    uses: mjdevaccount/ci-kit/.github/workflows/dependency-review.yml@v1
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `fail-on-severity` | string | `moderate` | the lowest advisory severity that fails the PR (low, moderate, high, critical) |
+| `allow-ghsas` | string | `''` | comma-separated GHSA ids accepted on purpose ('' = none) |
+
+## scorecard.yml
+
+OpenSSF Scorecard (`ossf/scorecard-action`, pinned by SHA) on the default branch; the SARIF is
+uploaded to the repository's code scanning (category `scorecard`), so each failing check is an open
+alert on the Security tab, and to a 5-day artifact. `publish_results` is off: publishing (the API
+entry and badge) is checked against the producing workflow, so a repository that wants the badge
+runs the action in its own file. The caller grants `security-events: write`.
+
+```yaml
+on:
+  push: { branches: [main] }
+  schedule: [{cron: "23 5 * * 1"}]
+  branch_protection_rule:
+  workflow_dispatch:
+jobs:
+  scorecard:
+    permissions: { contents: read, actions: read, security-events: write }
+    uses: mjdevaccount/ci-kit/.github/workflows/scorecard.yml@v1
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `results-file` | string | `scorecard.sarif` | the SARIF file name (also the artifact's) |

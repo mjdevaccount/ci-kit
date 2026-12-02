@@ -1,0 +1,61 @@
+# scorecard -- OpenSSF Scorecard on the default branch, its SARIF in the repository's code scanning.
+#
+#   on:
+#     push: { branches: [main] }
+#     schedule: [{cron: "23 5 * * 1"}]
+#     branch_protection_rule:
+#     workflow_dispatch:
+#   jobs:
+#     scorecard:
+#       permissions: { contents: read, actions: read, security-events: write }
+#       uses: mjdevaccount/ci-kit/.github/workflows/scorecard.yml@v1
+#
+# A supply-chain posture score (pinned dependencies, token permissions, branch protection, SAST,
+# signed releases, ...). Each failing check lands as a code-scanning alert on the Security tab, so
+# a regression is an OPEN ALERT, not a number in a log nobody reads, and it is counted wherever the
+# caller counts open code-scanning alerts. Code scanning is free on public repositories only.
+#
+# publish_results is OFF: publishing (the api.scorecard.dev entry and the README badge) needs
+# `id-token: write` and the Scorecard API's workflow restrictions, which it checks against the
+# producing workflow; a repository that wants the badge runs ossf/scorecard-action in its own file
+# (the action's README "Workflow Restrictions"). The job keeps to the approved action list anyway.
+name: scorecard
+
+on:
+  workflow_call:
+    inputs:
+      results-file:
+        description: the SARIF file name (also the artifact's)
+        type: string
+        default: scorecard.sarif
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    name: analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: ${{ inputs.results-file }}
+          results_format: sarif
+          publish_results: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scorecard-sarif
+          path: ${{ inputs.results-file }}
+          retention-days: 5
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ inputs.results-file }}
+          category: scorecard

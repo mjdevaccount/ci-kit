@@ -159,6 +159,21 @@ the job's end.
   (`tests/test_ssh_retry_must_fire.py`). Added after a review-gate run went BLIND on one banner
   timeout (2026-11-28).
 
+## `dependency-review.yml` and `scorecard.yml`: GitHub's free supply-chain checks, reusable
+
+Two thin reusables around first-party actions, pinned by SHA
+([reusable-workflows.md](../reusable-workflows.md#dependency-reviewyml)):
+
+- **`dependency-review.yml`**: `actions/dependency-review-action` on a pull request. A PR that
+  adds or changes a package with a GitHub advisory at or above `fail-on-severity` (default
+  `moderate`) is red. It is the gate on the path Renovate does not own: a package added by hand.
+  A vulnerability published after the merge is Dependabot alerts' job, held on by
+  [`repo-settings.yml`](../repo-settings.md) and read by the preset's `vulnerabilityAlerts` below.
+- **`scorecard.yml`**: `ossf/scorecard-action` on the default branch, its SARIF uploaded to code
+  scanning (category `scorecard`). A failing check is an open alert, counted with CodeQL's.
+
+Both need a public repository (dependency review and code scanning are GHAS features on private ones).
+
 ## `renovate/default.json5`: the shared Renovate preset
 
 ONE Renovate policy for every consumer. A public repo's `renovate.json` is one line:

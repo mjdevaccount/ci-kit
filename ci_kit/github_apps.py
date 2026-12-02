@@ -91,6 +91,15 @@ class Blind(Exception):
     """Could not look: the run ends with exit 2."""
 
 
+class HTTPStatus(Blind):
+    """An HTTP error answer, its status kept: a caller for whom one status MEANS something (404 =
+    a setting is off, ci_kit/repo_settings.py) reads `.code`; everyone else sees a Blind."""
+
+    def __init__(self, msg: str, code: int) -> None:
+        super().__init__(msg)
+        self.code = code
+
+
 class Invalid(Blind):
     """The manifest itself is wrong. An audit cannot judge live against it (exit 2); `--validate`,
     whose subject IS the manifest, reports it as the finding (exit 1)."""
@@ -220,7 +229,7 @@ def urllib_transport(method: str, path: str, bearer: str, body: dict | None = No
             raw = r.read()
             return json.loads(raw.decode("utf-8")) if raw else {}
     except urllib.error.HTTPError as e:
-        raise Blind(f"{method} {path}: HTTP {e.code}") from e
+        raise HTTPStatus(f"{method} {path}: HTTP {e.code}", e.code) from e
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         raise Blind(f"{method} {path}: {type(e).__name__}: {e}") from e
 
@@ -238,7 +247,7 @@ def app_jwt(issuer: str, key_pem: str, now: float | None = None) -> str:
         raise Blind(f"the private key could not sign ({type(e).__name__})") from e
 
 
-def _pages(call: Transport, path: str, bearer: str, key: str | None) -> list[dict]:
+def pages(call: Transport, path: str, bearer: str, key: str | None) -> list[dict]:
     out: list[dict] = []
     for page in range(1, 1000):
         sep = "&" if "?" in path else "?"
@@ -281,7 +290,7 @@ def read_with_key(call: Transport, spec: AppSpec, key_pem: str, now: float | Non
                 frozenset(got.get("events") or ()))
     if live.slug != spec.name:
         raise Blind(f"the key for {spec.name} is the key of App {live.slug or '?'}: nothing of {spec.name} was read")
-    live.installations = _pages(call, "/app/installations", bearer, None)
+    live.installations = pages(call, "/app/installations", bearer, None)
     for inst in live.installations:
         if inst.get("repository_selection") != "selected" or inst.get("suspended_at"):
             continue
@@ -291,7 +300,7 @@ def read_with_key(call: Transport, spec: AppSpec, key_pem: str, now: float | Non
         if not token:
             raise Blind(f"installation {iid}: no token in the answer")
         try:
-            names = _pages(call, "/installation/repositories", token, "repositories")
+            names = pages(call, "/installation/repositories", token, "repositories")
         finally:
             try:
                 call("DELETE", "/installation/token", token, None)
@@ -314,7 +323,7 @@ def mint_reader(call: Transport, spec: AppSpec, key_pem: str, now: float | None 
     slug = me.get("slug") if isinstance(me, dict) else None
     if slug != spec.name:
         raise Blind(f"the key for {spec.name} is the key of App {slug or '?'}")
-    insts = [i for i in _pages(call, "/app/installations", bearer, None) if not i.get("suspended_at")]
+    insts = [i for i in pages(call, "/app/installations", bearer, None) if not i.get("suspended_at")]
     if not insts:
         raise Blind(f"{spec.name} has no unsuspended installation to mint a reader token on")
     same = [i for i in insts if str((i.get("account") or {}).get("login") or "").lower() in prefer]

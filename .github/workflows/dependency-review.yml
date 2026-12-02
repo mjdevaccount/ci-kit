@@ -1,0 +1,56 @@
+# dependency-review -- a pull request that ADDS a dependency with a known vulnerability is red.
+#
+#   on: { pull_request: {} }
+#   jobs:
+#     dependency-review:
+#       permissions: { contents: read }
+#       uses: mjdevaccount/ci-kit/.github/workflows/dependency-review.yml@v1
+#
+# GitHub's own actions/dependency-review-action: the dependency graph's diff between the PR's
+# base and head, each added or changed package checked against the GitHub Advisory Database. Free
+# on public repositories; a private one needs GHAS (the action then fails "Dependency review is not
+# supported on this repository" -- call it from public repositories only).
+#
+# Renovate owns updates; this is the gate on the OTHER path in: a person adding a package by hand.
+# What it cannot see: a vulnerability published AFTER the merge -- Dependabot alerts cover that
+# (the account-wide repo-settings audit holds them on), and Renovate's vulnerabilityAlerts reads them.
+#
+# On any event but pull_request the job says so and passes: the action has no base..head to diff.
+name: dependency-review
+
+on:
+  workflow_call:
+    inputs:
+      fail-on-severity:
+        description: the lowest advisory severity that fails the PR (low | moderate | high | critical)
+        type: string
+        default: moderate
+      allow-ghsas:
+        description: comma-separated GHSA ids accepted on purpose ('' = none); each one is a reviewed decision in the caller's file
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: not a pull request
+        if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: echo "::notice title=dependency-review::event $EVENT has no base..head; nothing to review"
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        with:
+          fail-on-severity: ${{ inputs.fail-on-severity }}
+          allow-ghsas: ${{ inputs.allow-ghsas }}
+          comment-summary-in-pr: never
