@@ -112,7 +112,7 @@ the code.
   (`placeOrder` is `place_order`), for a server that must never expose a class of verb.
 - `--env NAME[=VALUE]`: the Inspector starts a stdio server with a minimal environment (PATH, HOME
   and a few more), not the caller's, so each variable the server needs is passed explicitly; `NAME`
-  alone inherits this process's value, `$VAR` in a VALUE is expanded. `--cwd`, `--timeout S`
+  alone inherits this process's value, `$VAR` in a VALUE is expanded (unset: exit 2; `$$` is a literal `$`). `--cwd`, `--timeout S`
   (default 120, cold imports count). `--served FILE` reads a saved list instead of starting a
   server.
 - **The Inspector is pinned by lockfile**: `ci_kit/npm/mcp-inspector/package-lock.json` holds it

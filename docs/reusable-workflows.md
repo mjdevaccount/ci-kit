@@ -204,7 +204,7 @@ jobs:
 
 The server does **not** inherit the job's environment: name every variable it needs in `env`.
 `server` and each `env` line are word-split (no spaces inside one); a `$VAR` in an `env` value is
-expanded by the gate.
+expanded by the gate, and an unset one is exit 2 (write a literal `$` as `$$`).
 
 | input | type | default | what |
 |---|---|---|---|

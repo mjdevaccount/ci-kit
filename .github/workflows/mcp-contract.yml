@@ -112,6 +112,13 @@ jobs:
           TIMEOUT: ${{ inputs.timeout }}
         run: |
           set -euo pipefail
+          nl=$'\n'
+          for v in SERVER SNAPSHOT FORBID TIMEOUT; do
+            val="${!v}"; val="${val%"${val##*[![:space:]]}"}"; printf -v "$v" '%s' "$val"  # a `|` block's trailing newline
+            case "$val" in
+              *"$nl"*) echo "::error::input for $v holds a newline; it would write a second line to GITHUB_OUTPUT"; exit 2 ;;
+            esac
+          done
           args="--check $SNAPSHOT --timeout $TIMEOUT"
           if [ -n "$FORBID" ]; then args="$args --forbid-file $FORBID"; fi
           while IFS= read -r line; do

@@ -121,7 +121,8 @@ def load_snapshot(path: pathlib.Path) -> list[dict]:
 def snapshot_diff(committed: Sequence[dict], served: Sequence[dict]) -> list[str]:
     """Empty when equal; else the names added/removed (a rename is one of each), then a diff."""
     old_doc, new_doc = snapshot_doc(committed), snapshot_doc(served)
-    if old_doc == new_doc:
+    old_text, new_text = render(old_doc), render(new_doc)
+    if old_text == new_text:  # the JSON text, never dict equality: in Python 1 == True and 0 == False
         return []
     old = {str(t.get("name")) for t in committed}
     new = {str(t.get("name")) for t in served}
@@ -132,7 +133,7 @@ def snapshot_diff(committed: Sequence[dict], served: Sequence[dict]) -> list[str
         summary.append(f"tools removed: {sorted(old - new)}")
     if not summary:
         summary.append("same tool names; a description, schema or annotation changed")
-    diff = difflib.unified_diff(render(old_doc).splitlines(), render(new_doc).splitlines(),
+    diff = difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
                                 "committed", "served", lineterm="", n=2)
     return summary + list(diff)[:200]
 
@@ -178,6 +179,9 @@ def run(mode: str, snapshot: pathlib.Path, *, forbid_file: pathlib.Path | None =
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a cp1252 console must not turn a report into a crash (exit 1)
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     args_in = list(sys.argv[1:] if argv is None else argv)
     target: list[str] = []
     if "--" in args_in:

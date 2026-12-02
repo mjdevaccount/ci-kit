@@ -4,7 +4,7 @@ Two halves. The PURE half drives lint() and snapshot_diff() on hand-built tool l
 The END-TO-END half runs the real pinned Inspector against a stdio fake server written here, so the
 pass is the path a caller gets: pagination, the `--env` hand-off, a rename through run() exiting 1,
 a dead server exiting 2 -- and THE INSPECTOR IS TRANSPARENT: every spec field the fake serves
-(`title`, `outputSchema`, all four hints, `_meta`) comes back byte-equal, so an Inspector upgrade
+(`title`, `outputSchema`, all four hints, `icons`, `execution`, `_meta`) comes back byte-equal, so an Inspector upgrade
 that starts rewriting tools turns this red in the kit before any caller's snapshot does. Without
 Node.js the end-to-end half cannot run, and the selftest exits 2: half a proof is not a pass.
 """
@@ -64,6 +64,8 @@ RICH = {"name": "rich_tool", "title": "Rich tool", "description": "Every spec fi
                         "required": ["x"]},
         "outputSchema": {"type": "object", "properties": {"y": {"type": "number"}}},
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        "icons": [{"src": "https://example.org/tool.png", "mimeType": "image/png", "sizes": ["48x48"]}],
+        "execution": {"taskSupport": "optional"},
         "_meta": {"example.org/toolset": "core"}}
 
 
@@ -81,6 +83,9 @@ def _pure_fails(forbid: list) -> list[str]:
         fails.append("a reworded description did not turn the diff red")
     if not mc.snapshot_diff(BASE, [*BASE[:3], tool("delete_dune", False, False), *BASE[4:]]):
         fails.append("a flipped destructiveHint did not turn the diff red")
+    one, true = (dict(BASE[0], inputSchema={"type": "object", "default": v}) for v in (1, True))
+    if not mc.snapshot_diff([one, *BASE[1:]], [true, *BASE[1:]]):
+        fails.append("a schema value moving from 1 to true did not turn the diff red (dict equality says 1 == True)")
     found = " ".join(mc.lint([tool("a_tool", ro=None), tool("b_tool", False, None), tool("c_tool", desc=" "),
                               tool("d_tool"), tool("d_tool")], []))
     for want in ("a_tool: no readOnlyHint", "b_tool: not read-only and no destructiveHint",
@@ -116,7 +121,7 @@ def _e2e_fails(tmp: pathlib.Path, forbid_path: pathlib.Path) -> list[str]:
     if len(served) != 6:
         fails.append(f"pagination: the Inspector returned {len(served)} of 6 tools served over 3 pages")
     by_name = {t.get("name"): t for t in served}
-    if by_name.get("rich_tool") != RICH:
+    if mc.render(by_name.get("rich_tool") or {}) != mc.render(RICH):  # JSON text: True never equals 1
         fails.append(f"the Inspector did not pass a tool through unchanged: served {RICH} got {by_name.get('rich_tool')}")
     suffixed = mc.mcp_inspector.list_tools(target(BASE[:1]), env=["FAKE_SUFFIX=_x"], timeout_s=60)
     if [t.get("name") for t in suffixed] != ["get_apple_x"]:

@@ -19,7 +19,8 @@ use instead (offline runs, tests).
 
 THE SERVER'S ENVIRONMENT. The Inspector starts a stdio server with a minimal environment (PATH,
 HOME and a few more), NOT the caller's: a variable the server needs is passed explicitly, `NAME`
-(inherit this process's value) or `NAME=VALUE` (`$VAR` in VALUE is expanded here).
+(inherit this process's value) or `NAME=VALUE` (`$VAR` or `${VAR}` in VALUE is expanded here;
+an unset one exits 2, and `$$` is a literal `$`).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import json
 import os
 import pathlib
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -55,11 +57,28 @@ def _cache_root() -> pathlib.Path:
 def _launcher(prefix: pathlib.Path) -> pathlib.Path:
     """The CLI entry point, read from the installed package's own `bin` (never a guessed path)."""
     pkg_dir = prefix / "node_modules" / PACKAGE
-    bins = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8")).get("bin") or {}
+    try:
+        meta = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CouldNotLook(f"{PACKAGE} is not installed in {prefix}: {exc}") from None
+    bins = (meta.get("bin") if isinstance(meta, dict) else None) or {}
     entry = bins.get("mcp-inspector") if isinstance(bins, dict) else None
     if not entry:
         raise CouldNotLook(f"{PACKAGE} declares no `mcp-inspector` bin in {pkg_dir / 'package.json'}")
-    return pkg_dir / entry
+    path = pkg_dir / entry
+    if not path.is_file():
+        raise CouldNotLook(f"{PACKAGE}'s `mcp-inspector` bin {path} is not a file")
+    return path
+
+
+def _set_aside(prefix: pathlib.Path) -> None:
+    """A cache dir marked complete whose tree is broken: move it out of the way so it reinstalls."""
+    aside = pathlib.Path(tempfile.mkdtemp(prefix=prefix.name + ".broken.", dir=prefix.parent))
+    try:
+        prefix.rename(aside / "tree")
+    except OSError:
+        pass  # a peer set it aside (or replaced it) first; the install below settles which tree wins
+    shutil.rmtree(aside, ignore_errors=True)
 
 
 def launcher(*, log: bool = True) -> pathlib.Path:
@@ -77,7 +96,12 @@ def launcher(*, log: bool = True) -> pathlib.Path:
         raise CouldNotLook(f"the packaged Inspector lockfile is unreadable: {exc}") from None
     prefix = _cache_root() / f"mcp-inspector-{version}-{hashlib.sha256(lock_bytes).hexdigest()[:12]}"
     if (prefix / ".complete").is_file():
-        return _launcher(prefix)
+        try:
+            return _launcher(prefix)
+        except CouldNotLook as exc:
+            if log:
+                print(f"ci-mcp-contract: cached Inspector at {prefix} is broken ({exc}); reinstalling", file=sys.stderr)
+            _set_aside(prefix)
     npm = shutil.which("npm")
     if npm is None:
         raise CouldNotLook("npm is not on PATH: the Inspector CLI needs Node.js (actions/setup-node)")
@@ -120,7 +144,12 @@ def server_env(pairs: Sequence[str]) -> list[str]:
                 raise CouldNotLook(f"--env {name}: not set in this environment, so the server cannot inherit it")
             value = os.environ[name]
         else:
-            value = os.path.expandvars(value)
+            try:  # an unset $VAR is a blind run, never the literal text `$VAR` handed to the server
+                value = string.Template(value).substitute(os.environ)
+            except KeyError as exc:
+                raise CouldNotLook(f"--env {name}=...: ${exc.args[0]} is not set in this environment") from None
+            except ValueError as exc:
+                raise CouldNotLook(f"--env {name}=...: {exc} (write a literal $ as $$)") from None
         out.append(f"{name}={value}")
     return out
 

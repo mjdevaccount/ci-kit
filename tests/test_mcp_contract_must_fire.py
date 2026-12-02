@@ -139,3 +139,58 @@ def test_end_to_end_a_live_rename_is_red_and_a_dead_server_is_blind(tmp_path, ca
     assert mc.main(["--check", str(snap), *target]) == 1
     assert "get_apple_v2" in capsys.readouterr().out
     assert mc.main(["--check", str(snap), "--timeout", "20", "--", sys.executable, "-c", "pass"]) == 2
+
+
+def test_bad_a_value_moving_from_1_to_true_is_a_contract_change(tmp_path) -> None:
+    # dict equality says 1 == True, so the comparison must be on the rendered JSON
+    one, true = (dict(st.BASE[0], inputSchema={"type": "object", "default": v}) for v in (1, True))
+    committed = _save(tmp_path / "snap.json", [one, *st.BASE[1:]])
+    served = _save(tmp_path / "served.json", [true, *st.BASE[1:]])
+    assert mc.main(["--check", str(committed), "--served", str(served)]) == 1
+
+
+def test_a_strict_cp1252_stdout_still_reports_instead_of_crashing(tmp_path, monkeypatch) -> None:
+    import io
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict"))
+    committed = _save(tmp_path / "snap.json", st.BASE)
+    served = _save(tmp_path / "served.json", [st.tool("get_apple", desc="a → b"), *st.BASE[1:]])
+    assert mc.main(["--check", str(committed), "--served", str(served)]) == 1
+    sys.stdout.flush()
+    assert b"tools/list differs" in raw.getvalue()
+
+
+def _cache_prefix(cache: pathlib.Path) -> pathlib.Path:
+    import hashlib
+
+    lock = (mc.mcp_inspector.LOCK_DIR / "package-lock.json").read_bytes()
+    return cache / f"mcp-inspector-{mc.mcp_inspector.pinned_version()}-{hashlib.sha256(lock).hexdigest()[:12]}"
+
+
+@pytest.mark.parametrize("broken", ["no node_modules", "package.json not json", "bin missing"])
+def test_a_broken_cache_marked_complete_is_set_aside_and_reinstalled_not_exit_1(tmp_path, monkeypatch, broken) -> None:
+    monkeypatch.delenv("CI_KIT_MCP_INSPECTOR", raising=False)
+    monkeypatch.setenv("CI_KIT_CACHE_DIR", str(tmp_path))
+    prefix = _cache_prefix(tmp_path)
+    pkg = prefix / "node_modules" / mc.mcp_inspector.PACKAGE
+    prefix.mkdir(parents=True)
+    (prefix / ".complete").write_text("x\n", encoding="utf-8")
+    if broken != "no node_modules":
+        pkg.mkdir(parents=True)
+        body = "{not json" if broken == "package.json not json" else json.dumps({"bin": {"mcp-inspector": "cli.js"}})
+        (pkg / "package.json").write_text(body, encoding="utf-8")
+    # with npm absent the reinstall cannot run: the proof is that it was ATTEMPTED (exit 2), not a crash
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(mc.CouldNotLook, match="npm is not on PATH"):
+        mc.mcp_inspector.launcher(log=False)
+    assert not prefix.exists(), "the broken tree is still in place, so every later run hits it again"
+
+
+def test_env_values_an_unset_var_is_blind_and_a_doubled_dollar_is_literal(monkeypatch) -> None:
+    monkeypatch.delenv("CI_KIT_TEST_UNSET_NAME", raising=False)
+    monkeypatch.setenv("CI_KIT_TEST_SET_NAME", "v")
+    for bad in ("A=$CI_KIT_TEST_UNSET_NAME", "A=${CI_KIT_TEST_UNSET_NAME}/x", "A=cost $"):
+        with pytest.raises(mc.CouldNotLook):
+            mc.mcp_inspector.server_env([bad])
+    assert mc.mcp_inspector.server_env(["A=${CI_KIT_TEST_SET_NAME}x", "B=$$5"]) == ["A=vx", "B=$5"]
