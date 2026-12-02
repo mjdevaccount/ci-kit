@@ -38,7 +38,7 @@ an argument you pass.
 | **[Library](docs/library.md)** | The parsers, discovery, site-lint and ratchet primitives the gates are built on, for writing your own gate with the same exit contract. |
 
 Also included: a shared **[Renovate preset](renovate/default.json5)** (one line in a consumer's
-`renovate.json`), and **[16 reusable workflows](docs/reusable-workflows.md)**, each documented
+`renovate.json`), and **[19 reusable workflows](docs/reusable-workflows.md)**, each documented
 with every input and a caller stanza.
 
 ## Quickstart
@@ -227,12 +227,13 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
-<summary><b>GitHub Apps</b> (2)</summary>
+<summary><b>GitHub Apps and repository settings</b> (3)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
 | `ci-app-audit` | each declared GitHub App's permissions, events and installations match live (`apps` extra) | [github-apps](docs/github-apps.md) |
 | `ci-pr-token-check` | the pr-token record lines in a log or annotation dump parse and are clean | [github-apps](docs/github-apps.md#reading-the-pr-token-record) |
+| `ci-repo-settings-audit` | every repository of an account is declared and its security settings (secret scanning, Dependabot alerts, CodeQL, immutable releases, ...) match live (`apps` extra) | [repo-settings](docs/repo-settings.md) |
 
 </details>
 

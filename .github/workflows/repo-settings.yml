@@ -1,0 +1,101 @@
+# repo-settings -- an account's declared repository security settings held to live
+# (ci-repo-settings-audit), callable by any repo. app-audit.yml's sibling: Apps there, repositories here.
+#
+#   on:
+#     schedule: [{cron: "17 6 * * *"}]
+#     workflow_dispatch:
+#   jobs:
+#     repos:
+#       uses: mjdevaccount/ci-kit/.github/workflows/repo-settings.yml@v1
+#       with:
+#         manifest: ci/github-repo-settings.yml
+#         client-id: Iv23liEXAMPLE        # an App installed on every audited repository
+#       secrets:
+#         app-private-key: ${{ secrets.EXAMPLE_BOT_PRIVATE_KEY }}
+#
+# Red = drift (exit 1) or could not look (exit 2). Secret scanning, push protection, Dependabot
+# alerts, private vulnerability reporting, immutable releases, CodeQL default setup and visibility
+# all change on settings pages that no commit or run records, and a switch turned off fails OPEN.
+# The caller runs this on a schedule and something OUTSIDE it watches that the schedule stays green
+# and alive. The read token is an installation token of the caller's App scoped to
+# administration:read (+ metadata), minted per run and revoked at job end by
+# actions/create-github-app-token; it reaches the tool through the environment only.
+name: repo-settings
+
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        description: the settings manifest (YAML or JSON) in the caller's checkout
+        type: string
+        default: ci/github-repo-settings.yml
+      client-id:
+        description: the client id (or app id) of the App whose key is `app-private-key` ('' = read with `read-token`)
+        type: string
+        default: ""
+      secure-runner:
+        description: the secure pool's runs-on, a JSON label list ('' = the CI_SECURE_RUNNER switch, else hosted) -- docs/pr-ops/push-token.md
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: the App's private key (PEM); the job mints an administration:read installation token from it
+        required: false
+      read-token:
+        description: a token with Administration read on every audited repository, used when no App is given
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: audit
+    runs-on: ${{ inputs.secure-runner && fromJSON(inputs.secure-runner) || vars.CI_SECURE_RUNNER && fromJSON('["self-hosted","home-secure"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: arguments
+        id: args
+        shell: bash
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          CLIENT_ID: ${{ inputs.client-id }}
+          HAS_KEY: ${{ secrets.app-private-key != '' }}
+          HAS_TOKEN: ${{ secrets.read-token != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "::error title=repo-settings::manifest path '$MANIFEST' holds characters this workflow will not pass"; exit 2; }
+          if [ -n "$CLIENT_ID" ]; then
+            [ "$HAS_KEY" = true ] || { echo "::error title=repo-settings::client-id $CLIENT_ID but the app-private-key secret is empty"; exit 2; }
+          elif [ "$HAS_TOKEN" != true ]; then
+            echo "::error title=repo-settings::no App (client-id + app-private-key) and no read-token: the job's own token reads one repository, not the account"; exit 2
+          fi
+          echo "manifest=$MANIFEST" >> "$GITHUB_OUTPUT"
+      - name: mint the read token (administration:read, revoked at job end)
+        id: mint
+        if: inputs.client-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          # never every input empty: with NO permission input the token inherits the installation's
+          # whole set (create-github-app-token README); this one reads settings and nothing else
+          permission-administration: read
+          permission-metadata: read
+      - name: the declared settings against live
+        uses: mjdevaccount/ci-kit@v1
+        env:
+          GH_TOKEN: ${{ steps.mint.outputs.token || secrets.read-token }}
+        with:
+          tool: ci-repo-settings-audit
+          args: --manifest ${{ steps.args.outputs.manifest }}
+      - name: ci-repo-settings-audit selftest (bad = 1, good = 0, blind = 2 on synthetic repositories)
+        if: always()
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-repo-settings-audit
+          args: --selftest

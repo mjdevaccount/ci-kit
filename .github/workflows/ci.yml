@@ -241,6 +241,12 @@ jobs:
         with:
           tool: ci-app-audit
           args: --selftest
+      # v1.89.0: the repository-settings audit, the same extra, through the action
+      - name: repo-settings-audit selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-repo-settings-audit
+          args: --selftest
       - name: write a sample pr-token record
         shell: bash
         run: |

@@ -72,8 +72,9 @@ LABEL_KEYS = ("repo", "keep", "canary")
 CACHE_KEYS = {"dir", "max_bytes", "env", "set"}
 REGISTRY_KEYS = ("image", "name", "addr", "debug_addr", "dir", "upstream", "ttl", "max_bytes", "log_environment")
 
-# at least one segment: `/` alone (a work_root or cache dir of the whole host) is refused
-_PATH = re.compile(r"^/(?:[A-Za-z0-9._-]+/?)+$")
+# at least one segment: `/` alone (a work_root or cache dir of the whole host) is refused. Linear:
+# `(?:seg/?)+` backtracked exponentially on "/" + "-" * n + "!" (CodeQL py/redos, ci-kit alert 4)
+_PATH = re.compile(r"^/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/?$")
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 _PREFIX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*_$")
 _DOCKER_LABEL = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
