@@ -126,6 +126,13 @@ the decision. The secure instance runs the disk upkeep in line: a concurrent gue
 as an isolation violation. The three boot facts (OOM kills, boot time, kernel) are one exec.
 `tests/test_runners_supervisor_maint.py` holds the join both ways.
 
+THE DECISION, TIMED APART FROM WHAT IT SERVES (v1.92.0). `<prefix>runner_decide_seconds` runs from
+the lock to the first publish, so it carries every reclaim and start the plan granted (a mint and a
+guest exec each) -- a busy tick that starts ten runners reads as a slow reader there
+(2026-12-02: p90 53 s under load against 18 s idle, reads already 8-wide). `<prefix>runner_plan_seconds`
+stops at the allocator's answer: every GitHub read plus the allocator, nothing served. A bar on how
+long a tick spends READING before it can decide reads `plan`; `decide` stays as decide-plus-serve.
+
 The other two are SOURCED, never run, and read their inputs from the
 environment they are sourced in:
 
