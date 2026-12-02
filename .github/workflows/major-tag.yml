@@ -28,8 +28,7 @@ on:
   schedule:
     - cron: '17 6 * * *'
 
-permissions:
-  contents: write
+permissions: {}   # job level below (Scorecard TokenPermissions)
 
 concurrency:
   group: major-tag
@@ -37,6 +36,8 @@ concurrency:
 
 jobs:
   follow:
+    permissions:
+      contents: write   # moves each vX tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

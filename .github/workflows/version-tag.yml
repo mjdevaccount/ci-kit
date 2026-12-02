@@ -59,9 +59,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  actions: write
+permissions: {}   # job level below (Scorecard TokenPermissions): no other job inherits a write
 
 concurrency:
   group: version-tag-${{ github.repository }}
@@ -70,6 +68,9 @@ concurrency:
 jobs:
   tag:
     name: tag
+    permissions:
+      contents: write
+      actions: write
     runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
