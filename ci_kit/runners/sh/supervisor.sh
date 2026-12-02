@@ -1495,6 +1495,12 @@ decide() { # state prev_head live_free -> the allocator's plan on stdout; nonzer
 }
 plan="$(decide "${state}" "${prev_head}" "${live_free}")" \
   || { fail_note "allocator failed on ${state}"; publish; exit 2; }
+# THE DECISION ITSELF, timed (v1.92.0, 2026-12-02): lock to the allocator's plan -- every GitHub read
+# and the allocator, nothing it then serves. runner_decide_seconds (below) runs on to the first
+# publish, so it also carries every reclaim and every start the plan granted (a mint + a guest exec
+# each): a busy tick that starts ten runners read as a slow READER there (2026-12-02: p90 53 s
+# under load, 18 s idle, reads already 8-wide). A bar on how long the tick READS reads this one.
+PLAN_S=$(( $(date +%s) - TICK_T0 ))
 # THE TRACE: every run's allocator input and answer, one JSON line, last 600 lines (ticks plus re-decides that started something; ~4h of ticks alone,
 # ~1.5h when up to ~15 re-decides a run start something; at the
 # timer) in ${RUN}. A start nobody logged could not be traced to the pass that granted it (a heavy pool
@@ -1630,6 +1636,7 @@ emit "${MP}runner_redecide_enabled ${REDECIDE}"
 # starts. A job queued just after a tick's reads waits for the NEXT tick's decision, so this is the
 # floor under every job wait; nothing published it while serial reads made it 2-6 minutes.
 emit "${MP}runner_decide_seconds $(( $(date +%s) - TICK_T0 ))"
+emit "${MP}runner_plan_seconds ${PLAN_S}"
 if [[ "${MEMO_PAR}" =~ ^[1-9][0-9]*$ ]]; then emit "${MP}runner_read_parallelism ${MEMO_PAR}"; else emit "${MP}runner_read_parallelism 1"; fi
 
 stop_sampler
