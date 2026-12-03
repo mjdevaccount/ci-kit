@@ -33,7 +33,27 @@ at their core, and only here. The composite action installs it for these tools o
 
 `sqlast` (python module to parsed SQL `Site`s) and `sqllit` (python module to SQL string
 literals, tokenizer-based, no parse) are the shared readers. Statement heads: SELECT, INSERT,
-UPDATE, DELETE, WITH, CREATE ... AS, and since v1.9.0 TRUNCATE.
+UPDATE, DELETE, WITH, CREATE ... AS, since v1.9.0 TRUNCATE, and since v1.93.0 MERGE INTO
+(upper-case only) and a CTE whose name sqlglot tokenizes as a keyword (`WITH ref AS`).
+`sqlast.sites(..., on_unparsed=)` (v1.93.0) is for a reader that COUNTS what it could not
+parse instead of stopping: each unparseable value goes to the callback and the module is still
+read. A gate leaves it unset, so its first unparseable value is still exit 2.
+
+## The code-edge reader (`code_edges`, v1.93.0)
+
+Not a gate: a map. `python -m ci_kit.sql.code_edges ROOT --dirs DIR [DIR ...] --out FILE.json`
+reads every SQL value in `DIR/*.py` (a `*` in DIR is one path segment, expanded sorted) and writes
+`{edges: [{src, dst, kind}], files, parsed, failed, holes, unparsed}`: one edge per (module,
+`schema.table`, `reads`|`writes`). `writes` is the TARGET of an INSERT / UPDATE / DELETE / MERGE /
+TRUNCATE (a CTE's included), a CREATE TABLE .. AS or a SELECT .. INTO; the SELECT feeding an
+INSERT, an UPDATE's FROM and a DELETE's USING are reads, and a table both written and read in one
+statement is `writes`. Names fold the Postgres way (unquoted to lower case). Unqualified names are
+not edges (a CTE alias looks the same), nor is a name with an unresolved f-string hole (`s.{t}`):
+those are counted in `holes`. Coverage is part of the answer: an unparseable value or module is
+counted in `failed` and named in `unparsed`, never dropped. Exit 0 written, 2 did not look (a DIR
+that does not exist, a pattern that matches nothing, a DIR with no python file, an unwritable
+`--out`). Built to run at image build time, so the map ships as a file and the
+kit stays out of the runtime image.
 
 Each gate keeps its detection here and takes its voice (gate name, re-run command, doc pointer,
 baseline paths) from a `Config`, so a repo that already had the gate keeps its output

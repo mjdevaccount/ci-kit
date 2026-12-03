@@ -10,6 +10,9 @@ with a `--` / `/* */` comment, and `WITH t(a) AS`.
 TRUNCATE (v1.9.0): a write the head cut never opened, so no gate read a TRUNCATE value or the
 statements chained after it (`TRUNCATE a; DELETE FROM b`). a consumer's `lint_sql_placement`
 carried its own fold + parse for it over this package's privates; that branch moved here.
+
+MERGE INTO (v1.93.0, upper-case only) and a CTE whose name tokenizes as a keyword (`WITH ref AS`)
+were both read as prose until the code-edge reader went looking for every write.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from sqlglot.tokens import Token, TokenType
 _DIALECT = Postgres()
 #: a hole in a folded value (an f-string `{x}`, a name the fold could not reach)
 INTERP = "__interp__"
-_HEADS = ("SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "CREATE", "TRUNCATE")
+_HEADS = ("SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "CREATE", "TRUNCATE", "MERGE")
 _LEAD_PAIRS = {TokenType.INSERT: TokenType.INTO, TokenType.DELETE: TokenType.FROM}
 #: what may stand between UPDATE and SET: `[ONLY] schema.table [AS] alias`
 _UPDATE_TARGET = {TokenType.VAR, TokenType.DOT, TokenType.ALIAS, TokenType.ONLY}
@@ -59,7 +62,7 @@ def leads_sql(text: str) -> bool:
     if first == TokenType.SELECT:
         return True
     if first == TokenType.WITH:
-        return _with_as(kinds[1:])
+        return _with_as(kinds[1:], toks[1].text if len(toks) > 1 else "")
     if first in _LEAD_PAIRS:
         return len(kinds) > 1 and kinds[1] == _LEAD_PAIRS[first]
     if first == TokenType.UPDATE:
@@ -68,6 +71,9 @@ def leads_sql(text: str) -> bool:
         return _create_as(kinds[1:])
     if first == TokenType.TRUNCATE:
         return len(toks) > 1 and (body[:8] == "TRUNCATE" or _truncate_target(toks[1:3]))
+    if first == TokenType.MERGE:
+        # upper-case only, like a bare TRUNCATE target: "merge into main" is prose
+        return body[:5] == "MERGE" and kinds[1:2] == [TokenType.INTO]
     return False
 
 
@@ -81,11 +87,15 @@ def _truncate_target(toks: list[Token]) -> bool:
             or (bool(toks) and toks[0].text == INTERP))
 
 
-def _with_as(kinds: list[TokenType]) -> bool:
-    """`WITH x AS (`, `WITH x(a, b) AS (`, `WITH RECURSIVE` -- never "with no rows ..."."""
+def _with_as(kinds: list[TokenType], name: str = "") -> bool:
+    """`WITH x AS (`, `WITH x(a, b) AS (`, `WITH RECURSIVE` -- never "with no rows ...".
+
+    The CTE name is any bare identifier, not only a VAR token: sqlglot tokenizes a name that is
+    also a keyword (`ref`, `source`-like words) as that keyword, and `WITH ref AS (...)` was
+    read as prose -- a real statement no gate saw (found 2026-12-03 by the code-edge reader)."""
     if kinds[:1] == [TokenType.RECURSIVE]:
         return True
-    if len(kinds) < 2 or kinds[0] != TokenType.VAR:
+    if len(kinds) < 2 or (kinds[0] != TokenType.VAR and not name.isidentifier()):
         return False
     rest = kinds[1:]
     if rest[0] == TokenType.ALIAS:
