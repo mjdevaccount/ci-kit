@@ -52,7 +52,11 @@ There is no checkout: git reads PR heads as data in a temp repo. The caller temp
 header: an hourly backstop cron + `workflow_dispatch` (pr-autoupdate's `train-workflow` dispatches
 the rest) + `pull_request_target` labeled/closed + `workflow_run` of CI/review.
 `pull_request_target`, not `pull_request`: the BASE branch's copy of the caller decides what runs
-with the token, so a PR cannot edit its own trigger into a token exfiltration.
+with the token, so a PR cannot edit its own trigger into a token exfiltration. **A PUBLIC caller
+cannot use it**: GitHub's default Actions policy blocks `pull_request_target` there (enforced
+2026-12-02, a `startup_failure` with no job) unless an event policy allows it; drop those two
+triggers (the backstop cron and pr-autoupdate's dispatch still start the train), or kick a dispatch
+from `pull_request` with GITHUB_TOKEN as pr-autoupdate's caller template does.
 
 A caller must also have: rebase merges ALLOWED on the base branch (the train lands by rebase so
 main keeps one commit per PR); the review gate at a ci-kit with the train path (v1.25.0+), or every
