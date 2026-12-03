@@ -26,7 +26,10 @@ job's `if:`) is the header of `.github/workflows/pr-autoupdate.yml`. That `if:` 
 event-only skips in the update job itself, with **no separate gate job**: on a single-use pool a
 gate costs a whole runner, as much as the pass it debounces (measured on a consumer, one day: 289
 gates, 142 said go). List `synchronize` beside `auto_merge_enabled` in the caller's
-`pull_request_target` types, or a new head on an armed PR starts no pass.
+`pull_request` types, or a new head on an armed PR starts no pass. Those events run the caller's
+`kick` job only (GITHUB_TOKEN, `actions: write`, no secret), which dispatches the caller on the
+default branch (v1.92.1): `pull_request_target` is BLOCKED by GitHub's default Actions policy on a
+public repository since 2026-12-02 (every arm ended `startup_failure`).
 
 The job runs on the caller's SECURE pool (`secure-runner`, else the `CI_SECURE_RUNNER` switch for
 the fixed labels `[self-hosted, home-secure]`, a pool with no docker socket), reading the token

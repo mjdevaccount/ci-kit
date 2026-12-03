@@ -334,18 +334,20 @@ jobs:
 ## pr-autoupdate.yml
 
 The armed-PR updater ([pr-ops/autoupdate.md](pr-ops/autoupdate.md)); output `relock` and `heal`.
-The full caller template (push, `pull_request_target` `auto_merge_enabled` + `synchronize`,
+The full caller template (push, `pull_request` `auto_merge_enabled` + `synchronize` through a `kick` job,
 `workflow_run`, `workflow_dispatch`, and the job's `if:`) is the file's header.
 
 ```yaml
 on:
   push: { branches: [main] }
-  pull_request_target: { types: [auto_merge_enabled, synchronize] }
+  pull_request: { types: [auto_merge_enabled, synchronize] }   # the KICK job only (header)
   workflow_dispatch:
-concurrency: { group: pr-autoupdate, cancel-in-progress: false }
+concurrency: { group: pr-autoupdate, cancel-in-progress: false }   # the kick's own group: header
 permissions: { contents: read, pull-requests: read, checks: read, statuses: read, actions: read }
 jobs:
+  # kick: (the header's template) -- GITHUB_TOKEN only; dispatches this caller on the default branch
   update:
+    if: github.event_name != 'pull_request'
     uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
     with: { max-in-flight: 1, required-checks: "test" }
     secrets:

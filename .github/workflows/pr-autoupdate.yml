@@ -5,20 +5,31 @@
 #
 #   on:
 #     push: { branches: [main] }
-#     pull_request_target: { types: [auto_merge_enabled, synchronize] }   # arming (v1.32.0) and a NEW HEAD (v1.45.0) each start a pass
+#     pull_request: { types: [auto_merge_enabled, synchronize] }   # arming (v1.32.0) and a NEW HEAD (v1.45.0) each KICK a pass (v1.92.1)
 #     workflow_run:                                 # a held PR is reconsidered when its checks finish
 #       workflows: [CI, review-gate]                # only workflows that can finish LAST on a PR head
 #       types: [completed]
 #     workflow_dispatch:
-#   concurrency: { group: pr-autoupdate, cancel-in-progress: false }
+#   concurrency:   # a kick runs no pass: its own group, so it never queues behind one
+#     group: ${{ github.event_name == 'pull_request' && format('pr-autoupdate-kick-{0}', github.event.pull_request.number) || 'pr-autoupdate' }}
+#     cancel-in-progress: false
 #   permissions: { contents: read, pull-requests: read, checks: read, statuses: read, actions: read }
 #   jobs:
+#     kick:   # the PR's own copy of this file: GITHUB_TOKEN only, no secret, dispatches main's copy
+#       if: >-
+#         github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+#         && (github.event.action != 'synchronize' || github.event.pull_request.auto_merge != null)
+#       runs-on: ubuntu-latest
+#       permissions: { actions: write }
+#       steps:
+#         - env: { GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}", BASE: "${{ github.event.repository.default_branch }}" }
+#           run: gh workflow run YOUR-CALLER.yml -R "$REPO" --ref "$BASE"
 #     update:
 #       # a skipped job takes no runner: main's own CI (the push already ran this sha) and a
 #       # cancelled run can change nothing. Decide that HERE, never in a separate "gate" job: on a
 #       # single-use pool a gate job costs a whole runner, as much as the pass it was to save.
 #       if: >-
-#         github.event_name != 'workflow_run'
+#         (github.event_name != 'workflow_run' && github.event_name != 'pull_request')
 #         || (github.event.workflow_run.event == 'pull_request'
 #             && github.event.workflow_run.conclusion != 'cancelled')
 #       uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1
@@ -70,10 +81,8 @@
 # runner. Nothing here refuses that configuration.
 # A NEW HEAD ON AN ARMED PR STARTS NO PASS unless the caller lists `synchronize` beside
 # `auto_merge_enabled` above (a consumer, 2026-11-26: a fix push at 04:43:08Z, the next pass at
-# 04:53:46Z, the branch updated by hand in between). Guard it to armed same-repo PRs, so an
-# unarmed PR's pushes start nothing:
-#   if: github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository
-#       && (github.event.action != 'synchronize' || github.event.pull_request.auto_merge != null))
+# 04:53:46Z, the branch updated by hand in between). The kick's guard (template above) holds it to
+# armed same-repo PRs, so an unarmed PR's pushes start nothing.
 #
 # THE HEAD HOLDS A SLOT (v1.45.0, with `queue-hold`; ci_kit/pr_queue.py `reserve`). A stale head
 # that can land takes one of the `max-in-flight` slots whether this pass updates it or it still
@@ -109,11 +118,15 @@
 # A refused arm or tick is a red run. Needs nothing new: the `token` already
 # holds Pull requests RW.
 #
-# ARMING STARTS THE QUEUE (v1.32.0): without `pull_request_target: { types: [auto_merge_enabled] }`
-# in the caller's `on:`, a newly armed PR waits for the next push to main or check-workflow run --
-# arming is neither. pull_request_target runs the BASE copy of the caller with its secrets; this
-# workflow checks out no PR code, so that is safe. Guard the caller's job against a fork's PR:
-#   if: github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository
+# ARMING STARTS THE QUEUE (v1.32.0): without `pull_request: { types: [auto_merge_enabled] }` in the
+# caller's `on:`, a newly armed PR waits for the next push to main or check-workflow run -- arming
+# is neither. THE ARM IS A KICK (v1.92.1): `pull_request` runs the PR's OWN copy of the caller, so
+# the caller's `kick` job (template above) holds only GITHUB_TOKEN (`actions: write`), names no
+# secret, and dispatches the caller on the default branch, whose copy runs THIS workflow with the
+# secrets -- a dispatch made with GITHUB_TOKEN does start a run. The `update` job skips the arm event.
+# NOT `pull_request_target`: GitHub's default Actions policy BLOCKS it on a public repository
+# (enforced 2026-12-02; every arm ended `startup_failure`, no job) unless an event policy allows it.
+# A private repo's caller still on it works, but the kick is the one shape for both.
 #
 # THE HEAL LADDER (`heal`, v1.33.0; ci_kit/pr_ladder.py): a conflict, or a JUDGMENT red, on an
 # armed PR is dispatched -- at most once per head, recorded as a PR-comment marker first -- to the
@@ -422,7 +435,7 @@ jobs:
       CI_KIT_HEAD_FAIL_FAST: ${{ inputs.head-fail-fast }}
       CI_KIT_HEAD_VERDICT_WAIT_S: ${{ inputs.head-verdict-wait-seconds }}
       CI_KIT_EVENT: ${{ github.event_name }}
-      # a PUSH's previous sha only. `github.event.before` exists on `pull_request_target: synchronize`
+      # a PUSH's previous sha only. `github.event.before` exists on a PR `synchronize` event
       # too, where it is the PR's PREVIOUS HEAD: read as main's previous sha it would let the
       # out-of-queue check compare the queue head against its own old head (review of v1.45.0, R1)
       CI_KIT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
