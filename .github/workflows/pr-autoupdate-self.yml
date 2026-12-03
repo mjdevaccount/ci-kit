@@ -28,11 +28,15 @@ on:
     types: [completed]
   # ARMING STARTS THE QUEUE (v1.32.0). Arming auto-merge changes the queue (a new member) but is
   # neither a push to main nor a CI run, so an armed PR waited for the next one -- or a hand
-  # dispatch (Scraper#161, home-host#245, trade-infra#888, 2026-11-14). pull_request_target runs
-  # the BASE branch's copy of this file with the base's secrets and checks out NO PR code (the job
-  # below runs ci-kit@v1 against the API only), so a PR cannot change what runs. Only someone with
-  # write access can arm auto-merge; the job guard also refuses a fork's PR.
-  pull_request_target:
+  # dispatch (three consumer PRs, 2026-11-14).
+  # THE ARM IS A KICK, NOT A PASS (v1.92.1). It was `pull_request_target`, which GitHub's default
+  # Actions policy BLOCKS on a public repository since 2026-12-02: every arm here ended
+  # `startup_failure` with no job (run 46995976769). `pull_request` is allowed, but it runs the PR's
+  # OWN copy of this file, so it never gets the pass or a secret: the `kick` job below holds only
+  # GITHUB_TOKEN (actions: write) and dispatches this workflow on main, whose copy runs the pass with
+  # the secrets -- a PR still cannot change what runs with the token. A dispatch made with
+  # GITHUB_TOKEN DOES start a run (GitHub's one exception, with repository_dispatch).
+  pull_request:
     types: [auto_merge_enabled]
   workflow_dispatch:
 
@@ -47,25 +51,45 @@ permissions:
   actions: read
 
 concurrency:
-  # one updater at a time, queued, never cancelled
-  group: pr-autoupdate-self
+  # one updater at a time, queued, never cancelled. An arm's kick has its own group: it runs no
+  # pass, so it never waits behind one (or is replaced as the group's one pending run).
+  group: ${{ github.event_name == 'pull_request' && format('pr-autoupdate-self-kick-{0}', github.event.pull_request.number) || 'pr-autoupdate-self' }}
   cancel-in-progress: false
 
 jobs:
+  # THE ARM'S KICK (v1.92.1): dispatch a pass on main and nothing else. GITHUB_TOKEN only, scoped
+  # to `actions: write`; no secret is named in this job, and none reaches it on a fork's PR either
+  # (a fork cannot arm auto-merge, and its token is read-only -- the guard skips it anyway).
+  kick:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch a queue pass on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh workflow run pr-autoupdate-self.yml -R "$REPO" --ref "$BASE"
+          echo "armed #$PR: dispatched pr-autoupdate-self on $BASE" >> "$GITHUB_STEP_SUMMARY"
   update:
     # A skipped job takes no runner: main's own CI finishing (the push trigger already ran for that
-    # sha) and a cancelled (superseded) PR run can change nothing in the queue. A fork's PR never
-    # gets the token job (pull_request_target hands it the base's secrets).
+    # sha) and a cancelled (superseded) PR run can change nothing in the queue. An arm (`pull_request`)
+    # never runs the pass: that copy of this file is the PR's (the `kick` job above hands it to main).
     if: >-
-      (github.event_name != 'workflow_run' && github.event_name != 'pull_request_target')
+      (github.event_name != 'workflow_run' && github.event_name != 'pull_request')
       || (github.event_name == 'workflow_run'
           && github.event.workflow_run.event == 'pull_request'
           && github.event.workflow_run.conclusion != 'cancelled')
-      || (github.event_name == 'pull_request_target'
-          && github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/pr-autoupdate.yml
     with:
-      # SERIAL QUEUE (operator, 2026-11-14: one PR at a time per repo; trade-data's shape since
+      # SERIAL QUEUE (operator, 2026-11-14: one PR at a time per repo; a consumer's shape since
       # 2026-10-24): one armed PR tested against current main at a time, lowest PR number first; a
       # PR whose own required checks are red or running is held. Updating every armed PR on every
       # push re-ran CI on all of them for one merge -- under strict only ONE PR merges per main sha.
