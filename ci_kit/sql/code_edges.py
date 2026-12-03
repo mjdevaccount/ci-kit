@@ -136,7 +136,7 @@ def code_edges(root: pathlib.Path | str, dirs: Sequence[str]) -> dict[str, Any]:
             try:
                 source = path.read_text(encoding="utf-8-sig")
                 tree = ast.parse(source, filename=rel)
-            except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as exc:
+            except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as exc:  # blind-ok: counted in `failed`
                 unparsed.append(f"{rel}: the module could not be read ({type(exc).__name__}: {exc})")
                 continue
             for site in sqlast.sites(rel, source, tree, on_unparsed=lambda e: unparsed.append(str(e))):
