@@ -43,7 +43,7 @@ runs:
     # (setup-uv src/version/resolve.ts ExactVersionResolver) and a tool-cache hit then skips the
     # download (src/setup-uv.ts tryGetFromToolCache): no request at all. Every setup-uv step in
     # this repo pins the same version under the annotation; Renovate moves them together.
-    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         download-from-astral-mirror: false
         # renovate: datasource=github-releases depName=astral-sh/uv

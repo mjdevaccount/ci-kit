@@ -198,7 +198,7 @@ jobs:
           python3 -m ci_kit.pr_relock prepare --event "$EVENT" --head-repo "$HEAD_REPO" --repo "$GITHUB_REPOSITORY"
           --ref "$HEAD_REF" --branch-prefix "$PREFIX" --lockfiles "$LOCKFILES" --base "$BASE"
           --state-file "$RUNNER_TEMP/relock.json"
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.prepare.outputs.uv == 'true'
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
