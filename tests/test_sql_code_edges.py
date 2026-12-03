@@ -70,6 +70,24 @@ def test_a_name_with_a_hole_is_counted_never_an_edge() -> None:
     assert len(holes) == 2
 
 
+@pytest.mark.parametrize("body", [
+    "SELECT * FROM s.t{x}", "SELECT * FROM s.t_{x}", "SELECT * FROM {x}_raw.t",
+    "INSERT INTO s.t{x} (a) VALUES (1)",
+])
+def test_a_hole_GLUED_to_a_name_maps_nothing_from_the_value(tmp_path: pathlib.Path, body: str) -> None:
+    """The fill spaces a hole off, so `s.t{x}` parses as `s.t` aliased: a wrong name, once a wrong
+    WRITE. Found at review; no name in such a value is trusted, all are counted as holes."""
+    _write(tmp_path, "src/r.py", "def f(x):" + NL + f"    return f'{body}'" + NL)
+    got = ce.code_edges(tmp_path, ["src"])
+    assert got["edges"] == [] and got["holes"] == 1
+
+
+def test_a_hole_that_is_a_whole_clause_keeps_the_value(tmp_path: pathlib.Path) -> None:
+    _write(tmp_path, "src/r.py", "def f(where):" + NL + "    return f'SELECT * FROM s.t {where}'" + NL)
+    got = ce.code_edges(tmp_path, ["src"])
+    assert got["edges"] == [{"src": "src/r.py", "dst": "s.t", "kind": "reads"}] and got["holes"] == 0
+
+
 def test_a_MERGE_writes_its_target_only() -> None:
     sql = ("MERGE INTO a.x t USING b.y s ON t.k = s.k "
            "WHEN MATCHED THEN UPDATE SET c = s.c WHEN NOT MATCHED THEN INSERT (k) VALUES (s.k)")

@@ -21,8 +21,10 @@ A table both written and read in one statement (`INSERT INTO t SELECT .. FROM t`
 Only schema-qualified names (`schema.table`) are edges: an unqualified name is a CTE alias as often
 as it is a table, and a map that guessed would be wrong silently. Names are Postgres-normalised
 (unquoted folds to lower case, quoted keeps its case). A name with a hole in it (`s.{t}`, an
-f-string the fold could not resolve) is not an edge either: it is counted in `holes`, so the map
-says how many table references it could not name.
+f-string the fold could not resolve) is not an edge either, and neither is any name in a value whose
+hole is GLUED to a word (`s.t{x}`, `{x}_raw.t`: the fill spaces the hole off, so the name parses as a
+different, wrong one). Both are counted in `holes`, so the map says how many table references it
+could not name.
 
 COVERAGE IS PART OF THE ANSWER. A value sqlglot cannot parse, or a module python cannot parse, is
 counted in `failed` and named in `unparsed`; the rest of the tree is still read. A map that dropped
@@ -140,6 +142,9 @@ def code_edges(root: pathlib.Path | str, dirs: Sequence[str]) -> dict[str, Any]:
             for site in sqlast.sites(rel, source, tree, on_unparsed=lambda e: unparsed.append(str(e))):
                 parsed += 1
                 for stmt in site.statements:
+                    if site.glued:   # no name in it can be trusted: every table reference is a hole
+                        holes.extend(table_name(t) for t in stmt.find_all(exp.Table))
+                        continue
                     for name, kind in statement_edges(stmt, holes):
                         if (rel, name, kind) not in seen:
                             seen.add((rel, name, kind))

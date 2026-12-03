@@ -92,6 +92,9 @@ class Site:
     comments: dict[int, str] = field(default_factory=dict)   # python `#` comments by line
     #: (offset in the unprefixed value, python line, text) per physical line of the literal
     segments: list[tuple[int, int, str]] = field(default_factory=list)
+    #: a hole GLUED to a word (`s.t{x}`, `{x}_raw.t`): the fill spaces it off, so a name it was part
+    #: of parses as a different, wrong name. A reader that names tables must not trust this value.
+    glued: bool = False
 
     @property
     def exact(self) -> bool:
@@ -311,6 +314,7 @@ def sites(relpath: str, source: str, tree: ast.Module,
     lines = source.split(chr(10))
     out: list[Site] = []
     for node, pieces in values:
+        used = pieces
         try:
             try:
                 text, stmts, tokens, fill = _parse(pieces)
@@ -321,6 +325,7 @@ def sites(relpath: str, source: str, tree: ast.Module,
                 if templ == pieces:
                     raise
                 text, stmts, tokens, fill = _parse(templ)
+                used = templ
         except (Unparsed, SqlglotError) as exc:
             err = Unparsed(f"{relpath}:{node.lineno}: a SQL value sqlglot could not parse "
                            f"({exc}). Fix the SQL; if it is prose, do not open it with a SQL "
@@ -331,8 +336,26 @@ def sites(relpath: str, source: str, tree: ast.Module,
             continue
         out.append(Site(relpath, node.lineno, node.end_lineno or node.lineno, text, stmts,
                         tokens, comments,
-                        segments(node, lines, toks, fill, text.replace(":" + BIND_PREFIX, ":"))))
+                        segments(node, lines, toks, fill, text.replace(":" + BIND_PREFIX, ":")),
+                        glued_hole(used)))
     return out
+
+
+def _wordy(ch: str) -> bool:
+    return ch.isalnum() or ch in '_"'
+
+
+def glued_hole(pieces: list[str | None]) -> bool:
+    """A hole with a word character (or a quote) touching it on either side. `s.{t}` and `{sc}.u`
+    are not glued: the hole is a whole name part, and stays visible as `INTERP` in the name."""
+    for i, piece in enumerate(pieces):
+        if piece is not None:
+            continue
+        before = pieces[i - 1] if i > 0 else None
+        after = pieces[i + 1] if i + 1 < len(pieces) else None
+        if (before and _wordy(before[-1])) or (after and _wordy(after[0])):
+            return True
+    return False
 
 
 def one(sql: str, relpath: str = "<selftest>") -> Site:
