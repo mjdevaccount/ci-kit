@@ -42,7 +42,7 @@ from __future__ import annotations
 import ast
 import itertools
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from sqlglot import exp
@@ -299,8 +299,13 @@ def _parse(pieces: list[str | None]) -> tuple[str, list[exp.Expression], list[To
     raise Unparsed(" ".join(str(first_error).split())[:300])
 
 
-def sites(relpath: str, source: str, tree: ast.Module) -> list[Site]:
-    """Every SQL value in one parsed python module. Raises `Unparsed` naming file and line."""
+def sites(relpath: str, source: str, tree: ast.Module,
+          on_unparsed: Callable[[Unparsed], None] | None = None) -> list[Site]:
+    """Every SQL value in one parsed python module. Raises `Unparsed` naming file and line.
+
+    `on_unparsed`: a READER that counts its coverage (not a gate) hands it here; each value that
+    will not parse goes to it, and the rest of the module is still read. A gate leaves it None,
+    so its first unparseable value stops it (exit 2)."""
     values = _Module(tree).sql_values()
     comments, toks = py_tokens(source) if values else ({}, [])
     lines = source.split(chr(10))
@@ -317,9 +322,13 @@ def sites(relpath: str, source: str, tree: ast.Module) -> list[Site]:
                     raise
                 text, stmts, tokens, fill = _parse(templ)
         except (Unparsed, SqlglotError) as exc:
-            raise Unparsed(f"{relpath}:{node.lineno}: a SQL value sqlglot could not parse "
+            err = Unparsed(f"{relpath}:{node.lineno}: a SQL value sqlglot could not parse "
                            f"({exc}). Fix the SQL; if it is prose, do not open it with a SQL "
-                           f"verb") from exc
+                           f"verb")
+            if on_unparsed is None:
+                raise err from exc
+            on_unparsed(err)
+            continue
         out.append(Site(relpath, node.lineno, node.end_lineno or node.lineno, text, stmts,
                         tokens, comments,
                         segments(node, lines, toks, fill, text.replace(":" + BIND_PREFIX, ":"))))

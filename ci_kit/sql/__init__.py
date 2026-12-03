@@ -6,6 +6,7 @@ only here. Every gate keeps the kit's contract: exit 0 clean, 1 findings, 2 did-
 
   sqlast           python module -> parsed SQL `Site`s (the reader every gate shares)
   sqllit           python module -> SQL string literals (tokenizer-based, no parse)
+  code_edges       a tree -> which module reads / writes which table (a reader, JSON out)
   casts            asyncpg bind/cast footguns (rules A-D)            `ci-sql-casts`
   pit_reads        SQL wall-clock reads, a per-file count ratchet    `ci-pit-reads`
   decimal_reads    uncast NUMERIC columns in projections             `ci-decimal-reads`

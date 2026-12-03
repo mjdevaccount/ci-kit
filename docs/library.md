@@ -26,6 +26,7 @@ from ci_kit.ratchet import RatchetCount
 | `ci_kit/git_ssh.sh` | a private git dependency in a runner install ([gates/supply-chain.md](gates/supply-chain.md#git_sshsh-a-private-git-dependency-in-ci)) |
 | `ci_kit/pr_list.py` | the open-PR list as one narrow GraphQL query ([pr-ops/autoupdate.md](pr-ops/autoupdate.md#the-pr-list-ci_kitpr_listpy)) |
 | `ci_kit/sql/sqlast.py`, `ci_kit/sql/sqllit.py` | parsed-SQL readers, the `sql` extra ([gates/sql.md](gates/sql.md)) |
+| `ci_kit/sql/code_edges.py` | which module reads and which writes each table, as JSON ([gates/sql.md](gates/sql.md#the-code-edge-reader-code_edges-v1930)) |
 
 ## `discover`
 
