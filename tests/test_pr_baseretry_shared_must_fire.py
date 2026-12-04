@@ -112,6 +112,7 @@ def test_shared_names_is_pure_and_exact() -> None:
 @pytest.mark.parametrize("other", [
     {"statusCheckRollup": [{**RED, "conclusion": "CANCELLED"}]},        # finding 1: the queue's own cancel
     {"statusCheckRollup": [{**RED, "conclusion": "STARTUP_FAILURE"}]},  # no step ran: no evidence
+    {"statusCheckRollup": [{**RED, "conclusion": "ACTION_REQUIRED"}]},  # waiting on an approval
     {"labels": [{"name": "queue:parked"}]},                             # finding 2: not a candidate
     {"labels": [{"name": "autoland-off"}]},
     {"labels": [{"name": "conflict"}]},
@@ -121,11 +122,20 @@ def test_shared_names_is_pure_and_exact() -> None:
 ])
 def test_an_other_pr_that_is_no_evidence_is_not_shared_must_fire(monkeypatch: pytest.MonkeyPatch, other: dict) -> None:
     w = World(monkeypatch, [_pr(107), _pr(108, headRefOid=X, **other)], main=ALWAYS_GREEN)
+    since: dict[int, bool] = {}
+    real = br.evidence
+    monkeypatch.setattr(br, "evidence", lambda repo, p, *a, since=False, **k:
+                        since_seen(p, since) and real(repo, p, *a, since=since, **k))
+
+    def since_seen(p: dict, flag: bool) -> bool:
+        since[int(p["number"])] = flag
+        return True
+
     rc, summary = _run(w, cap=1, slots=2)
     assert 107 not in w.puts() and not any(n == 107 for n, _ in w.comments)
     assert any("#107: red and behind -> base-driven hold" in s and "never red on main at its base" in s
                and "shared red" not in s for s in summary), summary
-    assert not any(L2 in x for r in w.reads for x in r if "107" in str(r))  # the lone red reads nothing since
+    assert since[107] is False  # the lone red reads nothing since (review of af158db, finding 1)
 
 
 def test_failed_checks_is_the_real_failure_subset_of_red_checks() -> None:
@@ -135,5 +145,6 @@ def test_failed_checks_is_the_real_failure_subset_of_red_checks() -> None:
               {"__typename": "StatusContext", "context": "st", "state": "FAILURE"},
               {"__typename": "StatusContext", "context": "queue/position", "state": "FAILURE"}]
     assert redclass.failed_checks(rollup) == ["st", "t", "test"]
+    assert redclass.failed_checks([{**RED, "conclusion": "ACTION_REQUIRED"}]) == []
     assert set(redclass.failed_checks(rollup)) < set(redclass.red_checks(rollup))
     assert redclass.failed_checks(rollup, ("test",)) == ["test"]
