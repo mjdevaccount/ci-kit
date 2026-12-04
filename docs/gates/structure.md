@@ -68,6 +68,13 @@ until the table names it. Every consumer copied a caller block with no
 tracked is exit 2); the default mode applies it to each `--workflow` file as well. ci-kit's own CI
 runs `--callers`; a consumer that wants the check before merge adds the same step.
 
+**Callers (v1.99.0, `caller-event`).** A job calling a ci-kit reusable from a workflow wired to an
+event that reusable cannot start under (`CALLER_BLOCKED_EVENTS`) is a finding: `pr-autoupdate.yml` under
+`pull_request_target`, which GitHub's default Actions policy blocks on a public repository since
+2026-12-02. Every arm then ends `startup_failure` with no job -- no pass, no pr-token record, and no
+red check on any PR. ci-kit's own caller moved to the `pull_request` kick in v1.92.1; three public
+consumers' copies did not, and only an outside audit saw it. The kick is the one shape, public or private.
+
 `--workflow` is repeatable (default `.github/workflows/ci.yml`); a missing, unparseable or jobless
 workflow is exit 2. Branch protection naming the aggregate lives outside the checkout; an audit
 that reads the repository settings has to check that half.

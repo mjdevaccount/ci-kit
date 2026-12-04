@@ -34,6 +34,11 @@ and a pass ended exit 2 (2026-11-28):
                  block, else the workflow's) does not grant every permission it needs at its
                  level, or declares none. CALLER_READS is ci-kit's reusables' own blocks
                  (`required_by`), pinned equal by tests/test_ci_gate_callers_must_fire.py
+  caller-event   (v1.99.0) a job calling a CALLER_BLOCKED_EVENTS reusable from a workflow that event
+                 triggers: pr-autoupdate.yml under `pull_request_target`, which GitHub's default
+                 Actions policy blocks on a public repository since 2026-12-02 -- three public
+                 consumers' arms ended `startup_failure` for days, no job, no pr-token record, and
+                 only an outside audit saw it. ci-kit's own caller moved in v1.92.1; the copies did not
 
 Branch protection naming the aggregate is outside a checkout; an estate audit reads that.
 
@@ -69,12 +74,22 @@ CALLER_READS: dict[str, dict[str, str]] = {
                                                "consumer-words", "changelog-shipped", "repo-settings", "mcp-contract",
                                                "dependency-review", "unlocked-installs")},
 }
+#: a ci-kit reusable -> {trigger: why} a caller must not wire it to (caller-event, v1.99.0)
+CALLER_BLOCKED_EVENTS: dict[str, dict[str, str]] = {
+    "pr-autoupdate.yml": {
+        "pull_request_target": "GitHub's default Actions policy blocks that event on a public repository "
+                               "(enforced 2026-12-02: every arm ends startup_failure with no job, so no pass and no "
+                               "pr-token record). Arm with `pull_request: {types: [auto_merge_enabled]}` and the "
+                               "`kick` job of the reusable's caller template -- one shape, public or private",
+    },
+}
 # owner case-folded (GitHub resolves it either way); `./` is ci-kit calling its own reusable
 _KIT_USES = re.compile(r"^(?:(?i:mjdevaccount)/ci-kit/|\./)\.github/workflows/([\w.-]+)(?:@|$)")
 _LEVEL = {"read": 1, "write": 2}
 SKIP_ADVICE = ["GitHub counts a skipped job as a passing required check. One `if: always()` job running",
                "re-actors/alls-green over ${{ toJSON(needs) }}, needing every job, is the only required check."]
-CALLER_ADVICE = ["caller-perms: grant what it names in the block that reaches the job (a called workflow only narrows)."]
+CALLER_ADVICE = ["caller-perms: grant what it names in the block that reaches the job (a called workflow only narrows).",
+                 "caller-event: rewire the trigger as the reusable's caller template does (the event cannot start)."]
 ALLS_GREEN = "re-actors/alls-green@"
 _EXPR = re.compile(r"^\$\{\{\s*(.*?)\s*\}\}$", re.S)
 
@@ -214,6 +229,28 @@ def caller_findings(doc: dict, origin: str) -> list[str]:
             out.append(f"{origin}: caller-perms -- `{j}` calls ci-kit's {m.group(1)} but {where} lacks "
                        f"{', '.join(missing)}: a called workflow cannot widen the caller's GITHUB_TOKEN, and one "
                        f"asking for more than its caller grants does not start")
+    return out + _event_findings(doc, origin, jobs)
+
+
+def _on(doc: dict) -> dict:
+    """The workflow's `on:` as a mapping (PyYAML 1.1 reads the bare key `on` as True)."""
+    on = doc.get("on", doc.get(True))
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {str(e): None for e in on}
+    return on if isinstance(on, dict) else {}
+
+
+def _event_findings(doc: dict, origin: str, jobs: dict) -> list[str]:
+    """caller-event: a CALLER_BLOCKED_EVENTS reusable called from a workflow that event triggers."""
+    events = _on(doc)
+    out: list[str] = []
+    for j, body in jobs.items():
+        m = _KIT_USES.match(str((body if isinstance(body, dict) else {}).get("uses", "")).strip())
+        for ev, why in CALLER_BLOCKED_EVENTS.get(m.group(1), {}).items() if m else ():
+            if ev in events:
+                out.append(f"{origin}: caller-event -- `{j}` calls ci-kit's {m.group(1)} from a workflow `on: {ev}`: {why}")
     return out
 
 
@@ -294,6 +331,10 @@ _CALLER_MUTATIONS = [
     ("", "actions: read}", "actions: write}"),
     ("", "permissions: {contents: read, pull-requests: read, checks: read, statuses: read, actions: read}", "permissions: read-all"),
     ("", "pr-autoupdate.yml@v1", "pr-heal.yml@v1"),
+    ("caller-event", "permissions: {contents", "on: {pull_request_target: {types: [auto_merge_enabled]}}\npermissions: {contents"),
+    ("caller-event", "permissions: {contents", "on: [push, pull_request_target]\npermissions: {contents"),
+    ("caller-event", "permissions: {contents", "on: pull_request_target\npermissions: {contents"),
+    ("", "permissions: {contents", "on: {pull_request: {types: [auto_merge_enabled]}, push: {}}\npermissions: {contents"),
 ]
 
 
@@ -365,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
 
     return site_lint.check(
         ["--selftest"] if args.selftest else [], gate=GATE, scan=scan, selftest=selftest,
-        header=lambda n: (f"{GATE}: {n} finding(s) -- a caller is refused a read it needs:" if args.callers
+        header=lambda n: (f"{GATE}: {n} finding(s) -- a caller cannot start, or is refused a read:" if args.callers
                           else f"{GATE}: {n} finding(s) -- a job here can skip GREEN, or is refused a permission:"),
         advice=(CALLER_ADVICE if args.callers else SKIP_ADVICE + CALLER_ADVICE),
         ok=lambda: f"{GATE}: OK -- {', '.join(files)}")

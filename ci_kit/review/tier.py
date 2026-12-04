@@ -74,10 +74,11 @@ def _git(*args: str) -> str:
 
 def _bumps(mb: str, head: str, changed: list[str]) -> list[str]:
     """The PR's version bumps, or [] -- never an error: a diff this cannot read is reviewed, not red.
-    Bytes split on LF by bump_only; surrogateescape so a Latin-1 file cannot kill the gate."""
+    Bytes split on LF by bump_only; surrogateescape so a Latin-1 file cannot kill the gate. `-U1`:
+    one context line is how bump_only sees a `# renovate:` annotation above a changed line."""
     try:
         raw = subprocess.run(["git", "diff", "--no-renames", "--no-ext-diff", "--no-textconv",
-                              "--no-color", "-U0", mb, head], check=True, capture_output=True).stdout
+                              "--no-color", "-U1", mb, head], check=True, capture_output=True).stdout
         return bump_only(raw.decode("utf-8", "surrogateescape"), changed)
     except Exception as err:  # noqa: BLE001 -- any failure means "not a bump": the model reviews
         print(f"::warning::version-bump check could not read the diff ({type(err).__name__}): reviewing")
