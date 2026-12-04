@@ -247,13 +247,22 @@ publish() {
     # a false test as the block's LAST command made the group exit 1, so the file never moved.
     # retries: attempts CURL_RETRY spent on this tick's GETs. A GET that succeeds on its second try
     # logs 200 like any other, so without this a worsening link reads green (an alert on the retries).
+    # A FAILED READ SAYS WHOSE FAILURE IT WAS (2026-12-04): server_error = GitHub answered 5xx (its
+    # own incident: 00:35-01:25Z 12-04 one run's /jobs read 502'd every tick, both pools blind and
+    # retrying while the egress probe's api.github.com reads were clean); no_answer = no HTTP answer
+    # at all (000: connect/TLS/timeout, the link); error = anything else (4xx). One `error` bucket
+    # read the same either way, and CIRunnerGitHubRetrying blamed the link for GitHub's 502s.
+    # server_error_retries: the part of `retries` spent on reads whose LAST answer was 5xx (curl
+    # reports only the final code, so a 502 then 200 stays in the link's share). Unlabelled beside
+    # the total so a rule reading the total keeps its meaning across an install.
     if [ -r "${API_LOG:-}" ]; then
-      awk -v p="${MP}" '{ n[$1 == "304" ? "not_modified" : ($1 == "200" ? "ok" : "error")]++ }
+      awk -v p="${MP}" '{ n[$1 == "304" ? "not_modified" : ($1 == "200" ? "ok" : ($1 ~ /^5[0-9][0-9]$/ ? "server_error" : ($1 == "000" ? "no_answer" : "error")))]++ }
         $2 ~ /^[0-9]+$/ && (min == "" || $2 + 0 < min) { min = $2 + 0 }
-        $3 ~ /^[0-9]+$/ { retries += $3 }
+        $3 ~ /^[0-9]+$/ { retries += $3; if ($1 ~ /^5[0-9][0-9]$/) sretries += $3 }
         $4 ~ /^[0-9]+$/ { lim = $4 + 0 }
         END { for (k in n) printf "%sgithub_requests{result=\"%s\"} %d\n", p, k, n[k]
               printf "%sgithub_request_retries %d\n", p, retries
+              printf "%sgithub_request_server_error_retries %d\n", p, sretries
               if (min != "") printf "%sgithub_ratelimit_remaining %d\n", p, min
               if (lim != "") printf "%sgithub_ratelimit_limit %d\n", p, lim }' "${API_LOG}"
     fi
