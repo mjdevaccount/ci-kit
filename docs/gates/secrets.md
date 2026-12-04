@@ -165,6 +165,10 @@ nets
   bad or empty-matching regex, or zero files read is exit 2.
 - Several `--rule` blocks may share one file, each with its own declared set. `--exempt-suffix` is
   matched as written: `.md` does not exempt `NOTES.MD`.
+- **An exempt prefix expires itself** (v1.96.0). `--exempt-prefix DIR/` inside a rule excuses that
+  rule only, under that directory only (a tree imported whole, to be repointed later). The files
+  are still read: the summary names how many lines it excused, and a prefix holding no tracked file
+  or no live match any more is exit 2 until the flag is deleted -- the debt cannot outlive itself.
 - **Comments.** Comment lines are exempt, never more than the predecessor gate exempted (a
   differential test holds it). Comment openers depend on the file kind, each a subset of the
   predecessor's six; `--comment-prefix .j2={#` adds one (`*` = every file but PowerShell, whose
