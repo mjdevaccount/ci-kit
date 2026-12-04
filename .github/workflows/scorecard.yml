@@ -19,6 +19,17 @@
 # `id-token: write` and the Scorecard API's workflow restrictions, which it checks against the
 # producing workflow; a repository that wants the badge runs ossf/scorecard-action in its own file
 # (the action's README "Workflow Restrictions"). The job keeps to the approved action list anyway.
+#
+# THIS KIT'S OWN RELEASE CHANNEL IS NOT AN UNPINNED THIRD-PARTY ACTION (v1.97.0). Scorecard's
+# Pinned-Dependencies check calls every `uses: owner/repo@tag` third-party, so each
+# `mjdevaccount/ci-kit@v1` step a caller adds opened a medium alert -- and `v1` is a tag that moves
+# BY DESIGN (a fix ships by moving it, docs/versioning.md). Dismissing those by hand did not hold:
+# the alert re-opened as a new one whenever the check's score text changed (one caller line was
+# dismissed twice and opened a third time, 2026-12-02..03). So the `own-channel` step drops, before
+# the upload, exactly the Pinned-Dependencies results whose flagged ref is `<own-channel>@v<N>` or
+# `<own-channel>/<path>@v<N>`; code scanning then closes their alerts as fixed. Every other result
+# stays, an own ref at any other ref (`@main`, `@v1.2.3`) included. What was dropped is listed in
+# the job summary, and the 5-day artifact keeps the unfiltered SARIF next to the uploaded one.
 name: scorecard
 
 on:
@@ -28,6 +39,12 @@ on:
         description: the SARIF file name (also the artifact's)
         type: string
         default: scorecard.sarif
+      own-channel:
+        description: >-
+          owner/repo whose major-tag refs (`@v1`) are a release channel the caller follows on
+          purpose; their Pinned-Dependencies results are dropped before the upload ('' = keep all)
+        type: string
+        default: mjdevaccount/ci-kit
 
 permissions:
   contents: read
@@ -50,13 +67,51 @@ jobs:
           results_file: ${{ inputs.results-file }}
           results_format: sarif
           publish_results: false
+      # jq, not a ci_kit tool: the reusable runs at the same `v1` as the action, and a tool new in
+      # this release would be unknown to the action for the window before `v1` moves
+      # (tests/test_scorecard_own_channel_must_fire.py runs THIS script against real-shape SARIF)
+      - name: drop the own release channel's Pinned-Dependencies results
+        id: own-channel
+        env:
+          RESULTS: ${{ inputs.results-file }}
+          OWN: ${{ inputs.own-channel }}
+        run: |
+          set -euo pipefail
+          defs='
+            def own_major($own):
+              ([capture("^(?<ref>[^@[:space:]]+)@(?<tag>[^[:space:]]+)$")] | .[0]) as $m
+              | $m != null and ($m.tag | test("^v[0-9]+$"))
+                and ($m.ref == $own or ($m.ref | startswith($own + "/")));
+            def dropped($own):
+              .ruleId == "PinnedDependenciesID" and $own != ""
+              and ((.locations // []) | length > 0)
+              and all(.locations[]; (.physicalLocation.region.snippet.text // "") | own_major($own));
+          '
+          out="${RESULTS%.sarif}.uploaded.sarif"
+          before=$(jq '[.runs[].results[]] | length' "$RESULTS")
+          jq -r --arg own "$OWN" "$defs"'.runs[].results[] | select(dropped($own))
+            | .locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine) \(.region.snippet.text)"' \
+            "$RESULTS" > own-channel-dropped.txt
+          jq --arg own "$OWN" "$defs"'.runs |= map(.results |= map(select(dropped($own) | not)))' "$RESULTS" > "$out"
+          after=$(jq '[.runs[].results[]] | length' "$out")
+          dropped=$(wc -l < own-channel-dropped.txt)
+          if [ $((before - after)) -ne "$dropped" ]; then
+            echo "::error::own-channel filter removed $((before - after)) results but listed $dropped"; exit 2
+          fi
+          {
+            echo "### Scorecard: $before results, $dropped dropped as \`${OWN:-<none>}\` release-channel refs, $after uploaded"
+            sed 's/^/- /' own-channel-dropped.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "sarif=$out" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scorecard-sarif
-          path: ${{ inputs.results-file }}
+          path: |
+            ${{ inputs.results-file }}
+            ${{ steps.own-channel.outputs.sarif }}
           retention-days: 5
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: ${{ inputs.results-file }}
+          sarif_file: ${{ steps.own-channel.outputs.sarif }}
           # ignored in practice: Scorecard's SARIF sets runAutomationDetails (supply-chain/*), which wins
           category: scorecard

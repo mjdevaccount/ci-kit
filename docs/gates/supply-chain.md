@@ -171,7 +171,9 @@ Two thin reusables around first-party actions, pinned by SHA
   [`repo-settings.yml`](../repo-settings.md) and read by the preset's `vulnerabilityAlerts` below.
 - **`scorecard.yml`**: `ossf/scorecard-action` on the default branch, its SARIF uploaded to code
   scanning under the categories its SARIF names (`supply-chain/online-scm`, `/local`,
-  `/branch-protection`). A failing check is an open alert, counted with CodeQL's.
+  `/branch-protection`). A failing check is an open alert, counted with CodeQL's. Pinned-Dependencies
+  results for the kit's own major-tag channel (`ci-kit@v1`, followed on purpose) are dropped
+  before the upload, and listed in the job summary.
 
 Both need a public repository (dependency review and code scanning are GHAS features on private ones).
 
