@@ -690,6 +690,16 @@ The analyses land under the categories Scorecard's SARIF names for itself
 the upload step's `category: scorecard`: a SARIF's own `runAutomationDetails` wins. Filter alerts by
 the tool name (`Scorecard`), never by a category.
 
+**The kit's own release channel is not an unpinned third-party action.** Scorecard's
+Pinned-Dependencies check calls every `uses: owner/repo@tag` third-party, so each
+`mjdevaccount/ci-kit@v1` step (or `.../ci-kit/.github/workflows/<x>.yml@v1` call) opened a medium
+alert, though `v1` moves by design ([versioning.md](versioning.md)), and a hand dismissal did not hold: the
+alert re-opened as a new one when the score text changed. Before the upload, the `own-channel` step
+drops exactly the Pinned-Dependencies results whose flagged ref is `<own-channel>@v<N>` or
+`<own-channel>/<path>@v<N>`; code scanning closes their alerts as fixed. Every other result stays,
+an own ref at `@main` or `@v1.2.3` included. The job summary lists what was dropped and the
+artifact keeps the unfiltered SARIF beside the uploaded one. `own-channel: ''` keeps everything.
+
 ```yaml
 on:
   push: { branches: [main] }
@@ -705,3 +715,4 @@ jobs:
 | input | type | default | what |
 |---|---|---|---|
 | `results-file` | string | `scorecard.sarif` | the SARIF file name (also the artifact's) |
+| `own-channel` | string | `mjdevaccount/ci-kit` | owner/repo whose major-tag refs are dropped from Pinned-Dependencies before the upload (`''` = keep all) |
