@@ -138,3 +138,19 @@ def test_unreadable_sarif_fails_the_step(tmp_path: pathlib.Path, bad: str) -> No
     proc, tmp = _run(tmp_path, bad)
     assert proc.returncode != 0, "an unreadable SARIF passed: the upload would get nothing, silently"
     assert (tmp / "out.txt").read_text(encoding="utf-8") == "", "a failed filter still named a file to upload"
+
+
+def test_the_workflow_wires_the_filter_into_the_upload() -> None:
+    """The script can pass while the workflow bypasses it: the upload must read the step's output,
+    the step its env from the inputs, and the default channel must be the kit's own repository."""
+    wf = yaml.safe_load((ROOT / ".github/workflows/scorecard.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the bare `on:` key as True
+    inputs = (wf.get("on") or wf[True])["workflow_call"]["inputs"]
+    assert inputs["own-channel"]["default"] == "mjdevaccount/ci-kit"
+    assert _step()["env"] == {"RESULTS": "${{ inputs.results-file }}", "OWN": "${{ inputs.own-channel }}"}
+    steps = wf["jobs"]["analysis"]["steps"]
+    names = [str(s.get("uses", s.get("id", ""))) for s in steps]
+    upload = [s for s in steps if str(s.get("uses", "")).startswith("github/codeql-action/upload-sarif@")]
+    assert len(upload) == 1, names
+    assert upload[0]["with"]["sarif_file"] == "${{ steps.own-channel.outputs.sarif }}", "the unfiltered SARIF is uploaded"
+    assert steps.index(_step()) < steps.index(upload[0]), "the filter runs after the upload"

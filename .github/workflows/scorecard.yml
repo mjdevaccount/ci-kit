@@ -77,6 +77,7 @@ jobs:
           OWN: ${{ inputs.own-channel }}
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016  # the jq program's $own is a jq variable, not a shell one
           defs='
             def own_major($own):
               ([capture("^(?<ref>[^@[:space:]]+)@(?<tag>[^[:space:]]+)$")] | .[0]) as $m
