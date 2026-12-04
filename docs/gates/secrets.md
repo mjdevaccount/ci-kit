@@ -136,6 +136,26 @@ Reusable workflow: `consumer-words.yml` (`args` required: `--deny FILE --path DI
 requires the scan RECEIPT (`CI_KIT_CONSUMER_WORDS_RECEIPT`), so an exit 0 that never scanned -- `-h`
 in `args` -- is red.
 
+## `ci-consumer-words-history`: the same rule over the whole history, before a flip
+
+`ci-consumer-words` rules the tree a reader sees today. Making a repository public publishes every
+commit too, so this entry point (v1.102.0) reads the ancestry of `--rev` (default HEAD, never
+`--all`) with the SAME deny file, matcher, address rule and grants (imported, not copied): every
+distinct blob line by line, every path any commit added or touched, every commit message, and every
+author and committer (name by the word rule, email by the address rule; a `noreply` /
+`users.noreply.github.com` identity is not a mailbox and passes).
+
+- Findings are grouped by (what, digest) with a count and up to three locations
+  (`path@blob:line`, `commit:line`), so a long history stays readable; nothing printed spells a
+  word except a path.
+- A blob with a NUL byte in its first 8 KiB is binary and counted unread; other bytes decode as
+  UTF-8 with replacement (history cannot be re-saved, and a word in ASCII still matches).
+- **Blind is exit 2**: not a repository, an unknown `--rev`, a SHALLOW clone (a cut ancestry would
+  read clean), a broken deny file, git failing. `CI_KIT_CONSUMER_WORDS_HISTORY_RECEIPT` receives
+  `commits=N blobs=N findings=N`.
+- A finding in history is not fixed by a commit: the repository publishes as a fresh-history
+  extraction from a clean tree, and the private repository stays as it is.
+
 ## `ci-declared-literal`: one value, one file
 
 A literal that must live in ONE declared file (an address range, a hostname, a port, an account
