@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ci_kit import api_diff, dup_code, gitleaks, pin_rehash, pr_apply, pr_regen
+from ci_kit import api_diff, dup_code, gitleaks, pin_rehash, pr_apply, pr_regen, unlocked_installs
 
 SRC = '''from ci_kit import release_bin
 
@@ -50,7 +50,8 @@ def url(v: str, asset: str) -> str:
 
 
 def test_the_estates_real_pins_are_all_readable() -> None:
-    for mod, pin in ((dup_code, dup_code.JSCPD), (api_diff, api_diff.OASDIFF), (gitleaks, gitleaks.GITLEAKS)):
+    for mod, pin in ((dup_code, dup_code.JSCPD), (api_diff, api_diff.OASDIFF), (gitleaks, gitleaks.GITLEAKS),
+                     (unlocked_installs, unlocked_installs.SCORECARD)):
         found = pin_rehash.pins(Path(mod.__file__).read_text(encoding="utf-8"))
         assert [f.name for f in found] == [pin.name]
         assert found[0].version == pin.version and {k: v[0] for k, v in found[0].hashes.items()} == dict(pin.sha256)

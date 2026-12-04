@@ -1,8 +1,9 @@
 # Pins, releases and runners
 
 Gates and helpers that keep what a repo runs current and fetchable: kit pins that lag, a deploy
-branch that only holds green commits, third-party binaries pinned by digest, private git
-dependencies in CI, runner queue time, and the shared Renovate preset.
+branch that only holds green commits, installs that do not resolve from a lock, third-party
+binaries pinned by digest, private git dependencies in CI, runner queue time, and the shared
+Renovate preset.
 
 | command / file | module | what |
 |---|---|---|
@@ -10,6 +11,7 @@ dependencies in CI, runner queue time, and the shared Renovate preset.
 | `ci-green` | `ci_kit/ci_green.py` | fast-forward a `ci-green` branch to the commit CI just passed on the default branch |
 | `ci-tf-seed` | `ci_kit/tf_seed.py` | fill terraform's provider cache from the lock file, off GitHub's download path |
 | `ci-queue-wait` | `ci_kit/queue_wait.py` | p90 time a workflow's runs waited for a runner |
+| `ci-unlocked-installs` | `ci_kit/unlocked_installs.py` | no new package install that does not resolve from a lock (Scorecard Pinned-Dependencies + kit rules) |
 | library | `ci_kit/release_bin.py` | a third-party CLI pinned by version + sha256 per platform |
 | shell | `ci_kit/git_ssh.sh`, `ci_kit/ssh_retry.sh` | a private GitHub git dependency in a runner install |
 | preset | `renovate/default.json5` | one shared Renovate policy |
@@ -94,12 +96,61 @@ The p90 time one workflow's runs waited for a runner over the last N hours; exit
   stale, runs with nothing to measure, a thin sample within the limits and any exception stay
   exit 2; a thin sample over a limit exits 1 (v1.44.0: a quiet Sunday had read red).
 
+## `ci-unlocked-installs`: every install resolves from a lock
+
+A manifest of direct pins is not a lock: every transitive dependency floats to whatever the index
+serves at install time, and an install that never reads a lock never asks Renovate (or its
+`minimumReleaseAge`) anything. One such install rebuilt a service's venv hours after a transitive
+release and broke every route (2026-12-04). The fix is a lock with hashes, installed with
+`--require-hashes`; this gate stops the next unlocked install while the existing ones are fixed.
+
+**The engine is OpenSSF Scorecard**, not a new parser: its `pinsDependencies` probe already judges
+pip / npm / go / nuget / choco installs in shell, Dockerfile `RUN` and workflow `run:` steps. The
+binary is a `release_bin` pin (version + sha256), run as
+`scorecard --local . --probes pinsDependencies --format probe` with no token, over a temp copy of
+`git ls-files` only (Scorecard walks the filesystem). hadolint DL3013/DL3016 was rejected: it reads
+Dockerfiles only and passes `pip install -r requirements.txt`. **The kit adds only what Scorecard
+5.7.0 was seen to miss** on planted fixtures:
+
+| kind | fires on | passes |
+|---|---|---|
+| `pip`, `npm` (Scorecard) | `pip install -r requirements.txt`, `pip install x`, `pip install x==1` (no hash), `pip install .`, `npm install`, `npm install -g x@1` | `pip install --require-hashes -r lock`, a local `.whl`, `npm ci` |
+| `uv-pip` | `uv pip install x` | `uv pip install --require-hashes -r lock` |
+| `uv-sync` | `uv sync` (re-locks a stale `uv.lock` silently) | `--locked`, `--frozen`, `--check`, or `UV_LOCKED` / `UV_FROZEN` set to 1/true in the file |
+| `tool-install` | `uv tool install x`, `pipx install x` | (none: their transitive deps resolve unlocked) |
+| `pip`, `npm` (kit) | the same shapes in `.ps1` / `.psm1` / Makefiles (Scorecard never reads them) and a quoted-path pip (`"$venv/bin/pip" install`) anywhere | the same |
+| `lock-header` | a `requirements.lock` whose header Renovate's pip-compile manager cannot re-run: no `--generate-hashes`, no `--output-file=`, a `-o`, a `--python-platform`, or no `--hash=` lines | `uv pip compile --universal --generate-hashes --python-version=X.Y --output-file=requirements.lock requirements.in` |
+| `unparsed` | a Scorecard parse error on a snippet that names an installer: not judged, so not clean | a parse error on SQL / python handed to psql or `python -c` (counted on stderr) |
+
+A kit command word inside a quoted string is data (`echo "uv sync failed"`).
+`dotnet restore -p:RestoreLockedMode=true` is a locked restore (Scorecard accepts only
+`--locked-mode`), so it does not count.
+
+**Ratchet**: one `path|kind` row per file and kind in `ci/unlocked-installs-baseline.txt`, a count.
+A new row or a grown count is exit 1, a looser row is exit 1 until re-frozen (`--write`;
+`--slack-ok REASON` waives it), and the file's leading `#` block survives a re-freeze, so each
+row's `# OWNER path|kind: who -- the plan` stays. `--exempt-prefix tests/fixtures/` drops a fixture
+tree that must hold bad shapes.
+
+**Exit 2, never clean**: Windows (Scorecard's Windows build drops every workflow finding and
+refuses an absolute `--local` path), a Scorecard that failed, printed something other than probe
+JSON, or reported an error with no file, and a checkout whose workflows hold `- uses:` steps but
+whose probe output names none of them (Scorecard did not read the workflows). Freeze a baseline on
+Linux or macOS.
+
+**Not covered**: `uv run` (it also re-locks a stale `uv.lock`: set `UV_LOCKED=1` job-wide),
+unversioned `uvx tool`, yarn / pnpm / bun, a command assembled in a string variable, curl-pipe-sh,
+and a venv rebuilt by hand from an unlocked file. No lint sees a command nobody committed; that
+one belongs to a runtime probe of the live service.
+
+Reusable: [`unlocked-installs.yml`](../reusable-workflows.md#unlocked-installsyml).
+
 ## `release_bin`: third-party CLIs pinned by digest
 
 A third-party CLI pinned by **version + sha256 per platform**, fetched once into
 `$CI_KIT_CACHE_DIR` (default `~/.cache/ci-kit`, `<name>-<version>-<asset>/`); `$CI_KIT_<NAME>`
-(e.g. `CI_KIT_OASDIFF`) points a gate at a binary you already have. jscpd, oasdiff and gitleaks
-each state only a `Pin`.
+(e.g. `CI_KIT_OASDIFF`) points a gate at a binary you already have. jscpd, oasdiff, gitleaks and
+Scorecard each state only a `Pin`.
 
 - A 5xx or network error is retried 3x with backoff (a 4xx is not), and each failed attempt also
   tries the REST asset API path: the two GitHub download paths fail apart. The composite action
