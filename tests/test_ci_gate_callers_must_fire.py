@@ -142,3 +142,33 @@ def test_a_null_job_block_grants_nothing(tmp_path, capsys) -> None:
     text = FIXED.replace("    secrets: {token: x}", "    permissions:\n    secrets: {token: x}")
     assert _one(_repo(tmp_path, text)) == 1
     assert "`update`.permissions lacks" in capsys.readouterr().out
+
+
+# caller-event (v1.99.0): the public consumers' callers kept `pull_request_target` after ci-kit's own
+# moved (v1.92.1); GitHub blocks it on a public repo, so every arm ended startup_failure, no job.
+PRT = FIXED.replace("on: {push: {branches: [main]}, workflow_dispatch: {}}",
+                    "on:\n  push: {branches: [main]}\n  pull_request_target:\n    types: [auto_merge_enabled]\n"
+                    "  workflow_dispatch:")
+KICK = PRT.replace("  pull_request_target:\n", "  pull_request:\n")
+
+
+def test_a_pull_request_target_caller_fails_naming_the_event(tmp_path, capsys) -> None:
+    assert PRT != FIXED and "pull_request_target" in PRT
+    assert _one(_repo(tmp_path, PRT)) == 1
+    out = capsys.readouterr().out
+    assert "caller-event" in out and "`update`" in out and "pull_request_target" in out
+    assert "`heal`" not in out  # pr-heal is not wired to the arm
+
+
+def test_the_kick_shape_passes(tmp_path, capsys) -> None:
+    assert _one(_repo(tmp_path, KICK)) == 0
+    assert "ci-gate-lint: OK" in capsys.readouterr().out
+
+
+def test_ci_kits_own_caller_is_the_kick_shape() -> None:
+    """The template the rule points at must itself pass it (and still arm on auto_merge_enabled)."""
+    import yaml
+    root = pathlib.Path(__file__).resolve().parents[1]
+    doc = yaml.safe_load((root / ".github/workflows/pr-autoupdate-self.yml").read_text(encoding="utf-8"))
+    assert ci_gate.caller_findings(doc, "self") == []
+    assert ci_gate._on(doc)["pull_request"] == {"types": ["auto_merge_enabled"]}

@@ -24,7 +24,16 @@ counts only where a dependency spec puts one:
     token followed by `/` or `:` is a host, never a ref;
   * a full-length commit SHA or image digest, masked APART from versions: SHA -> tag is not a bump;
   * after `#` that follows whitespace, a trailing comment (`# v4.2.0`): inert;
-  * package.json's exact semver pin, a whole `"name": "1.2.3"` line.
+  * package.json's exact semver pin, a whole `"name": "1.2.3"` line;
+  * ANNOTATED (v1.99.0): the FIRST `X.Y.Z` on a line whose old-side predecessor is Renovate's
+    standard annotation `# renovate: datasource=... depName=...` -- the regex manager in
+    renovate/default.json5 that bumps `version: "0.13.12"` under it. That predecessor is read
+    from ONE line of diff context (tier reads `-U1`), so it is a line the PR did not change, or a
+    changed line that must itself pass. Only in the files that manager reads (workflows,
+    `action.yml`), and an operator before the token still counts (`<`, `<=`, `!=` refuse). A consumer's uv bump (setup-uv `version:` in four
+    workflows) read `non-bump diff` and spent a model review (2026-12-04, bump-skip-refused).
+Changed lines pair only WITHIN one run of `-`/`+` lines (context lines split runs): `-U1` merges
+nearby changes into one hunk, and pairing across them would accept a line MOVED two lines down.
 Only dependency MANIFESTS qualify (MANIFEST_NAMES / workflow files; go.mod and Cargo.toml plain
 `name v1.2.3` / `x = "1.2.3"` lines never mask, so they are reviewed). Lockfile content is trusted
 exactly as docs_only trusts it. The diff is split on LF ONLY, as git writes it: pip and YAML also
@@ -61,6 +70,10 @@ _REF_LINE = re.compile(r"^\s*(-\s*)?(uses|image|container):\s*([\"']?)[^\s\"'#]+
 _FROM_LINE = re.compile(r"^FROM\s+(--platform=\S+\s+)?[^\s#]+(\s+(AS|as)\s+[\w.-]+)?\s*$")
 _GIT_LINE = re.compile(r"(?<![\w-])git\s*=\s*\"")
 _JSON_PIN = re.compile(r'^(\s*"[@\w./-]+":\s*")([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)("\s*,?\s*)$')
+# Renovate's annotation comment (renovate/default.json5, the third-party regex manager), and the
+# version it governs on the NEXT line: the first X.Y.Z there, as that manager's matchString reads it
+_ANNOTATION = re.compile(r"^\s*#\s*renovate:\s*datasource=[a-z-]+\s+depName=\S+")
+_ANNOTATED = re.compile(r"(?<![\w.-])(?P<v>v?[0-9]+\.[0-9]+\.[0-9]+)(?=[^\w.-]|$)")
 _CAPS = ("!=", "<", "<=")   # a version after these is an exclusion or a ceiling: moving it is policy
 _BAD_HEADER = ("new file mode", "deleted file mode", "old mode", "new mode", "Binary files",
                "GIT binary patch", "similarity index", "rename from", "copy from")
@@ -73,6 +86,15 @@ def is_manifest(path: str) -> bool:
     return path.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
 
 
+def _annotatable(path: str) -> bool:
+    """A manifest Renovate's ANNOTATION manager reads (renovate/default.json5): workflows, action.yml.
+    Elsewhere the comment is inert to Renovate, so it must not widen what the skip accepts there
+    (reviewer 2026-12-04 #1: `x<2.0.0` -> `x<3.0.0` under one in requirements.txt read as a bump)."""
+    name = path.rsplit("/", 1)[-1]
+    return name in ("action.yml", "action.yaml") or (
+        path.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")))
+
+
 def _pattern(line: str, path: str) -> re.Pattern[str]:
     name = path.rsplit("/", 1)[-1]
     if name in SPEC_NAMES or name.startswith(("requirements", "constraints")):
@@ -81,9 +103,15 @@ def _pattern(line: str, path: str) -> re.Pattern[str]:
     return _REF_TOKEN if ref.match(line) else _COMMENT_TOKEN
 
 
-def tokens(line: str, path: str) -> tuple[str, list[tuple[str, str]]]:
+def tokens(line: str, path: str, annotated: bool = False) -> tuple[str, list[tuple[str, str]]]:
     """(the line with every dependency-position token masked, (operator, version) per masked
-    version, in order). A SHA masks to `<SHA>`, a version to `<V>`: SHA -> tag changes the mask."""
+    version, in order). A SHA masks to `<SHA>`, a version to `<V>`: SHA -> tag changes the mask.
+    `annotated`: the line sits under a `# renovate:` annotation -- only its first X.Y.Z masks."""
+    if annotated:
+        m = _ANNOTATED.search(line)
+        if m:   # the operator before it rides along, so a cap or an exclusion still refuses
+            op = next((c for c in ("<=", "!=", "<") if line[:m.start()].rstrip().endswith(c)), "")
+            return f"{line[:m.start()]}<V>{line[m.end():]}", [(op, m.group("v"))]
     if path.rsplit("/", 1)[-1] == "package.json":
         m = _JSON_PIN.match(line)
         if m:
@@ -118,7 +146,7 @@ def _moved_up(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> bool:
 
 
 def _files(diff: str) -> dict[str, list[list[str]]] | None:
-    """`git diff -U0` text -> {path: [hunk lines]}; None on anything that is never a bump."""
+    """`git diff -U0`/`-U1` text -> {path: [hunk lines]}; None on anything that is never a bump."""
     files: dict[str, list[list[str]]] = {}
     path, in_header = "", False
     for line in diff.split("\n"):
@@ -139,11 +167,43 @@ def _files(diff: str) -> dict[str, list[list[str]]] | None:
                 files[path].append([])
         elif line.startswith("@@"):
             files[path].append([])
-        elif line[:1] in ("+", "-"):
+        elif line[:1] in ("+", "-", " "):   # " " = a context line (tier reads -U1)
             files[path][-1].append(line)
         elif not line.startswith("\\") and line:
             return None
     return files
+
+
+def _runs(hunk: list[str]) -> list[tuple[list[str], list[str], list[str | None]]] | None:
+    """A hunk -> its runs of changed lines: (old, new, the old-side line before each old line, None
+    at a hunk's top). Context lines end a run; every run must pair its `-` and `+` lines one to one."""
+    runs: list[tuple[list[str], list[str], list[str | None]]] = []
+    old: list[str] = []
+    new: list[str] = []
+    before: list[str | None] = []
+    prev: str | None = None   # the previous OLD-side line: context or `-`
+
+    def close() -> bool:
+        if old or new:
+            if len(old) != len(new) or not old:
+                return False
+            runs.append((old[:], new[:], before[:]))
+            old.clear(), new.clear(), before.clear()
+        return True
+    for h in hunk:
+        if h.startswith(" "):
+            if not close():
+                return None
+            prev = h[1:]
+        elif h.startswith("-"):
+            if new:   # `-` after `+` in one run: git never writes it; refuse, never guess a pairing
+                return None
+            before.append(prev)
+            old.append(h[1:])
+            prev = h[1:]
+        else:
+            new.append(h[1:])
+    return runs if close() else None
 
 
 def bump_only(diff: str, changed: list[str]) -> list[str]:
@@ -157,14 +217,16 @@ def bump_only(diff: str, changed: list[str]) -> list[str]:
             continue
         if not is_manifest(path) or not hunks:
             return []
+        annotatable = _annotatable(path)
         for hunk in hunks:
-            old = [h[1:] for h in hunk if h.startswith("-")]
-            new = [h[1:] for h in hunk if h.startswith("+")]
-            if not old or len(old) != len(new):
+            runs = _runs(hunk)
+            if not runs:
                 return []
-            for a, b in zip(old, new, strict=True):
-                (ma, va), (mb, vb) = tokens(a, path), tokens(b, path)
-                if a == b or ma != mb or not _moved_up(va, vb):
-                    return []
-                bumps.append(f"{path}: {a.strip()[:80]} -> {b.strip()[:80]}")
+            for old, new, before in runs:
+                for a, b, up in zip(old, new, before, strict=True):
+                    ann = annotatable and up is not None and _ANNOTATION.match(up) is not None
+                    (ma, va), (mb, vb) = tokens(a, path, ann), tokens(b, path, ann)
+                    if a == b or ma != mb or not _moved_up(va, vb):
+                        return []
+                    bumps.append(f"{path}: {a.strip()[:80]} -> {b.strip()[:80]}")
     return bumps
