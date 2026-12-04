@@ -66,7 +66,7 @@ class World:
         mp.setattr(upd.pr_heal, "write", self.write)
 
     def _runs(self, sha: str) -> tuple[list[dict], list[dict]]:
-        rows = [("test", "FAILURE", CI)] if sha in (H, H2) else self.main.get(sha, [])
+        rows = [("test", "FAILURE", CI)] if sha in (H, H2, X) else self.main.get(sha, [])
         checks, wfs = [], []
         for i, (name, concl, path) in enumerate(rows, 1):
             suite = hash((sha, path)) % 10_000 + 1
