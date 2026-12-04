@@ -26,6 +26,21 @@ after main's last run at the PR's base. Under strict protection main records no 
 rule holds that PR exactly as before. It fires only when main ITSELF recorded the red (a scheduled
 or re-run on main, a push that bypassed the gate) and then recorded the green.
 
+THE SHARED-RED CASE (`shared_reason`, v1.101.0, on with the cap). An OUTSIDE release (a library the
+CI installs unlocked; 2026-12-04: a deprecation one dependency's new release started warning about,
+errors-on-warnings) turns the same check red on EVERY open PR at once, and main records no red: no
+commit landed there. The fix then lands on main as a PR of its own, and every other PR is held for an
+author push it does not need. So a failing check counts as main's to fix when, for EACH failing check:
+  * RED ELSEWHERE: at least one OTHER armed PR, with a DIFFERENT head and itself BEHIND its base (a
+    PR already current with main and still red is evidence main did NOT fix it, so it never counts),
+    is red on a check of the same name, and that red run finished BEFORE main last moved;
+  * GREEN SINCE: as above, main's newest finished result on the commits this PR lacks is SUCCESS;
+and main MOVED after this PR's own red run finished. One PR's own bug is red on that PR alone: held,
+and its evidence costs no extra read. WHAT IT DOES NOT COVER: two PRs that broke the same check each
+in their own way, or a stacked PR that carries another's bug, read as shared; each then gets ONE
+retry per head under the same cap and the same markers, and is held (or spent) when the merge of
+main did not fix it. A check main never runs (the review gate) still holds the PR.
+
 THE NO-AUTHOR CASE (`bot_reason`, separately switched: `base-retry-bot-authors`, default empty =
 off). A PR whose author login is EXACTLY in that list (no pattern, no "[bot]" guessing) has nobody
 who will push the fix -- the date-dependent test above, on a Renovate PR, sat red indefinitely. Such
@@ -190,6 +205,39 @@ def bot_reason(p: dict, names: list[str], ev: Evidence, bots: frozenset[str]) ->
     return ""
 
 
+def shared_names(p: dict, others: list[dict], required: tuple[str, ...]) -> dict[str, str]:
+    """{red check name of `p`: the latest time another BEHIND armed PR's red run of it finished}, for the
+    names some other PR shares ('' time = unknown, never counted). Different head, BEHIND, red. Pure."""
+    out: dict[str, str] = {}
+    for q in others:
+        if int(q["number"]) == int(p["number"]) or q.get("headRefOid") == p.get("headRefOid"):
+            continue
+        if (q.get("mergeStateStatus") or "").upper() != "BEHIND":
+            continue
+        for name in redclass.red_checks(q.get("statusCheckRollup"), required):
+            at = built_at(q, [name])
+            if at and at > out.get(name, ""):
+                out[name] = at
+    return out
+
+
+def shared_reason(p: dict, names: list[str], ev: Evidence, shared: dict[str, str]) -> str:
+    """THE SHARED-RED CASE ('' = retry): every failing check is red on another BEHIND PR too, main is
+    green on each since, and main moved after this PR's red run and the other PR's. Pure."""
+    alone = [n for n in names if n not in shared]
+    if alone:
+        return "red on no other behind PR: " + ", ".join(f"`{n}`" for n in alone)
+    since = [r for r in (green_since(k, ev) for k in ev.failing) if r]
+    if since:
+        return "; ".join(since)
+    at = max([built_at(p, names), *(shared[n] for n in names)])
+    if not built_at(p, names) or not ev.base_at:
+        return "cannot tell whether main moved after the red runs"
+    if ev.base_at <= at:
+        return f"main has not moved since the red runs ({at})"
+    return ""
+
+
 def count(head: str, parents: Callable[[str], list[str]], retried: set[str], cap: int, limit: int = CHAIN) -> int:
     """Retries since the last non-updater commit: walk first parents through 2-parent merges from
     `head`, counting the (trusted) retried heads met. An author commit or a rebase ends it. A walk
@@ -224,6 +272,8 @@ def decide(head: str, retried: set[str], spent: set[str], laddered: bool, reason
 
 
 FIXED_ON_MAIN = "main was red on it at this PR's base and is green since"
+SHARED = ("shared red: another PR behind main is red on it too, main is green on it now and moved after "
+          "both red runs; main was NOT seen red on it at this PR's base")
 NO_AUTHOR = ("no-author case: main is green on it now and moved after this PR's red run; "
              "main was NOT seen red on it at this PR's base")
 
@@ -320,18 +370,25 @@ def whoami(write: Gh) -> str:
     return (r.stdout or "").strip() if r.returncode == 0 else ""
 
 
-def why_held(p: dict, names: list[str], ev: Evidence, bots: frozenset[str]) -> tuple[str, str]:
+def why_held(p: dict, names: list[str], ev: Evidence, bots: frozenset[str],
+             shared: dict[str, str] | None = None) -> tuple[str, str]:
     """(reason it is held | '' = retry, the evidence the marker may state). The red -> green rule
-    first; the no-author case only for a configured bot whose every red check was identified. Pure."""
+    first, then the shared-red case, then the no-author case (a configured bot) -- each only when
+    every red check was identified at the head. Pure."""
     lost = sorted(set(names) - {k[2] for k in ev.failing})  # every red check must be identified
     if not ev.failing:
         return "its failing checks have no check run at its head", FIXED_ON_MAIN
     reason = "; ".join([f"`{c}` not identified at its head" for c in lost]
                        + [r for r in (transition(k, ev) for k in ev.failing) if r])
-    bot = str((p.get("author") or {}).get("login") or "") in bots
-    if not reason or not bot or lost:
+    if not reason or lost:
         return reason, FIXED_ON_MAIN
-    no_author = bot_reason(p, names, ev, bots)  # the second, separately switched reason
+    if shared:  # the shared-red case, read only when some other PR is red on one of its checks
+        if not (why := shared_reason(p, names, ev, shared)):
+            return "", SHARED
+        reason = f"{reason}; shared red: {why}"
+    if str((p.get("author") or {}).get("login") or "") not in bots:
+        return reason, FIXED_ON_MAIN
+    no_author = bot_reason(p, names, ev, bots)  # the third, separately switched reason
     return (f"{reason}; no-author case: {no_author}", FIXED_ON_MAIN) if no_author else ("", NO_AUTHOR)
 
 
@@ -372,11 +429,16 @@ def assess(repo: str, armed: list[dict], required: tuple[str, ...], conflict_lab
                 continue
             if action in ("retry", "spent"):  # the record did not settle it: read main
                 read_left -= 1
+                shared = shared_names(p, armed, required)
                 ev = evidence(repo, p, base_of(p), names, read,
-                              since=str((p.get("author") or {}).get("login") or "") in bots)
-                reason, said = why_held(p, names, ev, bots)
+                              since=str((p.get("author") or {}).get("login") or "") in bots
+                              or all(x in shared for x in names))
+                reason, said = why_held(p, names, ev, bots, shared)
                 done = count(head, parents_of(repo, read), retried, cap) if not reason and retried else 0
                 action, why = decide(head, retried, spent, laddered, reason, done, cap)
+                if action == "retry" and said == SHARED:
+                    why = (f"SHARED RED ({', '.join(f'`{x}`' for x in names)} red on another PR behind main too, "
+                           f"no red-at-base evidence): main green on it and moved since: base-driven retry {done + 1} of {cap}")
                 if action == "retry" and said == NO_AUTHOR:
                     why = (f"NO-AUTHOR CASE (bot `{p['author']['login']}`, no red-at-base evidence): main green on its "
                            f"failing check(s) and moved since its red run: base-driven retry {done + 1} of {cap}")

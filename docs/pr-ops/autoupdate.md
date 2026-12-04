@@ -123,9 +123,18 @@ base or the 3 commits before it, AND SUCCESS as the newest finished result on th
 PR lacks (neutral, skipped, cancelled are neither). Main never red there = the old hold:
 green-on-main alone is true of every judgment red under strict protection.
 
-- **NOT COVERED:** a check red only on the PR's run while main's own runs stayed green (a
-  time-dependent test that broke after main's last run): main recorded no red, so the PR is held
-  as before.
+- **NOT COVERED by the transition:** a check red only on the PR's run while main's own runs stayed
+  green (a time-dependent test that broke after main's last run): main recorded no red, so the PR
+  is held as before -- unless the shared-red or the no-author case below holds.
+- **The shared-red case** (v1.101.0, on with the cap, no input of its own): an OUTSIDE release (a
+  dependency CI installs unlocked starts warning, and the suite errors on warnings) turns the same
+  check red on every open PR while main records no red; the fix lands as a PR of its own and the
+  rest wait for author pushes they do not need. A PR is retried when EVERY failing check is also red
+  on another armed PR that is BEHIND (a PR current with main and still red never counts: that is
+  evidence main did not fix it) with a different head and a red run of known finish time, main is
+  green on each since, and main moved after both red runs. A red on one PR alone reads nothing
+  extra and holds as before. Two PRs that broke the same check each in their own way read as
+  shared: each gets ONE retry per head under the same cap, then holds or is spent.
 - **Once per head**; queued AFTER every green eligible PR (`pr_queue.plan` `base_retry`), never
   the queue head. Never an unarmed, draft, fork, train, rider, parked, `conflict`,
   `autoland-off`, DIRTY or CONFLICTING PR, nor a head the heal ladder took; a PR it retries goes
