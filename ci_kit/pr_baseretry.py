@@ -31,9 +31,12 @@ CI installs unlocked; 2026-12-04: a deprecation one dependency's new release sta
 errors-on-warnings) turns the same check red on EVERY open PR at once, and main records no red: no
 commit landed there. The fix then lands on main as a PR of its own, and every other PR is held for an
 author push it does not need. So a failing check counts as main's to fix when, for EACH failing check:
-  * RED ELSEWHERE: at least one OTHER armed PR, with a DIFFERENT head and itself BEHIND its base (a
-    PR already current with main and still red is evidence main did NOT fix it, so it never counts),
-    is red on a check of the same name, and that red run finished BEFORE main last moved;
+  * RED ELSEWHERE: at least one OTHER PR that is itself a candidate here (armed, BEHIND its base, not
+    a train, rider, parked, opted-out, conflicted or machinery-red PR; a PR already current with main
+    and still red is evidence main did NOT fix it, so it never counts), with a DIFFERENT head, FAILED
+    a check of the same name (a cancel is the queue's, never evidence), and that run finished BEFORE
+    main last moved. Matched by NAME (a rollup carries no workflow path): a same-named check from
+    another workflow counts, an accepted cost under the per-head cap;
   * GREEN SINCE: as above, main's newest finished result on the commits this PR lacks is SUCCESS;
 and main MOVED after this PR's own red run finished. One PR's own bug is red on that PR alone: held,
 and its evidence costs no extra read. WHAT IT DOES NOT COVER: two PRs that broke the same check each
@@ -205,16 +208,20 @@ def bot_reason(p: dict, names: list[str], ev: Evidence, bots: frozenset[str]) ->
     return ""
 
 
-def shared_names(p: dict, others: list[dict], required: tuple[str, ...]) -> dict[str, str]:
-    """{red check name of `p`: the latest time another BEHIND armed PR's red run of it finished}, for the
-    names some other PR shares ('' time = unknown, never counted). Different head, BEHIND, red. Pure."""
+def shared_names(p: dict, others: list[dict], required: tuple[str, ...], conflict_label: str = "conflict",
+                 machinery: frozenset[int] = frozenset()) -> dict[str, str]:
+    """{check name: the latest time another PR's FAILED run of it finished}, over the other PRs that are
+    themselves base-retry candidates (armed, BEHIND, not a train/rider/parked/opted-out/conflicted or
+    machinery-red PR) with a different head. Only a real failure counts (`redclass.failed_checks`):
+    never a cancel -- the queue cancels BEHIND PRs' runs by design (review of 27585c5, finding 1) --
+    and never a run that started no step. '' time = unknown, never counted. Pure."""
     out: dict[str, str] = {}
     for q in others:
         if int(q["number"]) == int(p["number"]) or q.get("headRefOid") == p.get("headRefOid"):
             continue
-        if (q.get("mergeStateStatus") or "").upper() != "BEHIND":
+        if candidate(q, required, conflict_label, machinery):
             continue
-        for name in redclass.red_checks(q.get("statusCheckRollup"), required):
+        for name in redclass.failed_checks(q.get("statusCheckRollup"), required):
             at = built_at(q, [name])
             if at and at > out.get(name, ""):
                 out[name] = at
@@ -429,7 +436,7 @@ def assess(repo: str, armed: list[dict], required: tuple[str, ...], conflict_lab
                 continue
             if action in ("retry", "spent"):  # the record did not settle it: read main
                 read_left -= 1
-                shared = shared_names(p, armed, required)
+                shared = shared_names(p, armed, required, conflict_label, machinery)
                 ev = evidence(repo, p, base_of(p), names, read,
                               since=str((p.get("author") or {}).get("login") or "") in bots
                               or all(x in shared for x in names))

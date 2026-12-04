@@ -129,9 +129,11 @@ green-on-main alone is true of every judgment red under strict protection.
 - **The shared-red case** (v1.101.0, on with the cap, no input of its own): an OUTSIDE release (a
   dependency CI installs unlocked starts warning, and the suite errors on warnings) turns the same
   check red on every open PR while main records no red; the fix lands as a PR of its own and the
-  rest wait for author pushes they do not need. A PR is retried when EVERY failing check is also red
-  on another armed PR that is BEHIND (a PR current with main and still red never counts: that is
-  evidence main did not fix it) with a different head and a red run of known finish time, main is
+  rest wait for author pushes they do not need. A PR is retried when EVERY failing check also FAILED
+  (a cancel is the queue's own, never evidence; nor a run that started no step) on another PR that
+  is itself a candidate here (armed, BEHIND, not a train, rider, parked, opted-out, conflicted or
+  machinery-red PR; a PR current with main and still red never counts: that is evidence main did
+  not fix it) with a different head and a run of known finish time, matched by name, main is
   green on each since, and main moved after both red runs. A red on one PR alone reads nothing
   extra and holds as before. Two PRs that broke the same check each in their own way read as
   shared: each gets ONE retry per head under the same cap, then holds or is spent.

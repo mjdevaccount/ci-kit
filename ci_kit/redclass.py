@@ -68,6 +68,21 @@ def red_checks(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> lis
             out.append(name)
     return sorted(set(out))
 
+def failed_checks(rollup: list[dict] | None, required: tuple[str, ...] = ()) -> list[str]:
+    """The checks whose newest answer at a head is a REAL failure: `FAIL` less `INFRA`. Never a
+    cancel (the queue cancels BEHIND PRs' runs by design) and never a run that started no step: the
+    subset of `red_checks` that is evidence against SOMETHING the run executed. Pure."""
+    out = []
+    for name, c in _newest(rollup).items():
+        if (required and name not in required) or name == QUEUE_STATUS:
+            continue
+        said = (c.get("state") if c.get("__typename") == "StatusContext" or ("state" in c and "status" not in c)
+                else c.get("conclusion") if (c.get("status") or "").upper() == "COMPLETED" else "")
+        if (said or "").upper() in FAIL - INFRA:
+            out.append(name)
+    return sorted(set(out))
+
+
 def _newest(rollup: list[dict] | None) -> dict[str, dict]:
     """Each check name's newest answer: two runs of one workflow at one head are two suites, keep the later."""
     newest: dict[str, dict] = {}
