@@ -340,6 +340,14 @@ jobs:
           printf '/repo/creds:aws-access-token:1\n' >> "$d/.gitleaksignore"
           uvx --quiet --from . ci-gitleaks --mode history --source "$d" && rc=0 || rc=$?
           [ "$rc" = 2 ] || { echo "::error::dead /repo/ baseline gave rc=$rc (want 2)"; exit 1; }
+      # v1.99.0: the census's verdicts on canned graph answers (ok / bad / floating / absent / blind,
+      # the graph-blind requirements.lock read directly). The live read needs a cross-repo token,
+      # which a PR job does not hold: tests/test_dep_census_must_fire.py covers the CLI in-process.
+      - name: dep-census selftest (through the action)
+        uses: ./
+        with:
+          tool: ci-dep-census
+          args: --selftest
       # v1.98.0: the pinned Scorecard binary for REAL, both directions. A workflow `pip install -r
       # requirements.txt` (Scorecard's half) and a PowerShell `-m pip install -r` (the kit's half,
       # a file Scorecard never reads) must FIRE; the hashed-lock spelling of both must PASS.

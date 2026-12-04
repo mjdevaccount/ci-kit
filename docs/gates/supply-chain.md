@@ -12,6 +12,7 @@ Renovate preset.
 | `ci-tf-seed` | `ci_kit/tf_seed.py` | fill terraform's provider cache from the lock file, off GitHub's download path |
 | `ci-queue-wait` | `ci_kit/queue_wait.py` | p90 time a workflow's runs waited for a runner |
 | `ci-unlocked-installs` | `ci_kit/unlocked_installs.py` | no new package install that does not resolve from a lock (Scorecard Pinned-Dependencies + kit rules) |
+| `ci-dep-census` | `ci_kit/dep_census.py` | across a list of repos: who locks a package, at which version, who is on a bad one |
 | library | `ci_kit/release_bin.py` | a third-party CLI pinned by version + sha256 per platform |
 | shell | `ci_kit/git_ssh.sh`, `ci_kit/ssh_retry.sh` | a private GitHub git dependency in a runner install |
 | preset | `renovate/default.json5` | one shared Renovate policy |
@@ -155,6 +156,73 @@ baseline it with a reason. No lint sees a command nobody committed; that
 one belongs to a runtime probe of the live service.
 
 Reusable: [`unlocked-installs.yml`](../reusable-workflows.md#unlocked-installsyml).
+
+## `ci-dep-census`: who locks a package, across repos
+
+After a bad release of a transitive dependency, the question is cross-repo: which repos LOCK the
+package, at which version, which are on the bad one, and which do not lock it at all (those take
+the bad release at their next install). Each repo's own CI cannot answer it.
+
+```
+ci-dep-census --package opentelemetry-api --bad 1.46.0 --repos-file repos.txt [--json]
+```
+
+**The engine is GitHub's dependency graph**: GraphQL `dependencyGraphManifests` gives each manifest
+file's dependencies with their requirement (`= 1.45.2` for a `uv.lock` entry, verified live), so no
+lock it reads is re-parsed here. Both levels are paged, and a manifest whose dependency list ends
+short of its own `dependenciesCount` is `blind`. The REST SBOM holds the same versions with no file
+path, so it is not used. The tree and every file read directly are pinned to the default
+branch's head commit; the graph takes no ref, so it is checked against that tree both ways (below).
+`--ecosystem` is `pypi` (default) or `npm`, the two checked live; `actions` is not one.
+
+**What the graph does not see** is read directly:
+
+- A hashed `requirements*.lock` (the convention `ci-unlocked-installs` recommends). The graph reads
+  the `requirements.in` beside it and never the lock, so the lock's `name==version` lines are read
+  and tagged `lock-file`. The same blind spot means Dependabot alerts do not see those locks either.
+- `pyproject.toml` `[project.optional-dependencies]` and `[dependency-groups]`: the graph reports
+  `[project] dependencies` only. A mention there with no lock in the same directory is `floating`.
+
+**Coverage is checked per file, both ways**: every file in the tree that the asked ecosystem's
+graph should parse (`pyproject.toml`, `setup.py`, `Pipfile`, `requirements*.txt`, `requirements*.in`,
+`uv.lock`, `poetry.lock`, `Pipfile.lock`; for npm `package.json` and its locks) must be among the
+graph's manifests, and every such manifest the graph lists must still be in the tree (else the
+graph is behind head). A miss either way, a manifest listed as unparseable or too large, or one with
+no `dependenciesCount`, makes the repo `blind`: a partial graph never reads as `ok` or `absent`.
+The locks it could see are still collected and shown on the blind row, and a bad one leads the next
+action.
+
+**A lock excuses only its own input** (same directory): `uv.lock` / `poetry.lock` /
+`pdm.lock` -> `pyproject.toml`, `Pipfile.lock` -> `Pipfile`, an npm lock -> `package.json`,
+`requirements-X.lock` or a compiled `requirements-X.txt` -> `requirements-X.in`. A range in any
+other file (a `requirements.txt` a Dockerfile installs beside a `uv.lock`) is `floating`.
+
+| verdict | means | exit |
+|---|---|---|
+| `bad` | a lock entry pins a `--bad` version (`v` stripped; for pypi a light PEP 440 fold: `1.46` == `1.46.0`, `1.46.0-RC.1` == `1.46rc1`; for npm `--bad` must be full semver, else exit 2) | 1 |
+| `floating` | a manifest names the package and no lock that resolves THAT file pins it (reported beside an `ok` lock elsewhere in the repo too: a second service is a second install) | 1 |
+| `ok` | every mention is locked, none at a bad version | 0 |
+| `absent` | in none of the manifests read | 0 |
+| `blind` | the API refused or answered oddly, the tree listing was truncated, the graph could not read a manifest, skipped one the tree holds, lists one head no longer holds, or served fewer dependencies than it counts | 2 |
+
+Exit 2 wins over 1, and the findings are still printed. One next action is printed (`next_action`
+in `--json`): the first bad repo's relock, else the first floating repo's lock, else the first blind
+repo's access fix. The repo list is data the caller passes (`--repo OWNER/NAME`, `--repos-file`);
+`gh` must be authenticated with read access to every listed repo, so a PR job's token is not
+enough for a cross-repo run. CI runs `--selftest` and the in-process tests only.
+
+NOT COVERED:
+
+- A version changed INSIDE a file the graph has not reprocessed yet (minutes, typically right after
+  a relock) reads the old version: the graph exposes no commit to compare.
+- A `setup.py` whose `install_requires` is computed comes back parseable with 0 dependencies, so it
+  reads `absent`.
+- A lock format the graph cannot read and this tool does not parse (`pylock.toml`, a lock under
+  another name) reads its manifest's range as `floating`: noisy, never quiet. So does an npm
+  workspace member's `package.json` under a root lock.
+- A uv workspace member's `pyproject.toml` under a root `uv.lock` reads `floating` too, on
+  purpose: the lock pins the workspace's own installs, but the member's published range is what a
+  consumer (or a CI job that resolves fresh) gets.
 
 ## `release_bin`: third-party CLIs pinned by digest
 
