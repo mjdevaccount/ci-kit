@@ -115,14 +115,18 @@ Dockerfiles only and passes `pip install -r requirements.txt`. **The kit adds on
 | kind | fires on | passes |
 |---|---|---|
 | `pip`, `npm` (Scorecard) | `pip install -r requirements.txt`, `pip install x`, `pip install x==1` (no hash), `pip install .`, `npm install`, `npm install -g x@1` | `pip install --require-hashes -r lock`, a local `.whl`, `npm ci` |
-| `uv-pip` | `uv pip install x` | `uv pip install --require-hashes -r lock` |
-| `uv-sync` | `uv sync` (re-locks a stale `uv.lock` silently) | `--locked`, `--frozen`, `--check`, or `UV_LOCKED` / `UV_FROZEN` set to 1/true in the file |
+| `uv-pip` | `uv pip install x`, `uv pip sync reqs.txt` (also after uv global options: `uv -q pip install`) | `--require-hashes` |
+| `uv-sync` | `uv sync`, `uv --directory x sync` (re-locks a stale `uv.lock` silently) | `--locked`, `--frozen`, `--check`; `UV_LOCKED=1 uv sync`; an earlier `export UV_LOCKED=1` / `ENV` / `$env:` line in the same file; a workflow's TOP-LEVEL `env:` (a job- or step-level one is not honoured) |
 | `tool-install` | `uv tool install x`, `pipx install x` | (none: their transitive deps resolve unlocked) |
-| `pip`, `npm` (kit) | the same shapes in `.ps1` / `.psm1` / Makefiles (Scorecard never reads them) and a quoted-path pip (`"$venv/bin/pip" install`) anywhere | the same |
+| `pip`, `npm` (kit) | the same shapes in files Scorecard never reads: `.ps1` / `.psm1`, Makefiles, justfiles, Containerfiles (`pip3.12` too); a quoted-path pip (`"$venv/bin/pip" install`) anywhere | the same |
 | `lock-header` | a `requirements.lock` whose header Renovate's pip-compile manager cannot re-run: no `--generate-hashes`, no `--output-file=`, a `-o`, a `--python-platform`, or no `--hash=` lines | `uv pip compile --universal --generate-hashes --python-version=X.Y --output-file=requirements.lock requirements.in` |
 | `unparsed` | a Scorecard parse error on a snippet that names an installer: not judged, so not clean | a parse error on SQL / python handed to psql or `python -c` (counted on stderr) |
 
-A kit command word inside a quoted string is data (`echo "uv sync failed"`).
+A kit command word inside a quoted string is data (`echo "uv sync failed"`, `msg="..."`, `git commit -m
+"..."`, `grep "..."`) unless it sits at a command position of that string, which is then handed to
+a shell: `ssh host "cd x && uv sync"`, `bash -c 'uv sync'`, YAML `run: "uv sync"`, `"$(uv sync)"`. A
+Dockerfile exec-form `RUN ["uv", "sync"]` is read as its command; a YAML key other than `run:` (a
+step `name:`) is data.
 `dotnet restore -p:RestoreLockedMode=true` is a locked restore (Scorecard accepts only
 `--locked-mode`), so it does not count.
 
@@ -130,17 +134,24 @@ A kit command word inside a quoted string is data (`echo "uv sync failed"`).
 A new row or a grown count is exit 1, a looser row is exit 1 until re-frozen (`--write`;
 `--slack-ok REASON` waives it), and the file's leading `#` block survives a re-freeze, so each
 row's `# OWNER path|kind: who -- the plan` stays. `--exempt-prefix tests/fixtures/` drops a fixture
-tree that must hold bad shapes.
+tree that must hold bad shapes. The prefix is a repo-relative DIRECTORY ending `/` (never empty, `.`
+or `/`: that would excuse the whole tree, exit 2), and it expires itself: exit 2 once it holds no
+tracked file or excuses nothing.
 
 **Exit 2, never clean**: Windows (Scorecard's Windows build drops every workflow finding and
 refuses an absolute `--local` path), a Scorecard that failed, printed something other than probe
-JSON, or reported an error with no file, and a checkout whose workflows hold `- uses:` steps but
-whose probe output names none of them (Scorecard did not read the workflows). Freeze a baseline on
-Linux or macOS.
+JSON, or reported an error with no file, and a workflow file holding a remote `uses:` (a step,
+name-first or not, or a job-level reusable workflow) that the probe output does not name
+(Scorecard did not read it), checked per file. Scorecard runs at most 10 minutes. Freeze a
+baseline on Linux or macOS.
 
 **Not covered**: `uv run` (it also re-locks a stale `uv.lock`: set `UV_LOCKED=1` job-wide),
 unversioned `uvx tool`, yarn / pnpm / bun, a command assembled in a string variable, curl-pipe-sh,
-and a venv rebuilt by hand from an unlocked file. No lint sees a command nobody committed; that
+Windows `.cmd` / `.bat` files, and a venv rebuilt by hand from an unlocked file. Scorecard 5.7.0
+also skips any `testdata/` directory and `Dockerfile.exec`, so pip / npm there are judged by
+nobody (the kit's uv / pipx rules still read them). Text the kit reads as shell but is not
+(a PowerShell here-string, a folded YAML scalar) can fire a false positive: that fails closed,
+baseline it with a reason. No lint sees a command nobody committed; that
 one belongs to a runtime probe of the live service.
 
 Reusable: [`unlocked-installs.yml`](../reusable-workflows.md#unlocked-installsyml).

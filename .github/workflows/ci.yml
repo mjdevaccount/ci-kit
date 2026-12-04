@@ -356,19 +356,30 @@ jobs:
         run: |
           set -uo pipefail
           d=$(mktemp -d); git -C "$d" init -q; mkdir -p "$d/.github/workflows" "$d/ops"
-          wf='on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: %s\n'
-          printf "$wf" 'pip install -r requirements.txt' > "$d/.github/workflows/ci.yml"
-          printf '%s\n' '& $py -m pip install -q -r $req' > "$d/ops/install.ps1"
-          git -C "$d" add .
+          plant() {  # $1 = the workflow step's command, $2 = the PowerShell line (both verbatim)
+            cat > "$d/.github/workflows/ci.yml" <<EOF
+          on: push
+          jobs:
+            a:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: $1
+          EOF
+            echo "$2" > "$d/ops/install.ps1"
+            git -C "$d" add .
+          }
+          # $py / $req / $lock are PowerShell variables, planted literally:
+          # shellcheck disable=SC2016
+          plant 'pip install -r requirements.txt' '& $py -m pip install -q -r $req'
           uvx --quiet --from . ci-unlocked-installs --root "$d" > "$RUNNER_TEMP/ui.out" 2>&1 && rc=0 || rc=$?
           cat "$RUNNER_TEMP/ui.out"
           [ "$rc" = 1 ] || { echo "::error::planted unlocked installs gave rc=$rc (want 1)"; exit 1; }
           for k in '.github/workflows/ci.yml|pip' 'ops/install.ps1|pip'; do
             grep -qF "NEW: $k" "$RUNNER_TEMP/ui.out" || { echo "::error::$k did not fire"; exit 1; }
           done
-          printf "$wf" 'pip install --require-hashes --no-deps -r requirements.lock' > "$d/.github/workflows/ci.yml"
-          printf '%s\n' '& $py -m pip install --require-hashes --no-deps -r $lock' > "$d/ops/install.ps1"
-          git -C "$d" add .
+          # shellcheck disable=SC2016
+          plant 'pip install --require-hashes --no-deps -r requirements.lock' '& $py -m pip install --require-hashes --no-deps -r $lock'
           uvx --quiet --from . ci-unlocked-installs --root "$d" && rc=0 || rc=$?
           [ "$rc" = 0 ] || { echo "::error::the locked spelling gave rc=$rc (want 0)"; exit 1; }
       - name: ci-tf-seed cold then warm (fixture lock, the live registry)

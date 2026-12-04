@@ -18,12 +18,15 @@ hadolint DL3013/DL3016 was checked and rejected: Dockerfile only, and it treats
 `pip install -r requirements.txt` as pinned (the shape that broke). zizmor has no install audit.
 
 THE KIT ADDS ONLY WHAT SCORECARD WAS SEEN TO MISS (scorecard 5.7.0, planted fixtures, 2026-12-04):
-  uv-pip        `uv pip install ...` without `--require-hashes`
+  uv-pip        `uv pip install` / `uv pip sync` without `--require-hashes` (uv global options
+                before the subcommand are read: `uv -q pip install`)
   uv-sync       `uv sync` without `--frozen` / `--locked` / `--check` (it re-locks a stale uv.lock
-                silently); a file that sets UV_FROZEN or UV_LOCKED to 1/true is exempt
+                silently); covered by `UV_LOCKED=1 uv sync`, by an EARLIER `export UV_LOCKED=1` /
+                `ENV` / `$env:` statement in the same file, or a workflow's top-level `env:`
   tool-install  `uv tool install X`, `pipx install X` (transitive deps resolve unlocked)
   pip, npm      the same judgement as Scorecard's, in files Scorecard never reads (`.ps1`,
-                `.psm1`, Makefiles), and a quoted-path pip (`"$venv/bin/pip" install`) anywhere
+                `.psm1`, Makefiles, justfiles, Containerfiles), and a quoted-path pip
+                (`"$venv/bin/pip" install`) anywhere
   lock-header   a tracked `requirements.lock` whose header Renovate's pip-compile manager cannot
                 re-run (no `--generate-hashes`, no `--output-file=`, a `-o` short flag, a
                 `--python-platform`) or that holds no hashes. Renovate SKIPS such a file with a
@@ -31,14 +34,16 @@ THE KIT ADDS ONLY WHAT SCORECARD WAS SEEN TO MISS (scorecard 5.7.0, planted fixt
   unparsed      Scorecard's located "Error" (a string it tried to read as nested shell and could
                 not) whose text names an installer: not judged, so not clean. One naming no
                 installer (SQL for psql, python -c) is counted on stderr, not a finding.
-A kit command word INSIDE a quoted string is data, not a command (`echo "uv sync failed"`).
+A kit command word INSIDE a quoted string is data (`echo "uv sync failed"`) unless it sits at a
+command position of that string (`ssh h "cd x && uv sync"`, `bash -c 'uv sync'`, `"$(uv sync)"`):
+see `runs_here`. A Dockerfile exec-form `RUN [...]` is read as its command.
 Scorecard's one observed false positive is dropped: `dotnet restore -p:RestoreLockedMode=true` is
 a locked restore (5.7.0 accepts only the `--locked-mode` spelling).
 
 SCORECARD ON WINDOWS IS BLIND, so the gate refuses there (exit 2): an absolute `--local` path fails
 with "path escapes from parent" and a relative one silently drops every `.github/workflows`
-finding. And as a standing guard: a checkout whose workflows hold `- uses:` steps but whose probe
-output names no workflow file did not look -- exit 2, not clean.
+finding. And as a standing guard, per file: a workflow holding a remote `uses:` (any step shape,
+or a job-level reusable) that the probe output does not name was not read -- exit 2, not clean.
 
 SCORECARD WALKS THE FILESYSTEM; the gate does not let it. Only `git ls-files` (regular files,
 under 2 MB) is copied to a temp dir and scanned, so an untracked file never counts and CI and a
@@ -47,7 +52,8 @@ laptop see the same tree.
 NOT COVERED (named so nobody assumes otherwise): `uv run` (it also re-locks a stale uv.lock --
 set UV_LOCKED=1 job-wide), unversioned `uvx tool`, yarn / pnpm / bun, a command assembled in a
 string variable (`$args = "-m pip install x"`), curl-pipe-sh (Scorecard's downloadThenRun, outside
-this gate), and a box venv rebuilt BY HAND from an unlocked file -- no lint sees a command nobody
+this gate), `.cmd` / `.bat`, pip / npm under `testdata/` or in `Dockerfile.exec` (Scorecard 5.7.0
+skips both), and a box venv rebuilt BY HAND from an unlocked file -- no lint sees a command nobody
 committed; that one is the runtime check's to catch (an outside probe of the live service).
 
 RATCHET. One `path|kind` row per file and kind, a count (`RatchetCount`): a new row or a grown
@@ -72,7 +78,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ci_kit import discover, release_bin, site_lint
+from ci_kit import declared_literal, discover, release_bin, site_lint
 from ci_kit.ratchet import RatchetCount, kept_header
 
 GATE = "unlocked-installs"
@@ -103,7 +109,7 @@ _INSTALLER = re.compile(r"\b(?:pip3?|npm|uv|pipx|yarn|pnpm|go|dotnet|nuget|choco
 # Scorecard 5.7.0 accepts only `--locked-mode`; the MSBuild property spelling is the same locked restore.
 _NUGET_LOCKED = re.compile(r"RestoreLockedMode=true\b", re.IGNORECASE)
 MAX_BYTES = 2_000_000
-TIMEOUT_S = 900
+TIMEOUT_S = 600  # under the reusable job's 25 minutes, so a hang exits 2 here, not as a job kill
 HEADER = (
     "# unlocked-installs baseline: per file and kind, installs that do not resolve from a lock.\n"
     "# SHRINK-ONLY (`ci-unlocked-installs`): a new row or a grown count fails CI. Re-freeze: --write.\n"
@@ -137,15 +143,34 @@ class Site:
 
 # --------------------------------------------------------------------------- kit line rules
 _B = r"(?<![\w.$/-])"  # a command word starts the token (not `myuv`, not `$uv`, not `./uv`)
-UV_PIP = re.compile(_B + r"uv\s+pip\s+install\b")
-UV_SYNC = re.compile(_B + r"uv\s+sync\b")
+# uv's global options may sit before the subcommand (`uv --directory x sync`, `uv -q pip install`);
+# the ones taking a value are named so the value is not read as the subcommand.
+_UV = (r"uv(?:\s+(?:(?:--directory|--project|--cache-dir|--config-file|--color|--python|-p|"
+       r"--python-preference|--allow-insecure-host|--index-url|--default-index)(?:=\S+|\s+\S+)"
+       r"|--?[A-Za-z][\w-]*))*\s+")
+UV_PIP = re.compile(_B + _UV + r"pip\s+(?:install|sync)\b")
+UV_SYNC = re.compile(_B + _UV + r"sync\b")
 UV_SYNC_OK = re.compile(r"--(?:frozen|locked|check)\b")
-UV_ENV_LOCKED = re.compile(r"\bUV_(?:FROZEN|LOCKED)\b\s*[:=]\s*[\"']?(?:1|true)\b", re.IGNORECASE)
-TOOL = re.compile(_B + r"(?:uv\s+tool\s+install|pipx\s+install)\b")
-PIP = re.compile(r"(?<![\w.$-])(?:pip3?(?:\.exe)?|-m\s+pip)\s+install\b")
-QUOTED_PIP = re.compile(r"[\"'][^\"'\s]*[/\\]pip3?(?:\.exe)?[\"']\s+install\b")
+#: `UV_LOCKED=1` / `export UV_FROZEN=true` / `$env:UV_LOCKED = '1'` / `ENV UV_LOCKED=1` -- as a
+#: statement of its own it covers every LATER line of the file; as a prefix it covers its command.
+UV_ENV = r"\bUV_(?:FROZEN|LOCKED)\s*[:=]\s*[\"']?(?:1|true)\b[\"']?"
+UV_ENV_PREFIX = re.compile(UV_ENV + r"\s+$", re.IGNORECASE)
+UV_ENV_STMT = re.compile(r"^\s*(?:export\s+|ENV\s+|\$env:)?" + UV_ENV + r"\s*$", re.IGNORECASE)
+#: a workflow's TOP-LEVEL `env:` child (indent 2). A job- or step-level one is not honoured:
+#: telling which steps it covers needs a YAML parser this zero-dependency gate does not carry.
+UV_ENV_WORKFLOW = re.compile(r"^ {2}UV_(?:FROZEN|LOCKED):\s*[\"']?(?:1|true)\b", re.IGNORECASE)
+TOOL = re.compile(_B + r"(?:" + _UV + r"tool\s+install|pipx\s+install)\b")
+_PIPV = r"pip(?:3(?:\.\d+)?)?(?:\.exe)?"  # pip, pip3, pip3.12, pip.exe
+PIP = re.compile(r"(?<![\w.$-])(?:" + _PIPV + r"|-m\s+pip)\s+install\b")
+QUOTED_PIP = re.compile(r"[\"'][^\"'\s]*[/\\]" + _PIPV + r"[\"']\s+install\b")
 NPM = re.compile(_B + r"npm(?:\.cmd)?\s+(?:install|i|add)\b")
-UV_BEFORE = re.compile(r"\buv\s+$")
+UV_BEFORE = re.compile(r"\b" + _UV + r"$")
+#: A quoted string handed to one of these is a message or a pattern, not a command.
+_DATA_CMDS = re.compile(
+    r"^(?:echo|printf|print|say|Write-\w+|throw|die|log\w*|warn\w*|err\w*|fail\w*|info|notice|"
+    r"grep|egrep|rg|Select-String|::\w+)$", re.IGNORECASE)
+_SEP_END = re.compile(r"(?:&&|\|\||[;|(]|\$\()\s*$")
+_YAML_KEY = re.compile(r"^\s*(?:-\s+)?([A-Za-z_][\w.-]*):(?:\s|$)")
 _CMD_END = re.compile(r"&&|\|\||[;|)]")
 _VALUE_OPTS = frozenset({
     "-i", "--index-url", "--extra-index-url", "-t", "--target", "--prefix", "--root", "-f",
@@ -181,15 +206,19 @@ def pip_unlocked(rest: str) -> bool:
 
 
 def file_kind(rel: str, head: str = "") -> str | None:
-    """Which kit rules a tracked file gets: 'ps' (PowerShell), 'make', 'shell' (sh, Dockerfile,
-    YAML), or None (not read). An extensionless file counts as shell when its shebang says so."""
+    """Which kit rules a tracked file gets: 'ps' (PowerShell), 'make' (Makefile, justfile),
+    'unread' (a shell file Scorecard never opens: Containerfile), 'shell' (sh, Dockerfile, YAML), or
+    None (not read). An extensionless file counts as shell when its shebang says so. 'ps', 'make'
+    and 'unread' get the pip / npm rules too, because Scorecard judges nothing in them."""
     name = rel.rsplit("/", 1)[-1]
     low = name.lower()
     ext = "." + low.rsplit(".", 1)[1] if "." in low else ""
     if ext in (".ps1", ".psm1"):
         return "ps"
-    if low in ("makefile", "gnumakefile") or ext == ".mk":
+    if low in ("makefile", "gnumakefile", "justfile", ".justfile") or ext in (".mk", ".just"):
         return "make"
+    if low.startswith("containerfile") or ext == ".containerfile":
+        return "unread"
     if (low.startswith("dockerfile") or ext in (".dockerfile", ".sh", ".bash", ".zsh", ".ksh",
                                                 ".yml", ".yaml")):
         return "shell"
@@ -198,9 +227,18 @@ def file_kind(rel: str, head: str = "") -> str | None:
     return None
 
 
+def _cut_comment(line: str, escape: str) -> str:
+    """Cut a trailing ` # comment` that sits OUTSIDE quotes (`echo "a # b"` keeps its string)."""
+    inside = quoted_mask(line, escape)
+    for m in re.finditer(r"\s#(?![{>])", line):
+        if not inside[m.start() + 1]:
+            return line[: m.start()]
+    return line
+
+
 def logical_lines(text: str, cont: str) -> list[tuple[int, str]]:
     """(first physical line, joined text) per command: `cont` continuations joined, comment lines
-    and PowerShell `<# #>` blocks dropped, a trailing ` # comment` cut."""
+    and PowerShell `<# #>` blocks dropped, a trailing ` # comment` outside quotes cut."""
     out: list[tuple[int, str]] = []
     buf: list[str] = []
     start = 0
@@ -216,7 +254,7 @@ def logical_lines(text: str, cont: str) -> list[tuple[int, str]]:
             continue
         if s.startswith("#"):
             continue
-        line = re.sub(r"\s#(?![{>]).*$", "", line)
+        line = _cut_comment(line, cont)
         if not buf:
             start = n
         if line.endswith(cont):
@@ -230,14 +268,46 @@ def logical_lines(text: str, cont: str) -> list[tuple[int, str]]:
     return out
 
 
+_EXEC_RUN = re.compile(r"^\s*RUN\s+(\[.*\])\s*$", re.IGNORECASE)
+
+
+def _command_text(cmd: str, fk: str, rel: str) -> str | None:
+    """The command a logical line runs, or None when the line is data: a Dockerfile exec-form
+    `RUN ["uv", "sync"]` becomes `uv sync`; a YAML key other than `run:` (a step `name:`, an `env:`
+    value) is data; a Makefile / justfile recipe loses its `@` `-` `+` prefixes."""
+    low = rel.rsplit("/", 1)[-1].lower()
+    if low.startswith(("dockerfile", "containerfile")) or low.endswith((".dockerfile", ".containerfile")):
+        if m := _EXEC_RUN.match(cmd):
+            try:
+                argv = json.loads(m.group(1))
+            except ValueError:
+                return cmd
+            if isinstance(argv, list):
+                return " ".join(str(a) for a in argv)
+    if low.endswith((".yml", ".yaml")) and (m := _YAML_KEY.match(cmd)):
+        if m.group(1) != "run":
+            return None
+        return cmd[m.end():]
+    if fk == "make":
+        return re.sub(r"^\s*[@+-]+", "", cmd)
+    return cmd
+
+
 def kit_sites(text: str, rel: str) -> list[Site]:
     """The kit's own findings in one file (module doc: the shapes Scorecard was seen to miss)."""
     fk = file_kind(rel, text[:200])
     if fk is None:
         return []
-    env_locked = bool(UV_ENV_LOCKED.search(text))
+    yaml = rel.lower().endswith((".yml", ".yaml"))
+    env_locked = yaml and any(UV_ENV_WORKFLOW.match(ln) for ln in text.splitlines())
     sites: list[Site] = []
-    for line, cmd in logical_lines(text, "`" if fk == "ps" else "\\"):
+    for line, raw in logical_lines(text, "`" if fk == "ps" else "\\"):
+        if not yaml and UV_ENV_STMT.match(raw):
+            env_locked = True  # this file's LATER lines run with uv locked
+            continue
+        cmd = _command_text(raw, fk, rel)
+        if cmd is None:
+            continue
         sites += [Site(rel, line, k, cmd.strip()[:160], "kit") for k in _cmd_kinds(cmd, fk, env_locked)]
     return sites
 
@@ -264,21 +334,52 @@ def quoted_mask(cmd: str, escape: str) -> list[bool]:
     return inside
 
 
+def _quote_start(cmd: str, inside: list[bool], i: int) -> int:
+    """Index of the opening quote of the quoted string holding position `i`."""
+    j = i
+    while j > 0 and inside[j - 1]:
+        j -= 1
+    return j - 1 if j > 0 else 0
+
+
+def runs_here(cmd: str, inside: list[bool], i: int) -> bool:
+    """Is the command word at `i` RUN? Outside quotes, yes. Inside a quoted string, only at a
+    command position of that string (its start, or after `&&` `||` `;` `|` `(` `$(`): the string is
+    handed to a shell (`ssh h "cd x && uv sync"`, `bash -c 'uv sync'`, YAML `run: "uv sync"`) --
+    unless it is the argument of a message or pattern command (`echo`, `Write-Host`, `grep`, `-m`)
+    or an assignment (`msg="uv sync failed"`). A `$(` right before it runs in any string."""
+    if not inside[i]:
+        return True
+    q = _quote_start(cmd, inside, i)
+    within = cmd[q + 1: i]
+    if re.search(r"\$\(\s*$", within):
+        return True
+    if within.strip() and not _SEP_END.search(within):
+        return False
+    before = cmd[:q].rstrip()
+    if before.endswith(("=", "-m", "--message")):
+        return False
+    segment = re.split(r"&&|\|\||[;|]", before)[-1].split()
+    return not (segment and _DATA_CMDS.match(segment[0].lstrip("@&")))
+
+
 def _cmd_kinds(cmd: str, fk: str, env_locked: bool) -> list[str]:
-    """One kind per unlocked install in one logical command line (a match inside a quoted string
-    is not a command; a quoted-path pip starts AT its opening quote, which is outside)."""
+    """One kind per unlocked install in one logical command line (`runs_here` decides whether a
+    match inside a quoted string is a command; a quoted-path pip starts AT its opening quote)."""
     inside = quoted_mask(cmd, "`" if fk == "ps" else "\\")
 
     def hits(rx: re.Pattern[str]) -> list[re.Match[str]]:
-        return [m for m in rx.finditer(cmd) if not inside[m.start()]]
+        return [m for m in rx.finditer(cmd) if runs_here(cmd, inside, m.start())]
+
+    def locked_env(m: re.Match[str]) -> bool:
+        return env_locked or bool(UV_ENV_PREFIX.search(cmd[: m.start()]))
 
     kinds = ["uv-pip" for m in hits(UV_PIP) if pip_unlocked(cmd[m.end():])]
-    if not env_locked:
-        kinds += ["uv-sync" for m in hits(UV_SYNC)
-                  if not UV_SYNC_OK.search(_CMD_END.split(cmd[m.end():], 1)[0])]
+    kinds += ["uv-sync" for m in hits(UV_SYNC)
+              if not locked_env(m) and not UV_SYNC_OK.search(_CMD_END.split(cmd[m.end():], 1)[0])]
     kinds += ["tool-install" for _ in hits(TOOL)]
     kinds += ["pip" for m in hits(QUOTED_PIP) if pip_unlocked(cmd[m.end():])]
-    if fk in ("ps", "make"):
+    if fk in ("ps", "make", "unread"):
         # a quoted path never matches PIP: its closing quote sits between `pip` and `install`
         kinds += ["pip" for m in hits(PIP)
                   if not UV_BEFORE.search(cmd[: m.start()]) and pip_unlocked(cmd[m.end():])]
@@ -357,7 +458,9 @@ def probe_sites(raw: str) -> tuple[list[Site], set[str], int]:
         outcome = f.get("outcome")
         loc = f.get("location") or {}
         path = str(loc.get("path") or "").replace("\\", "/").removeprefix("./")
-        snippet = " ".join(str(loc.get("snippet") or "").split())[:160]
+        # judged on the WHOLE snippet (an installer at character 400 of an unparsed script is
+        # still an installer); cut to 160 only for display
+        snippet = " ".join(str(loc.get("snippet") or "").split())
         line = int(loc.get("lineStart") or 0)
         if outcome == "Error" and path:
             # A LOCATED parse failure ("Possibly incomplete results: error parsing shell code"): a
@@ -376,11 +479,14 @@ def probe_sites(raw: str) -> tuple[list[Site], set[str], int]:
             seen.add(path)
         kind = SCORECARD_KINDS.get(str((f.get("values") or {}).get("dependencyType")))
         if outcome == "False" and kind and path and not (kind == "nuget" and _NUGET_LOCKED.search(snippet)):
-            sites.append(Site(path, line, kind, snippet, "scorecard"))
+            sites.append(Site(path, line, kind, snippet[:160], "scorecard"))
     return sites, seen, quiet
 
 
-_STEP_USES = re.compile(r"^\s*-\s*uses:\s*\S", re.MULTILINE)
+#: Any `uses:` Scorecard reports as a GitHubAction finding, pinned or not: a step (`- uses:`, or
+#: `uses:` after `- name:`) or a job-level reusable workflow. A local `./` action and a
+#: `docker://` image are not GitHubAction rows, so they prove nothing either way.
+_REMOTE_USES = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?(?!\./|docker://)[\w.-]+/", re.MULTILINE)
 
 
 def _copy_tracked(root: pathlib.Path, rels: Sequence[str], dest: pathlib.Path) -> list[str]:
@@ -396,8 +502,35 @@ def _copy_tracked(root: pathlib.Path, rels: Sequence[str], dest: pathlib.Path) -
     return copied
 
 
+def exempt_prefixes(values: Sequence[str]) -> list[str]:
+    """`--exempt-prefix` values, each a repo-relative DIRECTORY ending `/` (the same rule as
+    ci-declared-literal's): never empty, never `.` or `/`, never the whole tree. Else exit 2."""
+    out = []
+    for v in values:
+        try:
+            out.append(declared_literal._prefix(GATE, v))
+        except declared_literal.ConfigError as exc:
+            release_bin.blind(GATE, str(exc))
+    return out
+
+
+def _exempt_by(rel: str, exempt: Sequence[str]) -> str | None:
+    return next((p for p in exempt if rel.startswith(p)), None)
+
+
+def _lenient(p: pathlib.Path) -> str:
+    """An exempt file is read only to count what its prefix excuses: an undecodable one is not a
+    reason to stop looking at the rest of the tree."""
+    try:
+        return p.read_bytes().decode("utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+
+
 def scan_tree(root: pathlib.Path, exempt: Sequence[str]) -> tuple[list[Site], int]:
-    """Every unlocked install in the tracked tree (Scorecard + kit rules + lock headers)."""
+    """Every unlocked install in the tracked tree (Scorecard + kit rules + lock headers), minus the
+    ones under an `--exempt-prefix` -- and exit 2 for a prefix that holds no tracked file or
+    excuses nothing any more (it expires itself, like ci-declared-literal's)."""
     rels = discover.tracked(["."], suffix="", root=root)
     with tempfile.TemporaryDirectory(prefix="ci-unlocked-") as tmp:
         copied = _copy_tracked(root, rels, pathlib.Path(tmp))
@@ -409,21 +542,35 @@ def scan_tree(root: pathlib.Path, exempt: Sequence[str]) -> tuple[list[Site], in
     if quiet:
         print(f"{GATE}: note: scorecard could not parse {quiet} embedded snippet(s) (SQL / python / "
               "PowerShell inside a shell string); none names an installer", file=sys.stderr)
-    workflows = [r for r in copied if r.startswith(".github/workflows/") and r.endswith((".yml", ".yaml"))]
-    with_steps = [r for r in workflows if _STEP_USES.search(site_lint.read_source(root / r, r, gate=GATE))]
-    if with_steps and not any(p.startswith(".github/workflows/") for p in seen):
-        release_bin.blind(GATE, f"{len(with_steps)} workflow file(s) hold `- uses:` steps but scorecard "
-                                "reported none of them: it did not read the workflows")
+
+    def read(rel: str) -> str:
+        if _exempt_by(rel, exempt):
+            return _lenient(root / rel)
+        return site_lint.read_source(root / rel, rel, gate=GATE)
+
+    workflows = [r for r in copied if r.startswith(".github/workflows/") and r.endswith((".yml", ".yaml"))
+                 and not _exempt_by(r, exempt)]
+    unread = [r for r in workflows if r not in seen and _REMOTE_USES.search(read(r))]
+    if unread:
+        release_bin.blind(GATE, f"{len(unread)} workflow file(s) hold a `uses:` but scorecard reported "
+                                f"nothing in them (it did not read them): {', '.join(unread[:5])}")
     kit: list[Site] = []
     for rel in copied:
         if rel.rsplit("/", 1)[-1] == LOCK_NAME:
-            text = site_lint.read_source(root / rel, rel, gate=GATE)
-            kit += [Site(rel, 1, "lock-header", p, "kit") for p in lock_header_problems(text)]
+            kit += [Site(rel, 1, "lock-header", p, "kit") for p in lock_header_problems(read(rel))]
         elif file_kind(rel, _head(root / rel)) is not None:
-            kit += kit_sites(site_lint.read_source(root / rel, rel, gate=GATE), rel)
+            kit += kit_sites(read(rel), rel)
     sc_sites = [_true_line(root, s) for s in sc_sites]
     sites = sc_sites + _dedupe(kit, sc_sites)
-    keep = [s for s in sites if not any(s.path.startswith(p) for p in exempt)]
+    keep = [s for s in sites if not _exempt_by(s.path, exempt)]
+    stale = []
+    for p in exempt:
+        if not any(r.startswith(p) for r in copied):
+            stale.append(f"--exempt-prefix {p} holds no tracked file -- a wrong path; delete the flag")
+        elif not any(s.path.startswith(p) for s in sites):
+            stale.append(f"--exempt-prefix {p} excuses nothing any more -- the debt is paid; delete the flag")
+    if stale:
+        release_bin.blind(GATE, "; ".join(stale))
     return sorted(keep, key=lambda s: (s.path, s.line, s.kind)), len(copied)
 
 
@@ -439,7 +586,7 @@ def _true_line(root: pathlib.Path, s: Site) -> Site:
     """Scorecard 5.7.0 reports a one-line workflow `run: cmd` one line LATE (a `run: |` block is
     exact): when the snippet's command is not on the reported line but is on the one above, move it."""
     words = " ".join(s.text.split()[:2])
-    if s.line < 2 or not words:
+    if s.line < 2 or not words or not s.path.startswith(".github/workflows/"):
         return s
     try:
         lines = (root / s.path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
@@ -469,27 +616,43 @@ _KIT_BAD = {
               "pip install fastapi\n"
               "npm install -g @x/y@1.2.3\n"
               "uv pip install -r requirements.txt\n"
-              "pip install `\n  -r reqs.txt\n", 5),
+              "pip install `\n  -r reqs.txt\n"
+              "pip3.12 install httpx\n", 6),
     "setup.sh": ('"$venv/bin/pip" install -r requirements.txt\n'
                  "uv sync\n"
                  "uv tool install ruff\n"
-                 "pipx install poetry\n", 4),
-    "Dockerfile": ("FROM x\nRUN uv pip install --system flask\n", 1),
-    "Makefile": ("dev:\n\tuv sync --no-dev\n\tpip install -e .\n", 2),
+                 "pipx install poetry\n"
+                 "uv --directory svc sync\n"
+                 "uv -q pip install flask\n"
+                 "uv pip sync requirements.txt\n"
+                 'ssh build-host "cd /srv && uv sync"\n'
+                 "bash -c 'uv pip install x'\n"
+                 'out="$(uv sync)"\n', 10),
+    "Dockerfile": ('FROM x\nRUN uv pip install --system flask\nRUN ["uv", "sync"]\n', 2),
+    "Makefile": ("dev:\n\tuv sync --no-dev\n\tpip install -e .\n\t-uv sync\n\t@npm install\n", 4),
+    "Containerfile": ("FROM x\nRUN pip install flask\n", 1),
+    "ci.yml": ('jobs:\n  a:\n    steps:\n      - run: "uv sync"\n', 1),
+    "late.sh": ("uv sync\nexport UV_LOCKED=1\nuv sync\n", 1),
 }
 _KIT_GOOD = {
     "b.ps1": ("# pip install fastapi\n<#\nnpm install\n#>\n"
               "& $py -m pip install --require-hashes --no-deps -r $lock\n"
-              "pip install ./dist/x-1.0-py3-none-any.whl\nnpm ci\n"),
+              "pip install ./dist/x-1.0-py3-none-any.whl\nnpm ci\n"
+              "uv -q pip install --require-hashes -r requirements.lock\n"),
     "ok.sh": ('"$venv/bin/pip" install --require-hashes -r requirements.lock\n'
-              "uv sync --locked\nuv sync --frozen --no-dev\n"
+              "uv sync --locked\nuv sync --frozen --no-dev\nuv --directory svc sync --locked\n"
               "uv pip install --require-hashes -r requirements.lock\n"
-              "pip install -r requirements.txt  # Scorecard's to judge, not the kit's\n"),
+              "UV_LOCKED=1 uv sync\n"
+              "pip install -r requirements.txt  # Scorecard's to judge, not the kit's\n"
+              'echo "a # b" && uv sync --frozen\n'),
     "env.yml": ("env:\n  UV_LOCKED: 1\njobs:\n  a:\n    steps:\n      - run: uv sync\n"),
+    "names.yml": ("jobs:\n  a:\n    steps:\n      - name: uv sync the deps\n        run: uv sync --locked\n"),
     "notes.md": "uv pip install anything\n",
-    "msg.sh": 'echo "td: uv sync FAILED in $REPO" >&2\nprintf \'%s\\n\' \'pipx install is not used\'\n',
+    "msg.sh": ('echo "app: uv sync FAILED in $REPO" >&2\nprintf \'%s\\n\' \'pipx install is not used\'\n'
+               'msg="uv sync failed"\ngit commit -m "uv sync"\ngrep -q "uv pip install" log.txt\n'),
     "Makefile": '\t@echo "  install    uv sync (deps + dev)"\n',
-    "m.ps1": "Write-Status 'error' 0 ('not installed: uv tool install \"memsearch[onnx]\"')\n",
+    "m.ps1": "Write-Warning ('not installed: uv tool install \"somepkg[extra]\"')\nthrow \"run: uv sync\"\n",
+    "env.sh": "export UV_FROZEN=1\nuv sync\n",
 }
 _LOCK_OK = ("# This file was autogenerated by uv via the following command:\n"
             "#    uv pip compile --universal --generate-hashes --python-version=3.12 "
@@ -507,9 +670,9 @@ _PROBE = json.dumps({"findings": [
     {"probe": PROBE, "outcome": "False", "values": {"dependencyType": "npmCommand"},
      "location": {"path": "Dockerfile", "lineStart": 3, "snippet": "npm install -g x@1"}},
     {"probe": PROBE, "outcome": "Error", "message": "Possibly incomplete results: error parsing shell code",
-     "location": {"path": "host/bake.sh", "lineStart": 7, "snippet": "Invoke-Expression (pip install x)"}},
+     "location": {"path": "scripts/build.sh", "lineStart": 7, "snippet": "Invoke-Expression (pip install x)"}},
     {"probe": PROBE, "outcome": "Error", "message": "Possibly incomplete results: error parsing shell code",
-     "location": {"path": "host/sql.sh", "lineStart": 9, "snippet": "SELECT count(*) FROM t"}},
+     "location": {"path": "scripts/query.sh", "lineStart": 9, "snippet": "SELECT count(*) FROM t"}},
     {"probe": PROBE, "outcome": "False", "values": {"dependencyType": "nugetCommand"},
      "location": {"path": ".github/workflows/ci.yml", "lineStart": 20,
                   "snippet": "dotnet restore x.sln -p:RestoreLockedMode=true"}},
@@ -533,7 +696,7 @@ def selftest() -> list[str]:
     if quiet != 1:
         fails.append(f"an unparsed SQL snippet counted {quiet} quiet, want 1")
     if sorted((s.path, s.kind) for s in sites) != [(".github/workflows/ci.yml", "pip"), ("Dockerfile", "npm"),
-                                                    ("host/bake.sh", UNPARSED)]:
+                                                    ("scripts/build.sh", UNPARSED)]:
         fails.append(f"probe parse kept {[(s.path, s.kind) for s in sites]}")
     if ".github/workflows/ci.yml" not in seen:
         fails.append("probe parse lost the workflow path from `seen`")
@@ -554,16 +717,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--write-baseline", "--write", action="store_true", dest="write")
     ap.add_argument("--slack-ok", default=None, metavar="REASON", dest="slack_ok")
     ap.add_argument("--exempt-prefix", action="append", default=[], metavar="PREFIX",
-                    help="drop findings under this path prefix (a test fixture tree that must hold bad shapes)")
+                    help="drop findings under this DIRECTORY (ending /): a fixture tree that must hold "
+                         "bad shapes; it expires itself (exit 2 once it holds no file or excuses nothing)")
     a = ap.parse_args(sys.argv[1:] if argv is None else argv)
     if a.selftest:
         return site_lint.selftest_exit(GATE, selftest)
     root = site_lint.gate_root(a.root)
     baseline = site_lint.under(root, a.baseline)
+    exempt = exempt_prefixes(a.exempt_prefix)  # before any scan: a bad prefix never excuses a tree
     state: dict[str, object] = {"n": 0, "sites": []}
 
     def scan() -> dict[str, int]:
-        sites, state["n"] = scan_tree(root, a.exempt_prefix)
+        sites, state["n"] = scan_tree(root, exempt)
         state["sites"] = sites
         return dict(collections.Counter(s.key for s in sites))
 

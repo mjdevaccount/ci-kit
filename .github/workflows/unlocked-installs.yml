@@ -35,7 +35,7 @@ jobs:
   lint:
     name: lint
     runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 25   # Scorecard bounded at 10 min inside (TIMEOUT_S): a hang exits 2 with a reason
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: no install that does not resolve from a lock grows
