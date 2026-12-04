@@ -133,6 +133,15 @@ guest exec each) -- a busy tick that starts ten runners reads as a slow reader t
 stops at the allocator's answer: every GitHub read plus the allocator, nothing served. A bar on how
 long a tick spends READING before it can decide reads `plan`; `decide` stays as decide-plus-serve.
 
+A FAILED READ SAYS WHOSE FAILURE IT WAS (v1.94.0). `<prefix>github_requests{result}` buckets a
+read that did not end 200/304 as `server_error` (GitHub answered 5xx), `no_answer` (000: connect,
+TLS or timeout -- the link) or `error` (anything else, 4xx). `<prefix>github_request_retries` stays
+the tick's total; `<prefix>github_request_server_error_retries` is the part spent on reads whose
+last answer was 5xx (curl reports only the final code, so a 502-then-200 counts as the link's). A
+retry-rate alert about the LINK reads `total - server_error` (2026-12-04: a GitHub Actions incident
+502'd one run's /jobs read every tick for 50 min and the link alert fired while the egress probe
+was clean). `tests/test_runners_github_failure_kinds.py` runs publish()'s own awk.
+
 The other two are SOURCED, never run, and read their inputs from the
 environment they are sourced in:
 
