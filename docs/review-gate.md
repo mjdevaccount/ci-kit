@@ -49,6 +49,10 @@ they are not runnable through `action.yml` (an unknown tool there is exit 2).
   is accepted inside such a PR unless a lockfile it touches is under a `not-prose` prefix or on the
   caller's `guard-paths`; a refusal logs `-- failed lock: <which>`, naming commits by SHA only
   (v1.27.1).
+  A pin under Renovate's annotation comment (`# renovate: datasource=... depName=...`, the
+  preset's regex manager: setup-uv's `version: "0.13.12"`, an npm CLI default) counts too, its first
+  `X.Y.Z` only, when the annotation is the line above it (unchanged, or itself a passing bump) in a
+  file that manager reads -- a workflow or `action.yml` -- and no `<`/`<=`/`!=` moved (v1.99.0; the gate reads `-U1`).
 - **Carried verdicts.** The armed-PR updater merges main into every armed PR, and each move
   re-runs this gate. When the PR's OWN diff (merge-base..head) hashes the same as one a previous
   run PASSED, it passes with "verdict carried from <sha>" and no model run. The record is an

@@ -1,4 +1,4 @@
-"""The version-bump skip (ci_kit.review.bump), in BOTH directions, on real `git diff -U0` output.
+"""The version-bump skip (ci_kit.review.bump), in BOTH directions, on real `git diff` output (tier reads `-U1`).
 
 It must pass the shapes Renovate opens (a pinned spec, a workflow ref, a SHA pin with its comment,
 an exact package.json pin, an image tag) as surely as it refuses everything that only LOOKS like
