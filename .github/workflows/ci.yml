@@ -340,6 +340,48 @@ jobs:
           printf '/repo/creds:aws-access-token:1\n' >> "$d/.gitleaksignore"
           uvx --quiet --from . ci-gitleaks --mode history --source "$d" && rc=0 || rc=$?
           [ "$rc" = 2 ] || { echo "::error::dead /repo/ baseline gave rc=$rc (want 2)"; exit 1; }
+      # v1.98.0: the pinned Scorecard binary for REAL, both directions. A workflow `pip install -r
+      # requirements.txt` (Scorecard's half) and a PowerShell `-m pip install -r` (the kit's half,
+      # a file Scorecard never reads) must FIRE; the hashed-lock spelling of both must PASS.
+      - name: unlocked-installs selftest (through the action; kit rules, lock headers, probe parse)
+        uses: ./
+        with:
+          tool: ci-unlocked-installs
+          args: --selftest
+      - name: ci-unlocked-installs on ci-kit itself (the real Scorecard; baseline ci/unlocked-installs-baseline.txt)
+        uses: ./
+        with:
+          tool: ci-unlocked-installs
+      - name: ci-unlocked-installs must fire on planted unlocked installs (1) and pass the locked ones (0)
+        run: |
+          set -uo pipefail
+          d=$(mktemp -d); git -C "$d" init -q; mkdir -p "$d/.github/workflows" "$d/ops"
+          plant() {  # $1 = the workflow step's command, $2 = the PowerShell line (both verbatim)
+            cat > "$d/.github/workflows/ci.yml" <<EOF
+          on: push
+          jobs:
+            a:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: $1
+          EOF
+            echo "$2" > "$d/ops/install.ps1"
+            git -C "$d" add .
+          }
+          # $py / $req / $lock are PowerShell variables, planted literally:
+          # shellcheck disable=SC2016
+          plant 'pip install -r requirements.txt' '& $py -m pip install -q -r $req'
+          uvx --quiet --from . ci-unlocked-installs --root "$d" > "$RUNNER_TEMP/ui.out" 2>&1 && rc=0 || rc=$?
+          cat "$RUNNER_TEMP/ui.out"
+          [ "$rc" = 1 ] || { echo "::error::planted unlocked installs gave rc=$rc (want 1)"; exit 1; }
+          for k in '.github/workflows/ci.yml|pip' 'ops/install.ps1|pip'; do
+            grep -qF "NEW: $k" "$RUNNER_TEMP/ui.out" || { echo "::error::$k did not fire"; exit 1; }
+          done
+          # shellcheck disable=SC2016
+          plant 'pip install --require-hashes --no-deps -r requirements.lock' '& $py -m pip install --require-hashes --no-deps -r $lock'
+          uvx --quiet --from . ci-unlocked-installs --root "$d" && rc=0 || rc=$?
+          [ "$rc" = 0 ] || { echo "::error::the locked spelling gave rc=$rc (want 0)"; exit 1; }
       - name: ci-tf-seed cold then warm (fixture lock, the live registry)
         run: |
           set -euo pipefail

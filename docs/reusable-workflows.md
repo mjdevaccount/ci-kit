@@ -24,6 +24,7 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | [`consumer-words.yml`](#consumer-wordsyml) | `ci-consumer-words` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`mcp-contract.yml`](#mcp-contractyml) | `ci-mcp-contract` + its selftest: an MCP server's `tools/list` against its snapshot | [gates/structure.md](gates/structure.md#ci-mcp-contract) |
 | [`gitleaks.yml`](#gitleaksyml) | `ci-gitleaks` secret scan | [gates/secrets.md](gates/secrets.md) |
+| [`unlocked-installs.yml`](#unlocked-installsyml) | `ci-unlocked-installs` + its selftest | [gates/supply-chain.md](gates/supply-chain.md#ci-unlocked-installs-every-install-resolves-from-a-lock) |
 | [`version-tag.yml`](#version-tagyml) | `ci-version-tag` | [versioning.md](versioning.md) |
 | [`major-tag.yml`](#major-tagyml) | moves the floating `vX` tag | [versioning.md](versioning.md) |
 | [`ci-green.yml`](#ci-greenyml) | `ci-green` | [gates/supply-chain.md](gates/supply-chain.md) |
@@ -44,7 +45,7 @@ updater, [pr-ops/autoupdate.md](pr-ops/autoupdate.md#ci-kits-own-updater)) and `
 ## runs-on
 
 - **The lint workflows** (`doc-refs`, `dup-code`, `secret-argv`, `hidden-unicode`, `consumer-words`,
-  `declared-literal`) and `version-tag` take a `runner` input (a JSON label list), which wins;
+  `declared-literal`, `unlocked-installs`) and `version-tag` take a `runner` input (a JSON label list), which wins;
   else the caller's `CI_RUNNER_LIGHT` repository variable, else `CI_RUNNER`, else `ubuntu-latest`.
   `gitleaks` has no `runner` input and reads `CI_RUNNER_LIGHT`, else `CI_RUNNER`, else
   `ubuntu-latest`. `CI_RUNNER_LIGHT` is read FIRST (v1.18.0): a self-hosted pool admits runners at
@@ -243,6 +244,26 @@ jobs:
 | `config` | string | `''` | gitleaks config path relative to the repo root ('' = the built-in ruleset) |
 | `ignore-path` | string | `''` | an extra .gitleaksignore (file, or a folder holding one) relative to the repo root. '' does NOT mean no baseline: gitleaks always loads ./.gitleaksignore and <source>/.gitleaksignore when present, and ci-gitleaks judges every file it loads -- a dead entry ... |
 | `image` | string | `''` | IGNORED since v1.16.0 (no docker; the gitleaks pin is ci_kit/gitleaks.py). |
+
+## unlocked-installs.yml
+
+`ci-unlocked-installs` then its selftest: OpenSSF Scorecard's Pinned-Dependencies probe (pinned
+by sha256 through `release_bin`) plus the kit's rules for what it misses, against the caller's
+shrink-only `ci/unlocked-installs-baseline.txt`. A missing baseline is an empty one. Freeze it on
+Linux or macOS (`ci-unlocked-installs --write`): Scorecard's Windows build is blind, so the gate
+is exit 2 there. Reports as `<caller job> / lint`.
+
+```yaml
+jobs:
+  unlocked-installs:
+    uses: mjdevaccount/ci-kit/.github/workflows/unlocked-installs.yml@v1
+    # with: { args: --exempt-prefix tests/fixtures/ }
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane. Linux or macOS only |
+| `args` | string | `''` | extra flags (e.g. `--exempt-prefix tests/fixtures/`); plain flags, no quotes |
 
 ## version-tag.yml
 

@@ -1,0 +1,50 @@
+# unlocked-installs -- a package install that does not resolve from a lock may not grow
+# (ci-unlocked-installs: OpenSSF Scorecard's Pinned-Dependencies probe, pinned by sha256, plus the
+# kit's rules for the shapes Scorecard misses -- uv, pipx, PowerShell, Makefiles, lock headers).
+#
+#   jobs:
+#     unlocked-installs:
+#       uses: mjdevaccount/ci-kit/.github/workflows/unlocked-installs.yml@v1
+#       # with:
+#       #   args: --exempt-prefix tests/fixtures/
+#
+# The baseline is the caller's `ci/unlocked-installs-baseline.txt` (shrink-only; a missing file is an
+# empty baseline, so every unlocked install fails until frozen). Freeze it ON LINUX:
+#   uvx --from git+https://github.com/mjdevaccount/ci-kit@v1 ci-unlocked-installs --write
+# (Scorecard's Windows build is blind, so the gate is exit 2 there). Reports as "<caller job> / lint".
+name: unlocked-installs
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which).
+          Linux or macOS only: Scorecard's Windows build drops every workflow finding.
+        type: string
+        default: ""
+      args:
+        description: extra flags for ci-unlocked-installs (e.g. --exempt-prefix tests/fixtures/); plain flags, no quotes
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 25   # Scorecard bounded at 10 min inside (TIMEOUT_S): a hang exits 2 with a reason
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: no install that does not resolve from a lock grows
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-unlocked-installs
+          args: ${{ inputs.args }}
+      - name: unlocked-installs selftest
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-unlocked-installs
+          args: --selftest
