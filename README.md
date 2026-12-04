@@ -188,7 +188,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
-<summary><b>Supply chain and CI health</b> (5)</summary>
+<summary><b>Supply chain and CI health</b> (6)</summary>
 
 | script | what it checks or does | docs |
 |---|---|---|
@@ -197,6 +197,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-tf-seed` | fill terraform's provider cache from the lock file, off GitHub's download path | [gates/supply-chain](docs/gates/supply-chain.md) |
 | `ci-queue-wait` | p90 time a workflow's runs waited for a runner, over a limit | [gates/supply-chain](docs/gates/supply-chain.md) |
 | `ci-unlocked-installs` | no new package install that does not resolve from a lock (OpenSSF Scorecard, pinned by sha256, plus uv / pipx / PowerShell / lock-header rules) | [gates/supply-chain](docs/gates/supply-chain.md) |
+| `ci-dep-census` | across a list of repos: who locks a package, at which version, who is on a bad one, who floats (GitHub's dependency graph + the `requirements.lock` it cannot see) | [gates/supply-chain](docs/gates/supply-chain.md) |
 
 </details>
 
