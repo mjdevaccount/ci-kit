@@ -43,8 +43,13 @@ first floating repo's lock, else the first blind repo's access fix.
                 (--repo OWNER/NAME ... | --repos-file FILE) [--json]
 The repo list is data the caller passes; nothing here names a repo. `gh` must be authenticated
 with read access to every listed repo (GH_TOKEN); a private repo it cannot read is `blind`.
-Every read of one repo is pinned to its default branch's head COMMIT, so the tree and the files
-read from it are one snapshot.
+The tree and every file read directly are pinned to the default branch's head COMMIT. The graph
+has no ref: it is GitHub's latest processed snapshot, so it is checked against that tree BOTH ways
+(a manifest file the graph does not list, or a listed one the tree no longer holds, is `blind`).
+NOT COVERED: a version changed INSIDE a file the graph has not reprocessed yet (minutes, right
+after a relock) reads the old version; a `setup.py` whose `install_requires` is computed reads 0
+dependencies (`absent`); an npm workspace member's `package.json` under a root lock reads
+`floating` (noisy, never quiet).
 """
 
 from __future__ import annotations
@@ -66,22 +71,24 @@ Run = Callable[[Sequence[str]], str]
 
 @dataclass(frozen=True)
 class Ecosystem:
-    manager: str                  # the graph's packageManager value
-    graph_files: re.Pattern[str]  # files the graph must list when the tree holds them
-    locks: re.Pattern[str]        # files that LOCK (pin every resolved version): excuse a sibling range
+    manager: str  # the graph's packageManager value
+    graph_files: re.Pattern[str]  # files the graph must list when the tree holds them (and only those)
 
 
 #: Only ecosystems whose graph answers were checked live. Another one is added with its patterns,
 #: never by passing an unknown name through: its off-graph check would be empty (exit 0 blind).
 ECOSYSTEMS = {
-    "pypi": Ecosystem("PIP",
-                      re.compile(r"(?:^|/)(?:uv\.lock|poetry\.lock|Pipfile\.lock|pyproject\.toml|"
-                                 r"requirements[^/]*\.txt)$"),
-                      re.compile(r"(?:^|/)(?:uv\.lock|poetry\.lock|Pipfile\.lock|requirements[^/]*\.lock)$")),
-    "npm": Ecosystem("NPM",
-                     re.compile(r"(?:^|/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$"),
-                     re.compile(r"(?:^|/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$")),
+    "pypi": Ecosystem("PIP", re.compile(
+        r"(?:^|/)(?:uv\.lock|poetry\.lock|Pipfile|Pipfile\.lock|pyproject\.toml|setup\.py|"
+        r"requirements[^/]*\.(?:txt|in))$")),
+    "npm": Ecosystem("NPM", re.compile(
+        r"(?:^|/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$")),
 }
+#: lock file name -> the input file (same directory) it resolves; a range there is the lock's input
+_LOCK_INPUT = {"uv.lock": "pyproject.toml", "poetry.lock": "pyproject.toml", "pdm.lock": "pyproject.toml",
+               "Pipfile.lock": "Pipfile", "package-lock.json": "package.json", "yarn.lock": "package.json",
+               "pnpm-lock.yaml": "package.json"}
+_SEMVER = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$")
 LOCK_FILE = re.compile(r"(?:^|/)requirements[^/]*\.lock$")
 PYPROJECT = re.compile(r"(?:^|/)pyproject\.toml$")
 _EXACT = re.compile(r"^\s*==?\s*v?([0-9][\w.+!-]*)\s*$")
@@ -125,7 +132,7 @@ class RepoCensus:
     repo: str
     verdict: str = "absent"
     locks: list[Lock] = field(default_factory=list)
-    floating: list[str] = field(default_factory=list)  # manifests naming it with no lock in their dir
+    floating: list[str] = field(default_factory=list)  # manifests naming it that no lock of theirs pins
     reason: str = ""
 
 
@@ -134,14 +141,31 @@ def norm(name: str, ecosystem: str) -> str:
 
 
 def norm_version(v: str, ecosystem: str) -> str:
-    """`v1.2.0` -> `1.2.0`; for pypi also `1.46.0` -> `1.46` (PEP 440: trailing zeros are equal)."""
-    v = v.strip().removeprefix("v")
-    if ecosystem == "pypi" and re.fullmatch(r"\d+(?:\.\d+)*", v):
-        parts = v.split(".")
+    """`v1.2.0` -> `1.2.0`; for pypi (PEP 440, light) also trailing-zero release segments dropped and
+    the suffix's separators and spelling folded: `1.46.0` == `1.46`, `1.46.0-RC.1` == `1.46rc1`."""
+    v = v.strip().lower().removeprefix("v")
+    m = re.fullmatch(r"(\d+(?:\.\d+)*)(.*)", v) if ecosystem == "pypi" else None
+    if m:
+        parts = m.group(1).split(".")
         while len(parts) > 1 and parts[-1] == "0":
             parts.pop()
-        v = ".".join(parts)
+        suffix = re.sub(r"[-_.]", "", m.group(2))
+        for long, short in (("alpha", "a"), ("beta", "b"), ("preview", "rc"), ("pre", "rc"), ("c", "rc")):
+            suffix = re.sub(rf"^{long}(?=\d|$)", short, suffix)
+        v = ".".join(parts) + suffix
     return v
+
+
+def lock_inputs(lock: str) -> set[str]:
+    """The input file(s) a lock in the same directory resolves: `uv.lock` -> `pyproject.toml`,
+    `requirements-dev.lock` / a compiled `requirements-dev.txt` -> `requirements-dev.in`."""
+    d, base = posixpath.split(lock)
+    if base in _LOCK_INPUT:
+        return {posixpath.join(d, _LOCK_INPUT[base])}
+    stem, ext = posixpath.splitext(base)
+    if stem.startswith("requirements") and ext in (".lock", ".txt"):
+        return {posixpath.join(d, stem + ".in")}
+    return set()
 
 
 # --------------------------------------------------------------------------- GitHub reads
@@ -218,7 +242,9 @@ def manifests(run: Run, repo: str) -> tuple[str, list[dict]]:
                 nodes += more.get("nodes") or []
                 cursor = _next_cursor(more.get("pageInfo") or {}, fname)
             want = m.get("dependenciesCount")
-            if isinstance(want, int) and len(nodes) != want:
+            if not isinstance(want, int):
+                raise Blind(f"{fname}: the graph gave no dependenciesCount ({want!r}): completeness unknown")
+            if len(nodes) != want:
                 raise Blind(f"{fname}: read {len(nodes)} dependencies, the graph counts {want}")
             out.append({"filename": fname, "parseable": m.get("parseable", True),
                         "too_large": bool(m.get("exceedsMaxSize")), "dependencies": nodes})
@@ -244,7 +270,7 @@ def raw_file(run: Run, repo: str, path: str, commit: str) -> str:
                 f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={commit}"])
     if "\0" in text:
         raise Blind(f"{path} holds NUL bytes (UTF-16?): it cannot be read as a lock")
-    return text.lstrip("﻿")
+    return text.lstrip("\ufeff")
 
 
 # --------------------------------------------------------------------------- one repo
@@ -256,7 +282,7 @@ def exact(requirement: str) -> str | None:
 
 def lock_file_versions(text: str, package: str) -> list[str]:
     want = norm(package, "pypi")
-    return [m.group(2) for ln in text.splitlines() if (m := _LOCK_LINE.match(ln.strip().lstrip("﻿")))
+    return [m.group(2) for ln in text.splitlines() if (m := _LOCK_LINE.match(ln.strip().lstrip("\ufeff")))
             and norm(m.group(1), "pypi") == want]
 
 
@@ -301,22 +327,29 @@ def census_repo(run: Run, repo: str, package: str, ecosystem: str, bad: set[str]
 
 
 def _look(run: Run, rc: RepoCensus, package: str, ecosystem: str) -> None:
+    """Collects every lock it CAN see first, then raises Blind for what it could not: a known bad
+    lock is kept on a blind row, never hidden behind the access fix."""
     eco = ECOSYSTEMS[ecosystem]
     commit, mans = manifests(run, rc.repo)
     if not commit:
         raise Blind("no default branch head (an empty repository?)")
     paths = tree(run, rc.repo, commit)
-    listed = {m["filename"] for m in mans}
-    if missing := [p for p in paths if eco.graph_files.search(p) and p not in listed]:
-        raise Blind(f"the dependency graph does not list {missing[0]} (+{len(missing) - 1} more): "
-                    f"the graph is off, has not processed it, or skipped it")
-    for m in mans:
-        if not m["parseable"] or m["too_large"]:
-            raise Blind(f"the dependency graph could not read {m['filename']} "
-                        f"({'too large' if m['too_large'] else 'unparseable'})")
+    in_tree, listed = set(paths), {m["filename"] for m in mans}
+    problems = []
+    if missing := sorted(p for p in in_tree - listed if eco.graph_files.search(p)):
+        problems.append(f"the dependency graph does not list {missing[0]} (+{len(missing) - 1} more): "
+                        f"the graph is off, has not processed it, or skipped it")
+    if stale := sorted(f for f in listed - in_tree if eco.graph_files.search(f)):
+        problems.append(f"the dependency graph lists {stale[0]} (+{len(stale) - 1} more), which the head "
+                        f"commit no longer holds: the graph is behind head")
+    problems += [f"the dependency graph could not read {m['filename']} "
+                 f"({'too large' if m['too_large'] else 'unparseable'})"
+                 for m in mans if not m["parseable"] or m["too_large"]]
     want = norm(package, ecosystem)
     mentions: list[str] = []
     for m in mans:
+        if m["filename"] not in in_tree:
+            continue
         for d in m["dependencies"]:
             if d.get("packageManager") != eco.manager or norm(d.get("packageName", ""), ecosystem) != want:
                 continue
@@ -326,21 +359,26 @@ def _look(run: Run, rc: RepoCensus, package: str, ecosystem: str) -> None:
                 mentions.append(m["filename"])
     if ecosystem == "pypi":
         for p in paths:
-            if LOCK_FILE.search(p):
-                rc.locks += [Lock(p, v, "lock-file") for v in lock_file_versions(raw_file(run, rc.repo, p, commit), package)]
-            elif PYPROJECT.search(p) and pyproject_mentions(raw_file(run, rc.repo, p, commit), package):
-                mentions.append(p)
-    # a range is a lock's INPUT only when a lock in the SAME directory pins the package
-    locked_dirs = {posixpath.dirname(lk.file) for lk in rc.locks if eco.locks.search(lk.file)}
-    rc.floating = sorted({f for f in mentions if posixpath.dirname(f) not in locked_dirs})
+            try:
+                if LOCK_FILE.search(p):
+                    text = raw_file(run, rc.repo, p, commit)
+                    rc.locks += [Lock(p, v, "lock-file") for v in lock_file_versions(text, package)]
+                elif PYPROJECT.search(p) and pyproject_mentions(raw_file(run, rc.repo, p, commit), package):
+                    mentions.append(p)
+            except Blind as exc:  # one unreadable file: keep reading the rest, then report it
+                problems.append(f"{p}: {exc}")
+    # a range is a lock's INPUT only when a lock that resolves THAT file pins the package
+    covered = set().union(*(lock_inputs(lk.file) for lk in rc.locks))
+    rc.floating = sorted({f for f in mentions if f not in covered})
+    if problems:
+        raise Blind("; ".join(problems))
 
 
 # --------------------------------------------------------------------------- report
 def next_action(rows: Sequence[RepoCensus], package: str, ecosystem: str, bad: set[str]) -> str:
     bad_n = {norm_version(b, ecosystem) for b in bad}
-    for r in rows:
-        if r.verdict == "bad":
-            lk = next(lk for lk in r.locks if norm_version(lk.version, ecosystem) in bad_n)
+    for r in rows:  # a bad lock seen on a BLIND row is still the first thing to fix
+        if lk := next((lk for lk in r.locks if norm_version(lk.version, ecosystem) in bad_n), None):
             how = (f"recompile it with the bad version excluded (`{package}!={lk.version}` in the .in)"
                    if lk.source == "lock-file" else
                    f"relock it off that version (e.g. `uv lock --upgrade-package {package}`, or the ecosystem's equivalent)")
@@ -361,7 +399,7 @@ def render(rows: Sequence[RepoCensus], package: str, bad: Sequence[str]) -> str:
         parts = [f"{lk.file}={lk.version} [{lk.source}]" for lk in r.locks]
         if r.floating:
             parts.append("unlocked in " + ", ".join(r.floating))
-        where = r.reason if r.verdict == "blind" else "; ".join(parts)
+        where = "; ".join(([r.reason] if r.verdict == "blind" else []) + parts)
         out.append(f"  {r.verdict.upper():8} {r.repo}{' -- ' + where if where else ''}")
     counts = {v: sum(r.verdict == v for r in rows) for v in ("bad", "floating", "ok", "absent", "blind")}
     head = (f"{GATE}: {package} (bad: {', '.join(bad) or 'none given'}) across {len(rows)} repo(s): "
@@ -418,7 +456,7 @@ def selftest() -> list[str]:
         "o/bad": ({"graphql": _graph(("uv.lock", [("opentelemetry-api", "= 1.46.0")])), "git/trees": _tree("uv.lock")}, "bad"),
         "o/lockfile": ({"graphql": _graph(("svc/requirements.in", [("opentelemetry-api", "< 1.47")])),
                         "git/trees": _tree("svc/requirements.in", "svc/requirements.lock"),
-                        "contents/svc/requirements.lock": "﻿opentelemetry-api == 1.46.0 \\\n    --hash=sha256:aa\n"}, "bad"),
+                        "contents/svc/requirements.lock": "\ufeffopentelemetry-api == 1.46.0 \\\n    --hash=sha256:aa\n"}, "bad"),
         "o/float": ({"graphql": _graph(("requirements.txt", [("opentelemetry-api", ">= 1.30")])),
                      "git/trees": _tree("requirements.txt")}, "floating"),
         "o/two": ({"graphql": _graph(("a/uv.lock", [("opentelemetry-api", "= 1.45.2")]),
@@ -472,6 +510,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not repos:
         print(f"{GATE}: DID NOT FINISH LOOKING -- no repos given (--repo / --repos-file)", file=sys.stderr)
         return 2
+    if a.ecosystem == "npm" and (odd := [b for b in a.bad if not _SEMVER.match(b.strip())]):
+        ap.error(f"--bad {odd[0]!r}: an npm version is full semver (1.46.0), or it never matches a lock")
     bad = set(a.bad)
     rows = [census_repo(gh, r, a.package, a.ecosystem, bad) for r in repos]
     action = next_action(rows, a.package, a.ecosystem, bad)

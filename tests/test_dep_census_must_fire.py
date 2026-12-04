@@ -88,9 +88,9 @@ def test_unlocked_mention_is_floating(monkeypatch, capsys) -> None:
 
 
 def test_range_beside_a_lock_is_the_lock_s_input_not_floating(monkeypatch, capsys) -> None:
-    repo = {"graphql": graph(("requirements.in", [("opentelemetry-api", PIP, "< 1.47")]),
+    repo = {"graphql": graph(("pyproject.toml", [("opentelemetry-api", PIP, "< 1.47")]),
                              ("uv.lock", [("opentelemetry-api", PIP, "= 1.45.2")])),
-            "git/trees": tree("requirements.in", "uv.lock")}
+            "git/trees": tree("pyproject.toml", "uv.lock"), "contents/pyproject.toml": "[project]\n"}
     rc, out = run(monkeypatch, capsys, {"o/x": repo}, "--package", "opentelemetry-api")
     assert rc == 0 and "OK       o/x -- uv.lock=1.45.2" in out, out
 
@@ -195,8 +195,8 @@ def test_a_range_in_another_directory_is_floating_beside_an_ok_lock(monkeypatch,
 
 def test_range_beside_its_lock_leaves_floating_empty(monkeypatch, capsys) -> None:
     repo = {"graphql": graph(("svc/requirements.in", [("opentelemetry-api", PIP, "< 1.47")]),
-                             ("svc/uv.lock", [("opentelemetry-api", PIP, "= 1.45.2")])),
-            "git/trees": tree("svc/requirements.in", "svc/uv.lock")}
+                             ("svc/requirements.txt", [("opentelemetry-api", PIP, "== 1.45.2")])),
+            "git/trees": tree("svc/requirements.in", "svc/requirements.txt")}  # pip-tools: .in -> .txt
     rc, out = run(monkeypatch, capsys, {"o/p": repo}, "--package", "opentelemetry-api", "--json")
     doc = json.loads(out)
     assert rc == 0 and doc["repos"][0]["floating"] == [] and doc["repos"][0]["verdict"] == "ok", out
@@ -250,7 +250,7 @@ def test_reads_are_pinned_to_the_head_commit_and_paths_are_quoted() -> None:
 
 
 def test_lock_file_with_bom_and_spaced_equals_is_read() -> None:
-    text = "﻿opentelemetry-api == 1.46.0 \\\n    --hash=sha256:aa\nother==1.0\n"
+    text = "\ufeffopentelemetry-api == 1.46.0 \\\n    --hash=sha256:aa\nother==1.0\n"
     assert dc.lock_file_versions(text, "opentelemetry_api") == ["1.46.0"]
 
 
@@ -277,5 +277,81 @@ def test_a_pyproject_that_does_not_parse_is_blind(monkeypatch, capsys) -> None:
 
 def test_repos_file_with_bom_and_comments(tmp_path, monkeypatch, capsys) -> None:
     f = tmp_path / "repos.txt"
-    f.write_bytes("﻿o/b  # the bad one\n\n# comment\no/b\n".encode())
+    f.write_bytes("\ufeffo/b  # the bad one\n\n# comment\no/b\n".encode())
     assert dc.read_repos([], [str(f)]) == ["o/b"]
+
+
+# ---------------------------------------------------------------- second review, one test each
+@pytest.mark.parametrize(("other", "why"), [
+    ("uv.lock", "uv lock never reads requirements.txt"),
+    ("requirements-dev.lock", "a dev lock does not pin the production install"),
+])
+def test_a_lock_clears_only_its_own_input(monkeypatch, capsys, other, why) -> None:
+    graph_lock = other == "uv.lock"
+    mans = [("requirements.txt", [("opentelemetry-api", PIP, ">= 1.30")])]
+    if graph_lock:
+        mans.append(("uv.lock", [("opentelemetry-api", PIP, "= 1.45.2")]))
+    else:
+        mans.append(("requirements-dev.in", []))
+    paths = [m[0] for m in mans] + ([] if graph_lock else [other])
+    repo = {"graphql": graph(*mans), "git/trees": tree(*paths),
+            f"contents/{other}": "opentelemetry-api==1.45.2\n"}
+    rc, out = run(monkeypatch, capsys, {"o/p": repo}, "--package", "opentelemetry-api")
+    assert rc == 1 and "FLOATING o/p" in out and "unlocked in requirements.txt" in out, (why, out)
+
+
+@pytest.mark.parametrize("path", ["setup.py", "Pipfile", "requirements.in", "svc/requirements-dev.in"])
+def test_graph_off_with_only_older_manifests_is_blind(monkeypatch, capsys, path) -> None:
+    rc, out = run(monkeypatch, capsys, {"o/p": {"graphql": graph(), "git/trees": tree(path)}},
+                  "--package", "opentelemetry-api")
+    assert rc == 2 and f"does not list {path}" in out, out
+
+
+def test_a_graph_behind_head_is_blind_not_a_stale_ok(monkeypatch, capsys) -> None:
+    repo = {"graphql": graph(("uv.lock", [("opentelemetry-api", PIP, "= 1.45.2")]),
+                             ("pyproject.toml", [("opentelemetry-api", PIP, ">= 1.30")])),
+            "git/trees": tree("pyproject.toml"), "contents/pyproject.toml": "[project]\n"}
+    rc, out = run(monkeypatch, capsys, {"o/p": repo}, "--package", "opentelemetry-api")
+    assert rc == 2 and "lists uv.lock" in out and "behind head" in out, out
+    assert "uv.lock=1.45.2" not in out  # a file gone from head is not a lock
+
+
+def test_a_known_bad_lock_survives_a_blind_row_and_leads_the_next_action(monkeypatch, capsys) -> None:
+    repo = {"graphql": graph(("uv.lock", [("opentelemetry-api", PIP, "= 1.46.0")])),
+            "git/trees": tree("uv.lock", "svc/uv.lock")}
+    rc, out = run(monkeypatch, capsys, {"o/p": repo}, "--package", "opentelemetry-api", "--bad", "1.46.0")
+    assert rc == 2 and "BLIND    o/p" in out and "does not list svc/uv.lock" in out and "uv.lock=1.46.0" in out, out
+    assert "next action: o/p: uv.lock locks opentelemetry-api 1.46.0: relock" in out, out
+
+
+def test_an_unreadable_off_graph_file_does_not_hide_the_others(monkeypatch, capsys) -> None:
+    repo = {"graphql": graph(("a/requirements.in", []), ("b/requirements.in", [])),
+            "git/trees": tree("a/requirements.in", "a/requirements.lock", "b/requirements.in", "b/requirements.lock"),
+            "contents/a/requirements.lock": "!HTTP 502", "contents/b/requirements.lock": "opentelemetry-api==1.46.0\n"}
+    rc, out = run(monkeypatch, capsys, {"o/p": repo}, "--package", "opentelemetry-api", "--bad", "1.46.0")
+    assert rc == 2 and "a/requirements.lock: HTTP 502" in out and "b/requirements.lock=1.46.0" in out, out
+
+
+def test_a_missing_dependencies_count_is_blind(monkeypatch, capsys) -> None:
+    doc = json.loads(graph(("uv.lock", [("opentelemetry-api", PIP, "= 1.45.2")])))
+    doc["data"]["repository"]["dependencyGraphManifests"]["nodes"][0]["dependenciesCount"] = None
+    rc, out = run(monkeypatch, capsys, {"o/p": {"graphql": json.dumps(doc), "git/trees": tree("uv.lock")}},
+                  "--package", "opentelemetry-api")
+    assert rc == 2 and "no dependenciesCount" in out, out
+
+
+@pytest.mark.parametrize(("a", "b"), [("1.46.0rc1", "1.46rc1"), ("1.46.0-RC.1", "1.46rc1"),
+                                      ("1.46.0.alpha2", "1.46a2"), ("V2.0", "2")])
+def test_pypi_versions_fold_as_pep440(a, b) -> None:
+    assert dc.norm_version(a, "pypi") == dc.norm_version(b, "pypi")
+
+
+def test_pypi_fold_keeps_different_versions_apart() -> None:
+    assert dc.norm_version("1.46rc1", "pypi") != dc.norm_version("1.46", "pypi")
+    assert dc.norm_version("1.4.6", "pypi") != dc.norm_version("1.46", "pypi")
+
+
+def test_npm_bad_must_be_full_semver(monkeypatch, capsys) -> None:
+    with pytest.raises(SystemExit) as e:
+        dc.main(["--package", "left-pad", "--ecosystem", "npm", "--bad", "1.46", "--repo", "o/p"])
+    assert e.value.code == 2
