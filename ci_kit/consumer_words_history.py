@@ -199,7 +199,8 @@ def selftest() -> list[str]:
     word = "zebra"
     clean_id = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "noreply@github.com"}
-    leak = "@".join(("ops", "corp.io"))
+    domain = ".".join(("corp", "io"))
+    leak = "@".join(("ops", domain))
     cases = {  # name: (commits [(files, message, identity)], want rc, needle)
         "deleted-word": ([({"a.txt": f"uses {word}\n"}, "add", clean_id), ({"a.txt": "clean\n"}, "fix", clean_id)],
                          1, "HISTORY blob: word sha256:"),
@@ -234,7 +235,7 @@ def selftest() -> list[str]:
             rc, out = _quiet(repo, deny)
             if rc != want or needle not in out:
                 fails.append(f"{name}: exit {rc} (want {want}), output lacks {needle!r}: {out.strip()[:300]}")
-            if name != "old-path" and word in out.lower() or "corp.io" in out:
+            if name != "old-path" and word in out.lower() or out.find(domain) >= 0:
                 fails.append(f"{name}: the output spelled what it refuses: {out.strip()[:300]}")
         shallow = pathlib.Path(tmp) / "shallow"
         src = pathlib.Path(tmp) / "deleted-word"
