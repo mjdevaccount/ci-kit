@@ -12,13 +12,17 @@ The effective labels are computed the way Renovate does it: every matching rule 
 """
 from __future__ import annotations
 
+import fnmatch
 import pathlib
 
 import json5
 import pytest
 
 PRESET = pathlib.Path(__file__).resolve().parent.parent / "renovate" / "default.json5"
-REPO = "mjdevaccount/trade-infra"
+# The consumer's compose, in both places it lives while its config repo folds into edge-host: the
+# old repo's root, and the same file under edge-host's `stack/`. Every verdict below holds in both.
+LAYOUTS = [("mjdevaccount/trade-infra", "docker-compose.yml"),
+           ("mjdevaccount/edge-host", "stack/docker-compose.yml")]
 # image -> the policy service(s) it runs: none of them may be recreated by a merge
 HELD = {
     "langfuse/langfuse": "langfuse-web (unpolicied)",
@@ -42,12 +46,16 @@ def _matches(rule: dict, dep: dict) -> bool:
     for key, value in checks.items():
         if key in rule and value not in rule[key]:
             return False
+    # minimatch's `**` and fnmatch's `*` both cross `/`: the same verdict for these globs
+    if "matchFileNames" in rule and not any(fnmatch.fnmatchcase(dep["file"], g) for g in rule["matchFileNames"]):
+        return False
+    checks["matchFileNames"] = dep["file"]
     unknown = [k for k in rule if k.startswith("match") and k not in checks]
     return not unknown  # a matcher this model does not read: treat the rule as not matching
 
 
-def labels_for(name: str, update: str) -> list[str]:
-    dep = {"repo": REPO, "manager": "docker-compose", "name": name, "type": update}
+def labels_for(name: str, update: str, repo: str = LAYOUTS[0][0], file: str = LAYOUTS[0][1]) -> list[str]:
+    dep = {"repo": repo, "manager": "docker-compose", "name": name, "type": update, "file": file}
     out: list[str] = []
     for rule in json5.loads(PRESET.read_text(encoding="utf-8"))["packageRules"]:
         if _matches(rule, dep) and "labels" in rule:
@@ -55,15 +63,33 @@ def labels_for(name: str, update: str) -> list[str]:
     return out
 
 
+@pytest.mark.parametrize("layout", LAYOUTS, ids=[r for r, _ in LAYOUTS])
 @pytest.mark.parametrize("update", ["patch", "minor", "digest"])
 @pytest.mark.parametrize("image", sorted(HELD))
-def test_a_service_no_merge_recreates_is_labelled_held_deploy_must_fire(image: str, update: str) -> None:
+def test_a_service_no_merge_recreates_is_labelled_held_deploy_must_fire(image: str, update: str, layout) -> None:
     if image == "cgr.dev/chainguard/minio" and update != "digest":
         pytest.skip("minio is pinned `latest@digest`: digest is its only update")
-    got = labels_for(image, update)
-    assert "held-deploy" in got and "deploys-on-merge" not in got, f"{image} -> {HELD[image]}: {got}"
+    got = labels_for(image, update, *layout)
+    assert "held-deploy" in got and "deploys-on-merge" not in got, f"{layout} {image} -> {HELD[image]}: {got}"
 
 
+@pytest.mark.parametrize("layout", LAYOUTS, ids=[r for r, _ in LAYOUTS])
 @pytest.mark.parametrize("image", RECREATED)
-def test_a_service_a_merge_recreates_keeps_deploys_on_merge_must_not_fire(image: str) -> None:
-    assert labels_for(image, "minor") == ["deps", "deploys-on-merge"]
+def test_a_service_a_merge_recreates_keeps_deploys_on_merge_must_not_fire(image: str, layout) -> None:
+    assert labels_for(image, "minor", *layout) == ["deps", "deploys-on-merge"]
+
+
+def test_the_folded_caddy_rule_is_scoped_to_stack() -> None:
+    # A caddy compose OUTSIDE edge-host's stack/ is not the consumer's: no held-deploy from this rule.
+    assert labels_for("caddy", "minor", "mjdevaccount/edge-host", "docker-compose.yml") == ["deps", "deploys-on-merge"]
+
+
+def test_the_model_reads_every_matcher_the_caddy_rules_use() -> None:
+    # A matcher _matches does not read makes it call the rule non-matching, and the held-deploy
+    # verdicts above would then pass or fail for the wrong reason.
+    rules = [r for r in json5.loads(PRESET.read_text(encoding="utf-8"))["packageRules"]
+             if r.get("matchPackageNames") == ["caddy"] and "matchRepositories" in r]
+    assert len(rules) == 4, rules
+    known = {"matchRepositories", "matchManagers", "matchDatasources", "matchPackageNames",
+             "matchUpdateTypes", "matchFileNames"}
+    assert all(set(k for k in r if k.startswith("match")) <= known for r in rules)

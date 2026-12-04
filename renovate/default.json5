@@ -751,6 +751,26 @@
       groupName: "compose images (held-deploy)",
       groupSlug: "compose-images-held-deploy",
     },
+    // The same two rules for the same compose once it lives under edge-host's `stack/` (the consumer
+    // folds its config repo into edge-host, history kept, layout unchanged under the prefix). Both
+    // repos match until the old one is archived, so a caddy bump keeps `held-deploy` whichever repo
+    // Renovate finds it in. Scoped to `stack/**`: a caddy elsewhere in edge-host is not that compose.
+    {
+      matchRepositories: ["mjdevaccount/edge-host"],
+      matchFileNames: ["stack/**"],
+      matchManagers: ["docker-compose"],
+      matchPackageNames: ["caddy"],
+      labels: ["deps", "held-deploy"],
+    },
+    {
+      matchRepositories: ["mjdevaccount/edge-host"],
+      matchFileNames: ["stack/**"],
+      matchManagers: ["docker-compose"],
+      matchPackageNames: ["caddy"],
+      matchUpdateTypes: ["minor", "patch", "digest", "pin", "pinDigest"],
+      groupName: "compose images (held-deploy)",
+      groupSlug: "compose-images-held-deploy",
+    },
     // A Python base-image bump changes the interpreter under every image built on it (#608:
     // python:3.14 auto-merged and wedged a deploy reconciler for 13h). Its own PR, read first.
     // NO AGE WAIT HERE EITHER (2026-10-31): the official `python:X.Y-slim` tag is
