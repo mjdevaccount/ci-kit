@@ -33,7 +33,7 @@ def _run(log: str) -> dict[str, int]:
     awk = shutil.which("awk")
     if awk is None:
         pytest.skip("no awk on PATH")
-    out = subprocess.run([awk, "-v", "p=edge_ci_", _publish_awk()], input=log, capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([awk, "-v", "p=kit_", _publish_awk()], input=log, capture_output=True, text=True, check=True).stdout
     return {ln.rsplit(" ", 1)[0]: int(ln.rsplit(" ", 1)[1]) for ln in out.splitlines() if ln}
 
 
@@ -52,24 +52,24 @@ TICK_502 = "\n".join(
 
 def test_each_failure_lands_in_its_own_bucket():
     got = _run(TICK_502)
-    assert got['edge_ci_github_requests{result="server_error"}'] == 1
-    assert got['edge_ci_github_requests{result="no_answer"}'] == 1
-    assert got['edge_ci_github_requests{result="error"}'] == 1
-    assert got['edge_ci_github_requests{result="ok"}'] == 2
-    assert got['edge_ci_github_requests{result="not_modified"}'] == 1
+    assert got['kit_github_requests{result="server_error"}'] == 1
+    assert got['kit_github_requests{result="no_answer"}'] == 1
+    assert got['kit_github_requests{result="error"}'] == 1
+    assert got['kit_github_requests{result="ok"}'] == 2
+    assert got['kit_github_requests{result="not_modified"}'] == 1
 
 
 def test_retries_total_is_unchanged_and_the_5xx_share_is_split_out():
     got = _run(TICK_502)
-    assert got["edge_ci_github_request_retries"] == 5
-    assert got["edge_ci_github_request_server_error_retries"] == 2
+    assert got["kit_github_request_retries"] == 5
+    assert got["kit_github_request_server_error_retries"] == 2
 
 
 def test_a_clean_tick_publishes_zero_server_error_retries_not_nothing():
     # absent would make a rule's `total - server` fall back silently; a clean tick says 0
     got = _run("304 7400 0 7450\n200 7399 0 7450")
-    assert got["edge_ci_github_request_server_error_retries"] == 0
-    assert got["edge_ci_github_request_retries"] == 0
+    assert got["kit_github_request_server_error_retries"] == 0
+    assert got["kit_github_request_retries"] == 0
 
 
 def test_must_fire_the_old_single_bucket_is_caught():
@@ -78,5 +78,5 @@ def test_must_fire_the_old_single_bucket_is_caught():
     awk = shutil.which("awk")
     if awk is None:
         pytest.skip("no awk on PATH")
-    out = subprocess.run([awk, "-v", "p=edge_ci_", old], input=TICK_502, capture_output=True, text=True, check=True)
+    out = subprocess.run([awk, "-v", "p=kit_", old], input=TICK_502, capture_output=True, text=True, check=True)
     assert 'result="server_error"' not in out.stdout
