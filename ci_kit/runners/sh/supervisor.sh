@@ -287,6 +287,16 @@ guest() {
   [ "$(jq -r '.exitcode // 1' <<<"${js}")" = 0 ]
 }
 
+# <dir> -> `du -sbx <dir>` on stdout; rc 0 when du finished cleanly OR every complaint it made was
+# an entry that vanished mid-walk (the overlay2 read in maint_disk says why). Runs INSIDE the VM
+# (declare -f ships it), so it uses only bash, du and grep; LC_ALL=C pins the message text.
+du_settled() {
+  local e r
+  { e="$(LC_ALL=C du -sbx "$1" 2>&1 >&3)"; r=$?; } 3>&1
+  [ "${r}" = 0 ] && return 0
+  [ -n "${e}" ] && ! LC_ALL=C grep -qvE "^du: cannot access .*: No such file or directory$" <<<"${e}"
+}
+
 # The bearer rides a process substitution, never curl's argv: argv is in the Proxmox host's `ps`
 # (a secret-on-argv lint checks it).
 # CONNECT TIMEOUT: dozens of ticks a day died on `curl: (28) Connection timed out after
@@ -838,9 +848,17 @@ maint_disk() {
   # in STATE and is re-emitted for up to 30 min, and measure_ok says whether THIS tick measured --
   # an alert reads it, as one reads prune_ok. Past 30 min the gauge goes ABSENT rather than
   # stale: a frozen number under the overlay2-size alert would read as calm.
+  # THE WALK RACES THE CHURN (2026-12-05): du exits 1 when an entry it listed is gone before it
+  # stats it -- a runner's layer removed, a build's .tmp-committed renamed -- and still prints the
+  # total. Under pipefail that read as a failed measure: 13 of 117 back-to-back du runs in one
+  # consumer's busy VM, and its CIRunnerOverlay2Unmeasured fired on a gauge that was measuring.
+  # du_settled (shipped into the guest with declare -f) accepts exactly that: rc 0, or rc != 0
+  # whose EVERY complaint is `cannot access ...: No such file or directory`. Anything else --
+  # permission, I/O, `fts_read failed` (which aborts the walk: an undercount) -- is still a miss.
   OVL_F="${STATE}/overlay2_bytes"
   ovl_ok=0
-  if ovl_b="$(guest 120 du -sbx /var/lib/docker/overlay2 | cut -f1)" && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
+  if ovl_b="$(guest 120 bash -c "$(declare -f du_settled); du_settled /var/lib/docker/overlay2" | cut -f1)" \
+     && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
     ovl_ok=1
     printf '%s %s\n' "${ovl_b}" "$(date +%s)" > "${OVL_F}.new" && mv -f "${OVL_F}.new" "${OVL_F}"
   else
