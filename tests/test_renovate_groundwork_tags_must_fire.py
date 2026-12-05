@@ -14,6 +14,8 @@ import json
 import pathlib
 import re
 
+from test_renovate_floating_digest import _resolve
+
 PRESET = pathlib.Path(__file__).resolve().parent.parent / "renovate" / "default.json5"
 TEXT = PRESET.read_text(encoding="utf-8")
 
@@ -88,3 +90,44 @@ def test_both_host_kit_spots_share_one_dep_name_so_they_move_in_one_pr() -> None
     for block in (url_block, pin_block):
         assert 'packageNameTemplate: "mjdevaccount/groundwork"' in block
         assert 'datasourceTemplate: "github-tags"' in block
+
+
+def _block(title: str) -> str:
+    managers = TEXT.split("customManagers: [", 1)[1].split("packageRules:", 1)[0]
+    return managers.split(title, 1)[1].split("},", 1)[0]
+
+
+def _file_patterns(block: str) -> list[re.Pattern[str]]:
+    """The block's managerFilePatterns, each `/regex/` turned into a Python pattern."""
+    after = block.split("managerFilePatterns:", 1)[1]
+    raw = after[: re.search(r'"\s*,?\s*\]', after).end()]  # the list ends at a `]` after a quote, not `[^/]`'s
+    return [_py(json.loads(s)[1:-1]) for s in re.findall(r'"(?:[^"\\]|\\.)*"', raw)]
+
+
+def test_the_file_patterns_reach_the_files_that_carry_the_pins() -> None:
+    url = _file_patterns(_block("groundwork package pinned by git URL tag"))
+    for path in (".github/workflows/ci.yml", "scripts/install.sh", "Dockerfile"):
+        assert any(p.search(path) for p in url), path
+    assert not any(p.search(path) for p in url for path in ("uv.lock", "docs/x.md"))
+    pin = _file_patterns(_block("host-kit pin in host-kit.toml"))
+    assert any(p.search("host-kit.toml") for p in pin)
+    assert any(p.search("sub/host-kit.toml") for p in pin)
+    assert not any(p.search("xhost-kit.toml") or p.search("pyproject.toml") for p in pin)
+    for title in ("groundwork package pinned by git URL tag", "host-kit pin in host-kit.toml"):
+        assert 'versioningTemplate: "semver"' in _block(title), title
+
+
+def test_host_kit_has_a_group_of_its_own_and_its_siblings_keep_theirs() -> None:
+    def dep(name: str) -> dict[str, str]:
+        return {
+            "manager": "regex",
+            "datasource": "github-tags",
+            "updateType": "minor",
+            "depName": name,
+            "packageName": "mjdevaccount/groundwork",
+            "sourceUrl": "https://github.com/mjdevaccount/groundwork",
+        }
+
+    # a red-until-re-rendered host-kit bump must not hold its siblings' bumps in one PR
+    assert _resolve(dep("groundwork/host-kit"))["groupName"] == "groundwork host-kit"
+    assert _resolve(dep("groundwork/platform-kit"))["groupName"] == "groundwork"

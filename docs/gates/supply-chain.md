@@ -361,5 +361,6 @@ changes every consumer; ci-kit's CI runs `renovate-config-validator --strict` on
 - **groundwork package pins** (1.107.0): each groundwork package is released by its own tag,
   `<package>-vX.Y.Z`, so a git-URL pin (`groundwork@host-kit-v0.2.0`) and a `host-kit.toml` `pin`
   are read per package and filtered to that package's tags. Both host-kit spots share the depName
-  `groundwork/host-kit`, so they move in ONE PR; it stays red on `host-kit vendor --check` until a
+  `groundwork/host-kit` and a group of their own (out of the `groundwork` group, which it would hold),
+  so they move in ONE PR; it stays red on `host-kit vendor --check` until a
   session re-renders the copies (`tests/test_renovate_groundwork_tags_must_fire.py`).
