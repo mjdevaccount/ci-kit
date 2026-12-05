@@ -234,3 +234,13 @@ def test_wrapped_installer_scorecard_does_read_is_counted_once(new_repo, monkeyp
     rc, out = gate(repo, capsys)
     assert rc == 1, out
     assert "NEW: .github/workflows/ci.yml|pip now 1, baseline 0" in out and "now 2" not in out, out
+
+
+@pytest.mark.parametrize("line", ["timeout" + " -k 5" * 200 + " echo done", "env" + " -u A=1" * 200 + " true",
+                                  "sudo" + " -n 5" * 200 + " ls"])
+def test_wrapper_regex_is_linear_on_a_line_with_no_installer(line) -> None:
+    # `-k 5` read two ways once backtracked 2^n paths (22 pairs: 4 s); 200 pairs must be instant
+    import time
+    t = time.perf_counter()
+    assert ui.kit_sites(line + "\n", "x.sh") == []
+    assert time.perf_counter() - t < 0.5

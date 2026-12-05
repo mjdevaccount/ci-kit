@@ -397,7 +397,7 @@ jobs:
           uvx --quiet --from . ci-unlocked-installs --root "$d" > "$RUNNER_TEMP/ui.out" 2>&1 && rc=0 || rc=$?
           cat "$RUNNER_TEMP/ui.out"
           [ "$rc" = 1 ] || { echo "::error::a wrapped unlocked install gave rc=$rc (want 1)"; exit 1; }
-          grep -qF 'NEW: .github/workflows/ci.yml|pip now 1' "$RUNNER_TEMP/ui.out" || { echo "::error::the wrapped pip did not fire (or counted twice)"; exit 1; }
+          grep -qF 'NEW: .github/workflows/ci.yml|pip now 1, baseline 0' "$RUNNER_TEMP/ui.out" || { echo "::error::the wrapped pip did not fire (or counted twice)"; exit 1; }
       - name: ci-tf-seed cold then warm (fixture lock, the live registry)
         run: |
           set -euo pipefail

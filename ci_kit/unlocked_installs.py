@@ -172,9 +172,14 @@ NPM = re.compile(_B + r"npm(?:\.cmd)?\s+(?:install|i|add)\b")
 #: A process wrapper that runs its arguments as the command (`timeout 45 pip install x`), stacked or
 #: not, with its options, an option's value, a duration and `VAR=val` words between it and the
 #: installer. Scorecard 5.7.0 reads an installer only as the command word, so these hide it there.
-_WRAP = (r"(?:(?:timeout|sudo|doas|env|nice|ionice|nohup|setsid|stdbuf|time|chronic)"
-         r"(?:\s+(?:-[A-Za-z]\s+[^-\s]\S*|-\S+|[A-Za-z_]\w*=\S*|\d+(?:\.\d+)?[smhd]?))*\s+)+")
-WRAPPED_PIP = re.compile(_B + _WRAP + r"(?:(?:\S*/)?python[\d.]*(?:\.exe)?\s+-m\s+pip|" + _PIPV + r")\s+install\b")
+#: An option's separate value may NOT itself read as a duration or a `VAR=val`: `-k 5` would
+#: otherwise parse two ways (one token, or `-k` + a duration), and a line of n such pairs with no
+#: installer backtracked 2^n paths (22 pairs: 4 s; review of v1.105.1).
+_WRAP = (r"(?:(?:/\S*/)?(?:timeout|sudo|doas|env|nice|ionice|nohup|setsid|stdbuf|time|chronic)"
+         r"(?:\s+(?:-[A-Za-z]\s+(?!\d+(?:\.\d+)?[smhd]?(?:\s|$)|[A-Za-z_]\w*=)[^-\s]\S*"
+         r"|-\S+|[A-Za-z_]\w*=\S*|\d+(?:\.\d+)?[smhd]?))*\s+)+")
+WRAPPED_PIP = re.compile(_B + _WRAP + r"(?:(?:\S*/)?python[\d.]*(?:\.exe)?\s+-m\s+pip|(?:\S*/)?" + _PIPV
+                         + r")\s+install\b")
 WRAPPED_NPM = re.compile(_B + _WRAP + r"npm(?:\.cmd)?\s+(?:install|i|add)\b")
 UV_BEFORE = re.compile(r"\b" + _UV + r"$")
 #: A quoted string handed to one of these is a message or a pattern, not a command.
@@ -655,7 +660,9 @@ _KIT_BAD = {
                 "env PIP_NO_CACHE_DIR=1 nice -n 10 pip3 install httpx\n"
                 "timeout 30 npm install -g x@1\n"
                 "if timeout 45 /usr/bin/python3 -m pip install -r requirements.txt; then :; fi\n"
-                "sudo -E pip install -r requirements.txt\n", 6),
+                "sudo -E pip install -r requirements.txt\n"
+                "timeout 45 .venv/bin/pip install -r requirements.txt\n"
+                "/usr/bin/timeout -k 5 -s KILL 45 sudo -u b nice -n 5 pip install x\n", 8),
     "wrap.yml": ("jobs:\n  a:\n    steps:\n      - run: timeout 45 python -m pip install x\n"
                  "      - run: |\n          for i in 1 2; do timeout 45 pip install y && break; done\n", 2),
 }
