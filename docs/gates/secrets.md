@@ -105,7 +105,11 @@ refused.
 - **The deny file holds sha256 digests, never words** (`ci-consumer-words --digest WORD` prints
   one, `--digest-exact TOKEN` the case-sensitive one), so a public repository can carry it. A line
   finding prints `path:line: word sha256:<12>`, never the word; an email or address is printed by
-  kind only. A NAME finding prints the path, which spells the word -- it is already public in the
+  kind only. A private-range IPv4 (RFC 1918, 100.64/10, link-local) is keyed per address as
+  `private IPv4 address (sha256:<12>)` (v1.104.0), so a history scan judged by key presence
+  sees a second LAN address as new; any other IPv4 keeps one shared kind key, because a
+  four-part version string (a lockfile version like 1.7.x.y) matches it and a bump must not be
+  new. A NAME finding prints the path, which spells the word -- it is already public in the
   tree, and the fix is the rename.
 - **`--digest` refuses a word that could never match** (exit 2): a `.`, a space, a leading or
   doubled separator -- no scanned token contains one, so its digest would refuse nothing while
