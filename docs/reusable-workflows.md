@@ -464,7 +464,7 @@ The heal ladder's tiers 1-4 for ONE PR, called per row of pr-autoupdate's `heal`
 | `fix-commands` | string | `''` | command prefixes tier 3 may run with Bash, one per line ('' = ci_kit/pr_fix.DEFAULT_COMMANDS) |
 | `max-fix-lines` | number | `300` | tier 3's changed-line budget outside conflict resolutions; over it, refused and paged |
 | `auth-mode` | string | `''` | subscription \| api \| auto ('' = the caller repo's REVIEW_GATE_AUTH variable, else auto) |
-| `claude-code-version` | string | `2.1.332` | tier 3's pinned Claude Code CLI |
+| `claude-code-version` | string | `''` | tier 3's Claude Code CLI: LOCKED by `ci_kit/npm/claude-code/package-lock.json` (`npm ci`, Renovate moves it); '' = the lock, any other value fails the install |
 | `kit-ref` | string | `v1` | the ci-kit ref whose ci_kit.pr_* modules run every job (a tag, branch or sha) |
 | `git-ssh-repos` | string | `''` | PRIVATE repos the install fetches by https (ci_kit/git_ssh.sh), with the git-ssh-key secret |
 | `token-source` | string | `''` | pat \| app \| app-required ('' = the caller repo's PR_TOKEN_SOURCE variable, else pat) -- ci_kit/pr_token.py (v1.37.0) |
@@ -591,7 +591,7 @@ jobs:
 | `guard-model` | string | `claude-opus-5-5` | the reviewer's model when a guard path is in the diff |
 | `not-prose` | string | `.claude/ prompts/` | space-separated path prefixes never read as prose by the docs-only skip |
 | `auth-mode` | string | `''` | subscription \| api \| auto ('' = the caller repo's REVIEW_GATE_AUTH variable, else auto) |
-| `claude-code-version` | string | `2.1.332` | the subscription transport's pinned Claude Code CLI |
+| `claude-code-version` | string | `''` | the subscription transport's Claude Code CLI: LOCKED by `ci_kit/npm/claude-code/package-lock.json` (`npm ci`, Renovate moves it); '' = the lock, any other value fails the install |
 | `kit-ref` | string | `v1` | the ci-kit ref whose ci_kit.review grades the PR (a tag, branch or sha) |
 | `git-ssh-repos` | string | `''` | PRIVATE GitHub repos (`owner/name`, space- or newline-separated) the caller's `install` fetches by https URL; with the `git-ssh-key` secret they are routed to ssh for the Install step only (ci_kit/git_ssh.sh). |
 | `train-workflow` | string | `merge-train.yml` | the caller's merge-train workflow file: a `train/` PR passes only if its composition record names a run of THIS workflow that opened it (ci_kit/merge_train/github.composed) |

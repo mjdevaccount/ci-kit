@@ -1,8 +1,2 @@
 # unlocked-installs baseline: per file and kind, installs that do not resolve from a lock.
 # SHRINK-ONLY (`ci-unlocked-installs`): a new row or a grown count fails CI. Re-freeze: --write (on Linux).
-# OWNER .github/workflows/pr-heal.yml|npm: ci-kit maintainers -- `npm install -g @anthropic-ai/claude-code@$VER`
-#   pins the CLI but not its transitive tree. Fix: a package.json + package-lock.json for the CLI under
-#   ci_kit/npm/ (as mcp-inspector already has) installed with `npm ci`, the version moved by Renovate.
-# OWNER .github/workflows/review-gate.yml|npm: ci-kit maintainers -- the same install, the same fix.
-.github/workflows/pr-heal.yml|npm|1
-.github/workflows/review-gate.yml|npm|1

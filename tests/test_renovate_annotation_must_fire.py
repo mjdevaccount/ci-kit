@@ -49,13 +49,21 @@ def test_a_prerelease_is_not_read_as_its_base_version() -> None:
     assert not list(_pattern().finditer('# renovate: datasource=github-releases depName=a/b\nV = "1.35.0-rc1"\n'))
 
 
-def test_the_review_gates_claude_code_pin_is_read() -> None:
-    # the reusable review gate pins the CLI as an input `default:`, a key the env/constant tests never show
-    gate = PRESET.parent.parent / ".github" / "workflows" / "review-gate.yml"
-    found = [m.groupdict() for m in _pattern().finditer(gate.read_text(encoding="utf-8"))]
-    cli = [m for m in found if m["depName"] == "@anthropic-ai/claude-code"]   # setup-uv's uv pin is the other
-    assert len(cli) == 1, found
-    assert cli[0]["datasource"] == "npm" and cli[0]["currentValue"]
+def test_the_claude_code_version_is_the_lockfile_not_an_annotation() -> None:
+    # 1.105.0: the CLI moved from an annotated input `default:` (the CLI pinned, its tree not) to
+    # ci_kit/npm/claude-code's package-lock.json, which Renovate's npm manager moves. An annotation
+    # coming back would be a SECOND version source the install step refuses (claude_code_install.sh)
+    root = PRESET.parent.parent
+    for wf in ("review-gate.yml", "pr-heal.yml"):
+        found = [m.groupdict() for m in _pattern().finditer((root / ".github" / "workflows" / wf).read_text(encoding="utf-8"))]
+        assert not [m for m in found if m["depName"] == "@anthropic-ai/claude-code"], (wf, found)
+    pkg = json.loads((root / "ci_kit" / "npm" / "claude-code" / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((root / "ci_kit" / "npm" / "claude-code" / "package-lock.json").read_text(encoding="utf-8"))
+    want = pkg["dependencies"]["@anthropic-ai/claude-code"]
+    got = lock["packages"]["node_modules/@anthropic-ai/claude-code"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", want), want    # exact: a range would let npm ci's lock disagree
+    assert got["version"] == want and got["integrity"].startswith("sha512-")
+    assert lock["packages"][""]["dependencies"]["@anthropic-ai/claude-code"] == want
 
 
 def test_the_setup_uv_version_pin_is_read() -> None:
