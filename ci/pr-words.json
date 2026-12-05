@@ -1,0 +1,12 @@
+{
+ "_comment": [
+  "Names this repository's PULL REQUEST TEXT may never carry (commit messages, title, body):",
+  "sha256 digests, never the words. ci.yml's test job and pr-words-edited.yml rule a PR against it.",
+  "The tree's list is ci/consumer-words-found.json (tests/test_consumer_words_tree_must_fire.py);",
+  "every digest here is on that list too. A digest: `ci-consumer-words --digest WORD`."
+ ],
+ "denied": [
+  "4f8ac0b8c10df0c4d952dace6e1d4e835436664b90aa584d7e3d3570a57dc6d6",
+  "86d27bd5a9b9ddf03afe539d186833e7ea190bec724254df0873a07e0c02ba2d"
+ ]
+}
