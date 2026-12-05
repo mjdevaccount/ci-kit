@@ -33,7 +33,7 @@ who registered that name is not it), unarmed, same-repo, not a draft, not a trai
         moves. UNSTABLE stays held (a check is red or still pending: `renovate/stability-days`).
         CLEAN is LANDED by this pass when the queue is IDLE (`land_idle`, below).
   * LANDED, when the queue is idle (v1.61.0): nothing in flight, nothing to attempt, no train open.
-    "Armed once main moves" waited on a push that a quiet repo never gets: trade-infra#977/#978
+    "Armed once main moves" waited on a push that a quiet repo never gets: infra-repo#977/#978
     (2026-11-28) sat CLEAN, every check green, Renovate's verdict Enabled, under `queue: 0/1 in
     flight, 0 to attempt` for every pass until a session merged them by hand -- Renovate never
     merges here (`pr-comment`) and GitHub refuses to ARM a CLEAN PR ("clean status", `_RACE`).
@@ -179,7 +179,7 @@ AGE_HELD = (f"HELD BY POLICY, not stuck: `{STABILITY}` is pending (the preset's 
 
 def age_held(p: dict) -> bool:
     """`renovate/stability-days` is on the head and not yet success. Pure. Such a PR is HELD BY
-    POLICY (operator 2026-11-28: shown as held, never as stuck), never armed and never landed."""
+    POLICY (2026-11-28: shown as held, never as stuck), never armed and never landed."""
     for c in p.get("statusCheckRollup") or []:
         if (c.get("context") or c.get("name")) == STABILITY:
             return str(c.get("state") or c.get("conclusion") or "").upper() != "SUCCESS"
@@ -381,7 +381,7 @@ def _runs_done(repo: str, oid: str, read: Gh) -> str:
 def _behind(repo: str, p: dict, read: Gh) -> int:
     """How many base commits the head lacks. A NON-strict base never reports BEHIND, so CLEAN there
     does not mean "tested against today's main": after one land the next CLEAN one would merge on a
-    base its checks never saw (reviewer, 2026-11-28; trade-infra and local-mcp are strict:false)."""
+    base its checks never saw (reviewer, 2026-11-28; infra-repo and local-mcp are strict:false)."""
     r = read("api", f"repos/{repo}/compare/{p.get('baseRefName') or 'main'}...{p['headRefOid']}?per_page=1",
              "--jq", ".behind_by")  # the shape doomed_runs.Canceller._behind reads; per_page=1: no commit list
     return int((r.stdout or "").strip())

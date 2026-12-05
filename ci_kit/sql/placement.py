@@ -1,6 +1,6 @@
 """ci-sql-placement: SQL written OUTSIDE the repository layer may not GROW. Shrink-only per file.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_sql_placement.py`). "Repositories own ALL SQL" was a
+MOVED FROM api-repo (v1.50.0, `scripts/lint_sql_placement.py`). "Repositories own ALL SQL" was a
 layering rule nothing checked: import-linter sees imports, not statements, and the inventory that
 found the second writers used a same-line `verb schema.table` scan that missed multi-line SQL and
 f-string table names. This is that scan done with a parser; its baseline is the scoreboard.

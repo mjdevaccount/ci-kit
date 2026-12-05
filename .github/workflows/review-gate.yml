@@ -29,11 +29,11 @@
 #         - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
 #           with: { jobs: '${{ toJSON(needs) }}' }
 #
-# WHY (trade-data, 2026-09-26). PRs open READY with auto-merge armed at open; CI is the only merge
+# WHY (api-repo, 2026-09-26). PRs open READY with auto-merge armed at open; CI is the only merge
 # gate. "Review a guard or a 3+ commit loop before merging" lived in session memory and lost every
-# race: trade-data#2059 auto-merged 30s after opening, the reviewer's DO NOT SHIP arrived after.
+# race: api-repo#2059 auto-merged 30s after opening, the reviewer's DO NOT SHIP arrived after.
 # 41 of 134 closed reviewer dispatches found a blocking defect. Anthropic's managed Code Review
-# never blocks a merge. Moved here from trade-data 2026-11-06 (scripts/review_gate_*.py ->
+# never blocks a merge. Moved here from api-repo 2026-11-06 (scripts/review_gate_*.py ->
 # ci_kit/review/), so every repo calls ONE gate.
 #
 # WHY REUSABLE CLOSES MOST OF THE SELF-GRADING HOLE. `pull_request` runs the PR HEAD's copy of a
@@ -232,7 +232,7 @@ jobs:
     # the merge-train verifier, the tier, the CARRY, the PR scheduler's admission and the siblings
     # list. It checks the PR out (git reads it: `diff`, `merge-base`, `hash-object`; nothing is
     # executed from it, PYTHONSAFEPATH=1 keeps a PR-added ci_kit/ off the path) and holds only the
-    # job's GITHUB_TOKEN -- the token-only class the secure pool exists for (home-host
+    # job's GITHUB_TOKEN -- the token-only class the secure pool exists for (observer-repo
     # docs/CI-RUNNER.md § The secure pool). WHY: the sealed pool is ONE runner, one job per VM boot,
     # and 72% of its jobs (11-07..11-14, 246 of 342) were this job's carry path, ~0.2 min of work
     # each behind a reboot and the queue for that single runner. td#3073, verdict recorded 03:58Z
@@ -549,8 +549,8 @@ jobs:
     # THE FULL MODEL REVIEW, and only that (v1.29.0): `decide` above runs everything else. THE
     # SEALED POOL when the caller sets CI_SEALED_RUNNER, hosted otherwise (the kill switch). This
     # job holds the Claude credential AND runs the PR's own tests, so it may run only where a job
-    # is alone with its machine: home-host VM 112, one job per boot, rolled back to a clean
-    # snapshot before every start, no other job on the box and the LAN walled off (home-host
+    # is alone with its machine: observer-repo VM 112, one job per boot, rolled back to a clean
+    # snapshot before every start, no other job on the box and the LAN walled off (observer-repo
     # docs/CI-RUNNER-CONFIG-PLAN.md § Sealed pool). NEVER the secure pool (VM 111 runs several jobs
     # side by side) nor the socket pool. Labels fixed HERE (an ON/OFF switch, never a label list).
     # The pool's per-job ceiling is 45 min, the same as timeout-minutes below. vars resolve to the CALLER.
@@ -784,8 +784,8 @@ jobs:
   wait:
     # A PARKED REVIEW WAITS, PENDING (v1.70.0). Until v1.68.0 a park ended the run red at `review
     # deferred`, so every PR behind the queue head showed failed checks (`reviewer / verdict`,
-    # `review gate`) and read as broken (trade-data 2026-11-30 04:00Z: "every trade data pr is
-    # fucked"). Measured on GitHub (ci-kit scratch runs 46351246761 / 46351703258, 2026-11-30): a job
+    # `review gate`) and read as broken (a consumer, 2026-11-30 04:00Z: every PR in the queue looked
+    # red). Measured on GitHub (ci-kit scratch runs 46351246761 / 46351703258, 2026-11-30): a job
     # whose runs-on names a self-hosted label no runner serves stays `queued`, holds no runner, its
     # run reads PENDING, and the jobs that need it (`verdict`, then the caller's `review gate`) are
     # not created at all -- so the required check is absent, never green. A check run cannot be

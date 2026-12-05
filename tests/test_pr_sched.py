@@ -852,7 +852,7 @@ def test_a_red_that_is_the_parks_own_job_keeps_landing_order_must_not_fire(label
 
 
 def test_a_label_that_cannot_be_created_names_why_must_fire(labels, capsys: pytest.CaptureFixture[str]) -> None:
-    # 2026-11-28 trade-data run 46175161526: "could not create the `queue:parked` label" with the cause
+    # 2026-11-28 api-repo run 46175161526: "could not create the `queue:parked` label" with the cause
     # dropped, so the one red in 40 runs could not be examined. The write's own words ride the error.
     gh = Gh({}, fail=("label create",))
     errors, _ = _pass(gh, [_pr(3073)])

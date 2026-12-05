@@ -129,7 +129,7 @@ def test_pin_covers_linux_both_arches():
     assert set(gitleaks.GITLEAKS.sha256) == set(gitleaks.GITLEAKS.assets)
 
 
-# 2026-11-09: a baseline entry the scan can never produce is refused (TradingEdge.Scraper#156).
+# 2026-11-09: a baseline entry the scan can never produce is refused (scraper-repo#156).
 SCRAPER = "/repo/tools/cookie-capture-extension/manifest.json:generic-api-key:6"
 LIVE = "tools/cookie-capture-extension/manifest.json:generic-api-key:6"
 
@@ -148,7 +148,7 @@ def test_repo_relative_entries_are_live(mode):
 
 
 def test_absolute_entry_lives_only_under_an_absolute_tree_source():
-    assert gitleaks.dead_entries(SCRAPER, "tree", "/repo") == []           # finance-ops' own docker shape
+    assert gitleaks.dead_entries(SCRAPER, "tree", "/repo") == []           # ledger-repo' own docker shape
     assert gitleaks.dead_entries("/repository/x:r:1", "tree", "/repo")     # a sibling prefix is not under it
     assert gitleaks.dead_entries(SCRAPER, "history", "/repo")              # git modes report repo-relative paths
     assert gitleaks.dead_entries("C:/repo/x:r:1", "range", ".")            # a Windows absolute path too
@@ -213,7 +213,7 @@ def _stub_scan(monkeypatch):
 
 @pytest.mark.parametrize("where", ["cwd", "source"])
 def test_unnamed_default_baselines_are_judged(tmp_path, monkeypatch, where):
-    """No --ignore-path (trade-infra's caller): gitleaks still loads ./ and <source>/.gitleaksignore."""
+    """No --ignore-path (infra-repo's caller): gitleaks still loads ./ and <source>/.gitleaksignore."""
     src, cwd = tmp_path / "src", tmp_path / "cwd"
     src.mkdir()
     cwd.mkdir()
@@ -268,7 +268,7 @@ def test_same_file_twice_is_read_once(tmp_path, monkeypatch):
     assert len(gitleaks.loaded_baselines("", ".")) == 1      # ./ and <source>=. are one file
 
 
-# --- a merge-queue draft: first-parent range of merges only (trade-data#3437, 2026-12-01) ---
+# --- a merge-queue draft: first-parent range of merges only (api-repo#3437, 2026-12-01) ---
 
 def _sha(d, rev="HEAD"):
     return subprocess.run(["git", "-C", str(d), "rev-parse", rev], capture_output=True, text=True,

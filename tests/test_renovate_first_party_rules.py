@@ -158,7 +158,7 @@ def test_the_queue_repos_still_never_rebase_a_kit_branch() -> None:
 
 
 # ── 2026-11-20: the window must contain a real cold repo's runs ──────────────────────────────────
-# trade-infra's Mend runs, read from its Dependency Dashboard edit history (each edit is a run that
+# infra-repo's Mend runs, read from its Dependency Dashboard edit history (each edit is a run that
 # changed the body, so these are a FLOOR on its runs), as ET hours per ET day. Under 04:00-07:59 not
 # one of these days had a run in the window: ci-kit v1.42.0 sat "Awaiting Schedule" 11-16..11-19
 # and ci-pin-drift was red 11-18, 11-19 and 11-20. A window that misses these misses that repo.

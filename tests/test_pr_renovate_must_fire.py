@@ -325,7 +325,7 @@ def test_a_crlf_body_still_reads_must_fire() -> None:
 
 
 # ---- an IDLE queue lands a CLEAN Renovate PR itself (v1.61.0, pr_renovate.land_idle) ---------------
-# THE CASE (trade-infra, 2026-11-28): #977 (chainguard minio digest) and #978 (ci-kit v1.59.0), both
+# THE CASE (infra-repo, 2026-11-28): #977 (chainguard minio digest) and #978 (ci-kit v1.59.0), both
 # "Automerge: Enabled", CLEAN with every check green, sat under "mergeable as it stands (CLEAN) ... armed
 # once main moves" with `queue: 0/1 in flight, 0 to attempt` on every pass (run 46145295455, 12:36Z) until
 # a session merged them by hand at 13:08Z. No queue hold in that repo (hold=False); main did not move.
@@ -381,7 +381,7 @@ def test_an_unready_held_or_busy_case_is_never_landed_must_not_fire(monkeypatch:
 
 def test_a_pr_held_only_by_stability_days_reads_held_by_policy_and_is_never_armed_must_fire(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    # trade-infra#976 (langfuse 4.88.0, 2026-11-28): every check green but `renovate/stability-days` pending.
+    # infra-repo#976 (langfuse 4.88.0, 2026-11-28): every check green but `renovate/stability-days` pending.
     # Read as "mergeable as it stands" it looked STUCK (the operator: "Why are we waiting on this shit???"),
     # and once main moved it would have been ARMED -- GitHub then merges on the REQUIRED checks only, past
     # the age gate. dies to: age_held() missing, or the hold sitting after the arm decision
@@ -420,7 +420,7 @@ def test_a_raced_or_already_merged_land_is_not_a_red_must_not_fire(monkeypatch: 
 
 
 def test_a_clean_head_behind_a_non_strict_base_is_updated_not_landed_must_fire(monkeypatch: pytest.MonkeyPatch) -> None:
-    # trade-infra / local-mcp are strict:false: GitHub never says BEHIND there, so CLEAN is no proof the
+    # infra-repo / local-mcp are strict:false: GitHub never says BEHIND there, so CLEAN is no proof the
     # head was tested on today's main. After #977 lands, #978 would merge on a base its checks never saw.
     # dies to: _behind() not read, or a behind head landed anyway
     world = World({978: (ON, None)}, behind={f"{978:040d}": 1})

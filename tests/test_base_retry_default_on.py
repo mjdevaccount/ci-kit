@@ -3,7 +3,7 @@
 ci-kit#114/#120 (2026-11-21..23): two armed Renovate PRs went red on `test` at a stale base, the queue
 held them "behind, a check is failing (the author's fix re-queues it)", and nobody was ever coming:
 they sat BEHIND overnight until a session merged main by hand (both went green at once). The fix
-existed since v1.36.0 but was OFF unless a caller opted in, and only edge-host had (11-14..11-23:
+existed since v1.36.0 but was OFF unless a caller opted in, and only host-repo had (11-14..11-23:
 2 retries, both PRs merged, no cap spent). The workflow input default is what every `@v1` caller
 runs, so that default is the switch this pins. The library default (`pr_baseretry.CAP`) stays 0:
 a direct CLI run with no env reads nothing, as before.

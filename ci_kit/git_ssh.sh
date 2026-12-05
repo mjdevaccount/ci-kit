@@ -196,7 +196,7 @@ _ci_kit_git_ssh_route() {
   # a connection that stalls must END, not hold the step to its job timeout (v1.47.0; a consumer's
   # nightly 2026-11-26: one ssh sat silent until its caller's 120s limit). 20s to connect, then a
   # peer silent for 3 x 15s is dead. A slow transfer that is still moving is NOT cut by these.
-  # ...and a connection that never came up (no banner inside those 20s: trade-data#3260's review gate,
+  # ...and a connection that never came up (no banner inside those 20s: api-repo#3260's review gate,
   # 2026-11-28, went BLIND on one) is tried again by ssh_retry.sh, which re-runs ONLY a connect-phase
   # failure (nothing of git's stdin was read yet) and returns every other exit as-is (v1.50.1).
   local retry

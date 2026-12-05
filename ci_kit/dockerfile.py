@@ -1,6 +1,6 @@
 """A Dockerfile's COPY/ADD instructions as token lists. Library, stdlib only (v1.50.0).
 
-MOVED FROM trade-data (`scripts/_dockerfile.py` `instructions()`), for `ci-image-pr-filter`. The
+MOVED FROM api-repo (`scripts/_dockerfile.py` `instructions()`), for `ci-image-pr-filter`. The
 source repo keeps its own copy for a reader that runs on a runner's bare python3 (no venv, so no
 ci-kit); its tests pin the two against each other, so the two answers to "what does this COPY line
 mean" cannot drift apart unseen.

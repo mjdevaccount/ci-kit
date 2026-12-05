@@ -1,7 +1,7 @@
 """ci-migration-open-prs: a migration number this branch adds must not be taken by the base branch
 or by an OLDER open PR.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_migration_open_prs.py`). Each PR's CI compares
+MOVED FROM api-repo (v1.50.0, `scripts/lint_migration_open_prs.py`). Each PR's CI compares
 against the base only, so two open PRs can both add `387_*.sql` and both go green (it happened:
 two sessions, an hour apart). Merged, the second 387 is a duplicate -- and a migrator that skips
 any file <= MAX(version) never runs it: no error, no row. Neither "check the live max" nor "ls the

@@ -1,7 +1,7 @@
 """queue-drift (ci_kit/queue_drift.py): the queue's `required-checks` copy vs branch protection.
 
 Must-fire both directions: a copy missing a required context ends the pass RED naming it (the
-2026-11-30 shape: TradingEdge.Scraper's copy lacked `doc-refs / lint`, `dup-code / lint` and
+2026-11-30 shape: scraper-repo's copy lacked `doc-refs / lint`, `dup-code / lint` and
 `gitleaks (secret scan) / scan`); a copy in step is one quiet line; an unreadable protection
 summary is UNCHECKED, never clean and never red; `required-checks: ''` reads nothing at all.
 """

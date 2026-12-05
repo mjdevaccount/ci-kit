@@ -1,6 +1,6 @@
 """ci-cog: every cog-generated fact in a tracked doc matches what its code renders NOW.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_cog.py`). A count or a roster in prose is a copy,
+MOVED FROM api-repo (v1.50.0, `scripts/lint_cog.py`). A count or a roster in prose is a copy,
 and copies rot: one audit there found four docs wrong by 30-160% ("~70 vars" for 90, "~35 tools"
 for 64). Those facts became cog blocks (cogapp, Ned Batchelder) rendered by the repo's own
 generators; this gate is `cog --check` over every TRACKED `--suffix` file (default `*.md`) that

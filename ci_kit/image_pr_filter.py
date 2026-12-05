@@ -1,6 +1,6 @@
 """ci-image-pr-filter: every FILE the Dockerfile COPYs by name is a path in the PR build's paths-filter.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_image_pr_filter.py`). A pre-merge image build that
+MOVED FROM api-repo (v1.50.0, `scripts/lint_image_pr_filter.py`). A pre-merge image build that
 runs only when a dorny/paths-filter key matches a HAND-LISTED set of paths (the Dockerfile, the
 workflow, the single files it COPYs by name) is skipped on a positive no-match. Comments on both
 sides said "keep these in sync" and nothing checked it: add `COPY docs/NEW.md docs/`, forget the

@@ -43,7 +43,7 @@
 # reason; callers map the one they already have. A PAT push fires `push` workflows on ci-green:
 # keep every push trigger filtered to main. It holds a write token, so it NEVER joins the shared
 # socket pool (CI_RUNNER); with
-# the caller's CI_SECURE_RUNNER set it runs on the secure pool (home-host VM 111, no docker socket)
+# the caller's CI_SECURE_RUNNER set it runs on the secure pool (observer-repo VM 111, no docker socket)
 # in the `ci-secure` environment, whose default-branch-only policy a workflow_run job satisfies
 # (it runs on the default branch). Hosted otherwise. CI_SECURE_RUNNER is an on/off switch; the
 # labels are fixed here (as pr-autoupdate.yml).

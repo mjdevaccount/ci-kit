@@ -15,10 +15,10 @@
 #            .gitleaksignore that baselines a known item by fingerprint, loud on anything new.
 #            HEAD's ancestry, never `--all` (2026-10-31): gitleaks' default log is
 #            `--full-history --all`, and a fetch-depth-0 checkout carries EVERY remote branch, so a
-#            fixture on one open PR branch failed every other PR in the repo (edge-host#545 red on
-#            edge-host#544's bats stub) and the red PR's author could not fix it. A PR run's HEAD is
+#            fixture on one open PR branch failed every other PR in the repo (host-repo#545 red on
+#            host-repo#544's bats stub) and the red PR's author could not fix it. A PR run's HEAD is
 #            the merge ref = base + the PR's own commits: exactly what that PR can answer for. The
-#            same lesson as the doc gate's edge-ci#33.
+#            same lesson as the doc gate's runner-repo#33.
 #   range    the scope gitleaks-action had: a PR's own commits, a push's range, every ref on any
 #            other event (dispatch, schedule). `action` is the old name and still accepted.
 # Zero commits scanned is exit 2 in history/range, never a pass: a bad rev spec must not go green.
@@ -28,7 +28,7 @@
 # sha256 through release_bin (cached, retried, the REST asset fallback). Before, tree/history ran a
 # digest-pinned docker image and `action` ran gitleaks/gitleaks-action@v3, which downloaded its
 # tarball from github.com releases/download on every run with no retry: that path 504'd for over
-# an hour and every PR running it went red WITHOUT SCANNING (trade-data #2880-2884). Same gitleaks
+# an hour and every PR running it went red WITHOUT SCANNING (api-repo #2880-2884). Same gitleaks
 # (8.30.1) as the image was, so findings and fingerprints are unchanged. No docker socket and no
 # third-party JS holding the token, so `range` joins tree/history on the caller's home pool.
 name: gitleaks

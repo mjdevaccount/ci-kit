@@ -4,8 +4,8 @@
 says "keep them in step", and nothing kept them in step. The queue ignores a context it does not
 list, so a PR it updates is judged without that check (a red one does not hold it) and can land
 with it red. On 2026-11-30 three consumers had drifted at once, all the same way: a gate was added
-to protection by an admin op, which has no PR to edit the copy in. TradingEdge.Scraper's copy lacked
-three contexts, edge-host's and home-host's two each. mcp's daily required-checks-audit named them
+to protection by an admin op, which has no PR to edit the copy in. scraper-repo's copy lacked
+three contexts, host-repo's and observer-repo's two each. mcp's daily required-checks-audit named them
 a day later. This module names drift on the first pass that reads a stale copy.
 
 THE READ. `GET repos/{repo}/branches/{branch}` carries `protection.required_status_checks.contexts`

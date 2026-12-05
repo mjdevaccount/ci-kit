@@ -1,6 +1,6 @@
 """A parked review WAITS PENDING in `queue wait` (v1.70.0) and can never pass -- must fire, both ways.
 
-THE CASE (trade-data, 2026-11-30 04:00Z): every PR behind the queue head showed `reviewer /
+THE CASE (api-repo, 2026-11-30 04:00Z): every PR behind the queue head showed `reviewer /
 verdict` and `review gate` FAILED -- the park's own `review deferred` red -- and the operator read
 the whole queue as broken. Measured on GitHub (the `wait` job's comment in review-gate.yml): a job
 whose runs-on names a self-hosted label no runner serves stays queued, the run reads PENDING, and

@@ -1,6 +1,6 @@
 """ci-blind-parse: no parse-failure handler in a gate's code may go quiet. Hard gate, no baseline.
 
-MOVED FROM trade-data (v1.49.0, `scripts/lint_blind_parse.py`; the other half of `ci_kit.astread`).
+MOVED FROM api-repo (v1.49.0, `scripts/lint_blind_parse.py`; the other half of `ci_kit.astread`).
 Measured there at 5a0e2729 (2026-09-18): seventeen gate scripts called `ast.parse`, and THIRTEEN of
 their parse handlers answered a parse failure with `continue`, `return []` or `return set()` --
 values byte-identical to a CLEAN file. Three more spoke through the findings channel, so "could not

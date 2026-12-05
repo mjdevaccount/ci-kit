@@ -27,7 +27,7 @@ def test_every_distinct_tag_and_commit_is_verified_once_with_the_locked_commit()
     out = io.StringIO()
     assert st.run(w, out=out) == 0
     verifies = [c for c in w.calls if c[:3] == ["gh", "attestation", "verify"]]
-    assert len(verifies) == 3  # alpha's wheel + sdist (alpha and beta share the tag), gamma's wheel
+    assert len(verifies) == 3  # alpha's wheel + sdist (alpha and beta share the tag), third's wheel
     for c in verifies:
         assert c[c.index("--source-digest") + 1] in ("aaaa1111", "cccc3333")
         assert c[c.index("--signer-workflow") + 1] == st.WORKFLOW
@@ -38,16 +38,16 @@ def test_every_distinct_tag_and_commit_is_verified_once_with_the_locked_commit()
 def test_pins_from_lock_groups_packages_by_tag_and_commit() -> None:
     pins = av.pins_from_lock(st.LOCK, st.REPO)
     assert [(p.tag, p.commit, p.packages) for p in pins] == [
-        ("alpha-v0.2.0", "aaaa1111", ("alpha", "beta")), ("gamma-v1.0.0", "cccc3333", ("gamma",))]
+        ("alpha-v0.2.0", "aaaa1111", ("alpha", "beta")), ("third-v1.0.0", "cccc3333", ("third",))]
     assert av.pins_from_lock(st.LOCK, "EXAMPLE-USER/Kit") == pins  # GitHub names fold case
 
 
 @pytest.mark.parametrize("plant", [
-    lambda w: w.releases["gamma-v1.0.0"]["assets"].__setitem__("gamma-1.0.0-py3-none-any.whl", b"tampered"),
+    lambda w: w.releases["third-v1.0.0"]["assets"].__setitem__("third-1.0.0-py3-none-any.whl", b"tampered"),
     lambda w: w.releases["alpha-v0.2.0"]["assets"].__setitem__("alpha-0.2.0.tar.gz", b"tampered"),
-    lambda w: w.attested.discard((b"wheel-c", "gamma-v1.0.0", "cccc3333")),  # released, never attested
-    lambda w: w.releases.pop("gamma-v1.0.0"),  # the tag has no release at all
-    lambda w: w.releases["gamma-v1.0.0"].__setitem__("assets", {}),  # a release with no artifact
+    lambda w: w.attested.discard((b"wheel-c", "third-v1.0.0", "cccc3333")),  # released, never attested
+    lambda w: w.releases.pop("third-v1.0.0"),  # the tag has no release at all
+    lambda w: w.releases["third-v1.0.0"].__setitem__("assets", {}),  # a release with no artifact
 ], ids=["wheel-swapped", "sdist-swapped", "never-attested", "no-release", "no-artifacts"])
 def test_an_unverifiable_pin_fails_must_fire(plant) -> None:
     w = st.FakeGh()
@@ -59,7 +59,7 @@ def test_an_unverifiable_pin_fails_must_fire(plant) -> None:
 
 def test_a_tag_moved_to_another_commit_fails_must_fire() -> None:
     # the lock installs commit dddd: the release was attested from cccc -- --source-digest refuses it
-    assert st.run(st.FakeGh(), lock=st.LOCK.replace("gamma-v1.0.0#cccc3333", "gamma-v1.0.0#dddd4444")) == 1
+    assert st.run(st.FakeGh(), lock=st.LOCK.replace("third-v1.0.0#cccc3333", "third-v1.0.0#dddd4444")) == 1
 
 
 def test_a_release_built_by_another_workflow_fails_must_fire() -> None:
@@ -70,10 +70,10 @@ def test_since_reports_an_older_unattested_release_and_still_fails_a_newer_one()
     w = st.FakeGh()
     w.attested.clear()
     out = io.StringIO()
-    # alpha published 12-03 (before), gamma 12-04 (after): alpha predates, gamma fails
+    # alpha published 12-03 (before), third 12-04 (after): alpha predates, third fails
     assert st.run(w, extra=["--since", "2026-12-03T12:00:00Z"], out=out) == 1
     text = out.getvalue()
-    assert "predates  alpha-v0.2.0" in text and "FAILED    gamma-v1.0.0" in text
+    assert "predates  alpha-v0.2.0" in text and "FAILED    third-v1.0.0" in text
     assert st.run(w, extra=["--since", "2026-12-05T00:00:00Z"]) == 0  # both predate
     # a VERIFIED old release still reads verified: --since only excuses a missing attestation
     out = io.StringIO()
@@ -84,7 +84,7 @@ def test_since_reports_an_older_unattested_release_and_still_fails_a_newer_one()
 @pytest.mark.parametrize("case", [
     {"fail": "gh release view"}, {"fail": "gh release download"},
     {"lock": "not = [toml"}, {"lock": st.LOCK.replace("example-user/kit", "nobody/nothing")},
-    {"lock": st.LOCK.replace("&tag=gamma-v1.0.0#cccc3333", "&rev=cccc3333")},
+    {"lock": st.LOCK.replace("&tag=third-v1.0.0#cccc3333", "&rev=cccc3333")},
     {"extra": ["--since", "2026-12-03"]},  # no timezone
     {"extra": ["--since", "not-a-date"]},
 ], ids=["view-failed", "download-failed", "not-toml", "nothing-pinned", "rev-pin", "naive-since", "bad-since"])

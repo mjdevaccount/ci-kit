@@ -2,7 +2,7 @@
 # ssh_retry.sh -- `ssh "$@"`, re-run ONLY when the CONNECTION never came up. git_ssh.sh's route
 # points GIT_SSH_COMMAND here.
 #
-# WHY. 2026-11-28 00:19Z, trade-data#3260's review gate: one ssh to github.com:22 got its TCP
+# WHY. 2026-11-28 00:19Z, api-repo#3260's review gate: one ssh to github.com:22 got its TCP
 # connection but no banner within ConnectTimeout ("Connection timed out during banner exchange").
 # uv's git fetch died, and the gate went BLIND. A rerun six minutes later passed, and probes from
 # the same runner host found 135 of 135 banners. One flaky connection should not blind a review.

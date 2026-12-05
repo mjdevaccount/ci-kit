@@ -304,11 +304,11 @@ def test_r7_main_writes_the_armed_outputs_and_summary_before_the_held_pass(monke
     seen: dict[str, str] = {}
     real = upd._held_boundary
 
-    def spy(*a) -> None:
+    def record(*a) -> None:
         seen["output"] = out.read_text(encoding="utf-8") if out.exists() else ""
         seen["step"] = step.read_text(encoding="utf-8") if step.exists() else ""
         real(*a)
-    monkeypatch.setattr(upd, "_held_boundary", spy)
+    monkeypatch.setattr(upd, "_held_boundary", record)
     assert upd.main(["--repo", "o/r"]) == 0
     assert seen["output"] == "relock=[]\nheal=[]\n"                     # already written when it starts
     assert seen["step"].startswith("### PR auto-update\n\n- 1 armed PR(s) of 2 open\n")

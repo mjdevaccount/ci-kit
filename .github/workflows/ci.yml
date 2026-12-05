@@ -166,7 +166,7 @@ jobs:
         with:
           tool: ci-env-reads
           args: --selftest
-      # v1.49.0, moved from trade-data: each selftest through the action as callers get it (the
+      # v1.49.0, moved from api-repo: each selftest through the action as callers get it (the
       # bad/good/blind exits are tests/test_<tool>_must_fire.py), and ci-blind-parse ON this repo,
       # whose gates are its subject (ci_kit/astread.py and ci_kit/sql hold the parse handlers).
       - name: line-cap selftest (through the action)
@@ -194,7 +194,7 @@ jobs:
         with:
           tool: ci-quarantine
           args: --selftest
-      # v1.50.0, batch 2 moved from trade-data: the same shape, each selftest through the action.
+      # v1.50.0, batch 2 moved from api-repo: the same shape, each selftest through the action.
       - name: cog selftest (through the action)
         uses: ./
         with:

@@ -31,9 +31,9 @@ version = "0.5.0"
 source = { git = "https://github.com/example-user/kit?subdirectory=packages%2Fbeta&tag=alpha-v0.2.0#aaaa1111" }
 
 [[package]]
-name = "gamma"
+name = "third"
 version = "1.0.0"
-source = { git = "https://github.com/example-user/kit?subdirectory=packages%2Fgamma&tag=gamma-v1.0.0#cccc3333" }
+source = { git = "https://github.com/example-user/kit?subdirectory=packages%2Fthird&tag=third-v1.0.0#cccc3333" }
 
 [[package]]
 name = "other"
@@ -55,10 +55,10 @@ class FakeGh:
         self.releases = {
             "alpha-v0.2.0": {"published": "2026-12-03T00:00:00Z", "commit": "aaaa1111",
                              "assets": {"alpha-0.2.0-py3-none-any.whl": b"wheel-a", "alpha-0.2.0.tar.gz": b"sdist-a"}},
-            "gamma-v1.0.0": {"published": "2026-12-04T00:00:00Z", "commit": "cccc3333",
-                             "assets": {"gamma-1.0.0-py3-none-any.whl": b"wheel-c"}}}
+            "third-v1.0.0": {"published": "2026-12-04T00:00:00Z", "commit": "cccc3333",
+                             "assets": {"third-1.0.0-py3-none-any.whl": b"wheel-c"}}}
         self.attested = {(b"wheel-a", "alpha-v0.2.0", "aaaa1111"), (b"sdist-a", "alpha-v0.2.0", "aaaa1111"),
-                         (b"wheel-c", "gamma-v1.0.0", "cccc3333")}
+                         (b"wheel-c", "third-v1.0.0", "cccc3333")}
         self.fail = ""
         self.calls: list[list[str]] = []
 
@@ -102,7 +102,7 @@ def selftest() -> list[str]:
     if (rc := run(FakeGh())) != 0:
         fails.append(f"good: every pin attested exit {rc}, want 0")
     w = FakeGh()
-    w.releases["gamma-v1.0.0"]["assets"]["gamma-1.0.0-py3-none-any.whl"] = b"wheel-c-TAMPERED"
+    w.releases["third-v1.0.0"]["assets"]["third-1.0.0-py3-none-any.whl"] = b"wheel-c-TAMPERED"
     if (rc := run(w)) != 1:
         fails.append(f"bad: a swapped wheel exit {rc}, want 1")
     w = FakeGh()
