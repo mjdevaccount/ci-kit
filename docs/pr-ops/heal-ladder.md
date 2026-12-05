@@ -119,6 +119,23 @@ secret and push it with a token), plus what a relock alone needs:
   job's own copy of the input, regular files, no delete, no merge claim);
 - NO LOOP (a relock needed on top of its own relock commit is refused).
 
+**Generated files too (`regen`, v1.109.0).** A bump can leave a RENDER stale, not only a lockfile:
+a vendored-file kit re-renders its copies at the new pin (`host-kit vendor --write`), and a hosted
+Renovate runs no `postUpgradeTasks` (`allowedPostUpgradeCommands` is self-hosted-only). `regen`
+takes pr-heal's map, narrowed: plain tracked `paths` (the push compares exact paths, never globs),
+no `touches`/`shrink`. Its command runs in `lock` beside the PR code like a lock tool, and `push`
+writes only the paths in its own copy of the input:
+
+```yaml
+    with:
+      lockfiles: ""
+      regen: '[{"paths": ["observer/lib_env.py", "observer/textfile.py"], "run": "uvx --from git+https://github.com/OWNER/KIT@pkg-v1.2.3#subdirectory=packages/pkg pkg vendor --write"}]'
+```
+
+A render that fails or writes outside its paths is a RED `lock` check on the PR; one that changes
+nothing is a notice, and the caller's own `--check` step stays the judge of the head. The caller's
+`paths:` filter must include the file the bot bumps (a toml pin, a workflow URL), or this never runs.
+
 It commits as `github-actions[bot]`, subject `chore(lock): relock <paths>`. Jobs: `trigger` (RED
 for any other event or an empty `branch-prefix`, never a quiet skip), `lock` (HOSTED, PR code: the
 lock tool, no token, only an optional read-only `git-ssh-key` agent), `push` (hosted or the fixed
