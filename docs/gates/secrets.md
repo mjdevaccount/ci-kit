@@ -165,6 +165,29 @@ author and committer (name by the word rule, email by the address rule; a `norep
   ancestor of `--rev`; a rewritten history is exit 2, so the caller scans it whole rather than
   trusting a gap. Nothing new is exit 0, not blind.
 
+## `ci-consumer-words-pr`: what a squash would publish, before it does
+
+The tree gate rules the files a merge publishes and the history gate a history already public; neither
+read the TEXT a pull request carries in. A squash merge writes the PR title and every commit message of
+the branch into one public commit, and a public history is never rewritten: a deny-listed word in one
+sub-commit line (a test double being renamed) became permanent with every gate green (2026-12-05). This
+entry point (v1.112.0) rules that text at PR time with the SAME deny file, matcher, address rule and
+no-reply exemption, imported from the history gate.
+
+- **Read:** every commit message on `--head` that `--base` cannot reach (`git log head ^base`, right
+  whether or not the branch is behind), and each `--text FILE` line by line (the caller writes the PR
+  title and body there). **Not read:** blobs and paths (the tree gate's) and identities (the history
+  gate's). A text has no path, so an `own_subject` grant never excuses a word in it.
+- Findings are grouped like the history gate's, prefixed `PR` (`PR commit message: word sha256:<12> x1
+  (<commit>:<line>)`, `PR text pr-title: ...`); nothing printed spells a word.
+- **Blind is exit 2**: a shallow clone, an unknown revision, an EMPTY range (a swapped base/head reads
+  nothing and would pass), an unreadable `--text`, a broken deny file. `CI_KIT_CONSUMER_WORDS_PR_RECEIPT`
+  receives `commits=N texts=N findings=N`.
+- A finding in a commit message is fixed by a branch whose commits say it differently, never by
+  rewriting a published branch; a title or body finding by editing it (`edited` re-runs the gate).
+
+Reusable workflow: `consumer-words-pr.yml` (`deny` required).
+
 ## `ci-declared-literal`: one value, one file
 
 A literal that must live in ONE declared file (an address range, a hostname, a port, an account

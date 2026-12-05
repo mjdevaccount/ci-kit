@@ -1,0 +1,111 @@
+# consumer-words-pr -- no deny-listed word in what a squash merge would publish: the pull request's
+# own commit messages, its title and its body (ci-consumer-words-pr).
+#
+#   on: { pull_request: { types: [opened, synchronize, reopened, edited] } }
+#   jobs:
+#     pr-words:
+#       permissions: { contents: read }
+#       uses: mjdevaccount/ci-kit/.github/workflows/consumer-words-pr.yml@v1
+#       with:
+#         deny: ci/consumer-words.json
+#
+# The tree gate (consumer-words.yml) rules the FILES a merge publishes; this rules the TEXT. A squash
+# writes the PR title and every commit message of the branch into one public commit, and a public
+# history is never rewritten, so the only place to stop a word there is before the merge. Same deny
+# file, same matcher; a finding prints the digest prefix and where, never the word.
+#
+# `edited` re-judges a retitled PR. Without it a title changed after the last push is never read; a
+# caller whose required check is a heavy aggregate can call this from that workflow (every push) AND
+# from a small `edited`-only one, rather than re-running everything on each edit -- but that second
+# check BLOCKS a merge only if it is required too; otherwise a retitle after a green push is a red
+# flag on a PR auto-merge still lands.
+#
+# The range is the checked-out merge commit's first parent (the base GitHub merged against) to the
+# PR head: `base.sha` in the payload can lag the base, and a stale one would read already-published
+# base messages. A payload that HAS a pull request under another event (`pull_request_target`, the
+# review events: they check out the base, not the merge) is exit 2, never a green notice.
+#
+# On an event with no pull request the job says so and passes: no base..head and no PR text.
+# Reports as "<caller job> / lint".
+name: consumer-words-pr
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which).
+        type: string
+        default: ""
+      deny:
+        description: the deny file ci-consumer-words reads (sha256 digests); required
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - name: not a pull request
+        if: github.event_name != 'pull_request' && !github.event.pull_request
+        env:
+          EVENT: ${{ github.event_name }}
+        run: echo "::notice title=consumer-words-pr::event $EVENT has no pull request text; nothing to rule"
+      - name: a pull request under another event is not read here
+        if: github.event_name != 'pull_request' && github.event.pull_request
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "::error::event $EVENT carries a pull request but does not check out its merge commit; call this from pull_request"
+          exit 2
+      # the whole history: the base must be reachable to cut the range (a shallow clone is exit 2)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # the gate first, and it must leave a RECEIPT: an exit 0 that read no commit and no text writes none
+      - name: no stale receipt, and the PR title and body as files
+        if: github.event_name == 'pull_request'
+        env:
+          RECEIPT: ${{ runner.temp }}/consumer-words-pr.receipt
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          TEXTS: ${{ runner.temp }}/consumer-words-pr
+        run: |
+          rm -f "$RECEIPT"
+          mkdir -p "$TEXTS"
+          printf '%s\n' "$TITLE" > "$TEXTS/pr-title.txt"
+          printf '%s\n' "$BODY" > "$TEXTS/pr-body.txt"
+      - name: no deny-listed word in the PR's commit messages, title or body
+        if: github.event_name == 'pull_request'
+        uses: mjdevaccount/ci-kit@v1
+        env:
+          CI_KIT_CONSUMER_WORDS_PR_RECEIPT: ${{ runner.temp }}/consumer-words-pr.receipt
+        with:
+          tool: ci-consumer-words-pr
+          args: >-
+            --deny ${{ inputs.deny }}
+            --base HEAD^1
+            --head ${{ github.event.pull_request.head.sha }}
+            --text ${{ runner.temp }}/consumer-words-pr/pr-title.txt
+            --text ${{ runner.temp }}/consumer-words-pr/pr-body.txt
+      - name: the gate step read the commits and both texts
+        if: github.event_name == 'pull_request'
+        env:
+          RECEIPT: ${{ runner.temp }}/consumer-words-pr.receipt
+        run: |
+          cat "$RECEIPT" 2>/dev/null || true
+          grep -Eq '^commits=[1-9][0-9]* texts=2 findings=0$' "$RECEIPT" 2>/dev/null \
+            || { echo "::error::the gate step left no clean receipt for the commits and both texts"; exit 2; }
+      - name: consumer-words-pr selftest
+        if: github.event_name == 'pull_request'
+        uses: mjdevaccount/ci-kit@v1
+        with:
+          tool: ci-consumer-words-pr
+          args: --selftest
