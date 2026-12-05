@@ -77,7 +77,7 @@ def test_email_and_private_ip_are_refused_by_kind(new_repo) -> None:
     r = _repo(new_repo, {"pkg/a.md": f"{mail}{NL}{ip}{NL}ops@x.example 192.0.2.1{NL}"}, {"denied": [D]})
     res = _run(r)
     assert res.returncode == 1, res.stdout + res.stderr
-    assert "pkg/a.md:1: email address" in res.stdout and "pkg/a.md:2: IPv4 address" in res.stdout
+    assert "pkg/a.md:1: email address" in res.stdout and "pkg/a.md:2: private IPv4 address (sha256:" in res.stdout
     assert "corp.io" not in res.stdout and ip not in res.stdout
     assert ":3:" not in res.stdout
 
@@ -305,3 +305,18 @@ def test_symlink_is_judged_by_name_and_target_string(new_repo, target: str, want
 def test_digest_says_when_an_entry_reaches_less(new_repo, flag: str, word: str, note: str) -> None:
     res = run_tool("consumer_words", new_repo(), flag, word, "--digest", WORD)
     assert res.returncode == 0 and note in res.stderr and len(res.stdout.split()) == 2, res.stdout + res.stderr
+
+
+def test_each_private_address_is_its_own_key_and_a_version_bump_is_not() -> None:
+    """A LAN address landing where another is already known must be a NEW key (a history scan
+    judged by key presence pages on it); a four-part version string bumped must not be."""
+    from ci_kit.consumer_words import address_hits
+
+    a, b = ".".join(("192", "168", "1", "20")), ".".join(("192", "168", "1", "21"))
+    ka, kb = address_hits(a), address_hits(b)
+    assert len(ka) == len(kb) == 1 and ka != kb
+    assert all(k.startswith("private IPv4 address (sha256:") for k in ka | kb)
+    assert a not in " ".join(ka)
+    v1, v2 = ".".join(("1", "7", "12", "25")), ".".join(("1", "7", "13", "0"))
+    assert address_hits(v1) == address_hits(v2) == {
+        "IPv4 address outside loopback and the documentation ranges"}

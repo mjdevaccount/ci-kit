@@ -90,6 +90,11 @@ _RESERVED_TLDS = (".example", ".invalid", ".test", ".localhost")
 _RESERVED_DOMAINS = ("example.com", "example.net", "example.org")   # RFC 2606 sec 3
 _DOC_NETS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "0.0.0.0/32", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"))
+# A LAN / tailnet / link-local address names one network: keyed PER ADDRESS (digest prefix), so a
+# second one is a second finding key. A public-looking match is usually a four-part version string
+# (a lockfile version like 1.7.x.y), so it keeps the one shared kind key: a version bump is not a new key.
+_PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"))
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"denied", "denied_exact", "own_subject"}
 _EXACT_WORD = re.compile(r"[A-Za-z0-9]+")
@@ -164,7 +169,8 @@ def word_hits(text: str, deny: Deny) -> set[str]:
 
 def address_hits(text: str) -> set[str]:
     """Every email outside the reserved TLDs and IPv4 outside the documentation ranges, by KIND
-    (the domain only as a digest prefix), so a finding never prints what it refuses."""
+    (the domain, or a private address, only as a digest prefix), so a finding never prints what it
+    refuses."""
     found: set[str] = set()
     for m in _EMAIL.finditer(text):
         dom = m.group(1).lower()
@@ -179,7 +185,11 @@ def address_hits(text: str) -> set[str]:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             continue
-        if not any(addr in net for net in _DOC_NETS) and not _netmask(addr):
+        if any(addr in net for net in _DOC_NETS) or _netmask(addr):
+            continue
+        if any(addr in net for net in _PRIVATE_NETS):
+            found.add(f"private IPv4 address (sha256:{sha(str(addr))[:12]})")
+        else:
             found.add("IPv4 address outside loopback and the documentation ranges")
     return found
 
@@ -370,6 +380,11 @@ def _predicate_fails() -> list[str]:
         fails.append(f"MISSED a real email or private address: {address_hits(mail + ' ' + ip)}")
     if "corp.io" in " ".join(address_hits(mail)):
         fails.append("an email finding printed the domain it refuses")
+    lan, lan2 = ".".join(("192", "168", "7", "9")), ".".join(("100", "70", "1", "2"))
+    v1, v2 = ".".join(("1", "7", "12", "25")), ".".join(("1", "7", "13", "0"))  # versions, not hosts
+    keys = address_hits(f"{lan} {lan2} {v1} {v2}")
+    if len(keys) != 3 or lan in " ".join(keys) or "IPv4 address outside loopback and the documentation ranges" not in keys:
+        fails.append(f"private addresses not keyed one per address, or a version split / printed: {keys}")
     if address_hits("ops@vendor.example u:pw@db:5432 127.0.0.1 192.0.2.7 300.1.1.1 1.2.3.4.5 "
                     "a@example.com b@mail.example.org mask 255.255.255.0 255.255.0.0"):
         fails.append("FALSE POSITIVE on a reserved domain, documentation address or netmask")
