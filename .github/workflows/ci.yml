@@ -131,6 +131,39 @@ jobs:
           uvx --quiet --from . ci-consumer-words --selftest
           [ ! -e "$RUNNER_TEMP/cw-selftest.receipt" ] \
             || { echo "::error::--selftest wrote a scan receipt: args: --selftest would pass the reusable unscanned"; exit 1; }
+      - name: consumer-words-pr selftest (through the action; a word in a PR commit message, title or body fires, a file-only word passes, an empty range is 2)
+        uses: ./
+        with:
+          tool: ci-consumer-words-pr
+          args: --selftest
+      # the reusable's own event path on THIS PR (merge commit's first parent .. head, title and body
+      # from the event via env), against a deny file of a word assembled at run time: a receipt that
+      # read >= 1 commit and both texts, findings 0
+      - name: consumer-words-pr on this pull request (deny file + title/body files)
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          d=$(printf '%s' "ZQ$((6 + 1))XJ" | sha256sum | cut -c1-64)
+          printf '{"denied": ["%s"]}\n' "$d" > "$RUNNER_TEMP/cwp.json"
+          printf '%s\n' "$TITLE" > "$RUNNER_TEMP/pr-title.txt"
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.txt"
+      - name: consumer-words-pr through the action leaves a receipt
+        if: github.event_name == 'pull_request'
+        uses: ./
+        env:
+          CI_KIT_CONSUMER_WORDS_PR_RECEIPT: ${{ runner.temp }}/cwp.receipt
+        with:
+          tool: ci-consumer-words-pr
+          args: >-
+            --deny ${{ runner.temp }}/cwp.json --base HEAD^1 --head ${{ github.event.pull_request.head.sha }}
+            --text ${{ runner.temp }}/pr-title.txt --text ${{ runner.temp }}/pr-body.txt
+      - name: consumer-words-pr receipt read the commits and both texts
+        if: github.event_name == 'pull_request'
+        run: |
+          cat "$RUNNER_TEMP/cwp.receipt"
+          grep -Eq '^commits=[1-9][0-9]* texts=2 findings=0$' "$RUNNER_TEMP/cwp.receipt"
       - name: declared-literal selftest (through the action; planted literals fire, comments and the declared file pass, no rule is 2)
         uses: ./
         with:

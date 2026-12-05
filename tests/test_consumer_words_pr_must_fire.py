@@ -6,9 +6,13 @@ repositories, run the way a caller runs the tool."""
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import git, run_tool, write
 
 from ci_kit import consumer_words as cw
@@ -127,3 +131,47 @@ def test_receipt_counts_what_was_read(branch, tmp_path: Path, monkeypatch) -> No
     t, b = _text(tmp_path, "pr-title", "t\n"), _text(tmp_path, "pr-body", "")
     assert cwp.run(r, _deny(tmp_path), base, "HEAD", [t, b]) == 0
     assert rec.read_text(encoding="utf-8") == "commits=2 texts=2 findings=0\n"
+
+
+# ---------------------------------------------------------------- the reusable workflow's shape
+
+WF = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "consumer-words-pr.yml"
+BASH = shutil.which("bash")
+
+
+def _steps() -> list[dict]:
+    return yaml.safe_load(WF.read_text(encoding="utf-8"))["jobs"]["lint"]["steps"]
+
+
+def test_the_workflow_reads_the_merged_range_and_both_texts() -> None:
+    gate = [s for s in _steps() if (s.get("with") or {}).get("tool") == "ci-consumer-words-pr"
+            and "--deny" in str((s.get("with") or {}).get("args", ""))]
+    assert len(gate) == 1
+    args = gate[0]["with"]["args"]
+    assert "--base HEAD^1" in args and "base.sha" not in args          # never the payload's lagging base
+    assert args.count("--text ") == 2
+    assert gate[0]["if"] == "github.event_name == 'pull_request'"
+    assert gate[0]["env"][cwp.RECEIPT_ENV].endswith("/consumer-words-pr.receipt")
+
+
+def test_a_pull_request_under_another_event_is_exit_2_not_a_notice() -> None:
+    steps = _steps()
+    notice = next(s for s in steps if s.get("name") == "not a pull request")
+    refuse = next(s for s in steps if "under another event" in str(s.get("name")))
+    assert "!github.event.pull_request" in notice["if"]
+    assert refuse["if"] == "github.event_name != 'pull_request' && github.event.pull_request"
+    assert "exit 2" in refuse["run"]
+
+
+@pytest.mark.skipif(BASH is None, reason="no bash")
+@pytest.mark.parametrize(("receipt", "ok"), [
+    (None, False), ("commits=0 texts=2 findings=0", False), ("commits=3 texts=1 findings=0", False),
+    ("commits=3 texts=2 findings=1", False), ("commits=3 texts=2 findings=0", True)])
+def test_the_receipt_step_refuses_and_passes(tmp_path: Path, receipt: str | None, ok: bool) -> None:
+    run = next(s for s in _steps() if "read the commits and both texts" in str(s.get("name")))["run"]
+    rec = tmp_path / "receipt"
+    if receipt is not None:
+        rec.write_text(receipt + "\n", encoding="utf-8")
+    rc = subprocess.run([str(BASH), "-c", run], env={**os.environ, "RECEIPT": str(rec)}, capture_output=True,
+                        timeout=30, check=False).returncode
+    assert (rc == 0) == ok, (receipt, rc)
