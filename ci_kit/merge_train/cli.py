@@ -166,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     required, auto_line, unread = queue_drift.resolve(a.required_checks, a.repo, _gh_read, a.base)
     if unread:
         print(f"- DID NOT FINISH: {auto_line}")
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+                fh.write(f"### merge train\n\n- DID NOT FINISH: {auto_line}\n")
         return 2
     tested = policy.tested_from(os.environ.get(policy.TESTS_ENV))  # env, never a flag: an older @v1 refuses one
     if why := policy.bad_tested(tested, required):

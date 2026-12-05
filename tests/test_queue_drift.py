@@ -180,7 +180,8 @@ def test_an_explicit_list_reads_nothing_and_parses_as_before(raw) -> None:
 def test_main_auto_runs_with_protections_list_and_never_reports_drift(monkeypatch, capsys) -> None:
     seen: list = []
     monkeypatch.setattr(pr_autoupdate, "run", lambda repo, summary, relock, opts, *a: seen.append(opts) or 0)
-    monkeypatch.setattr(pr_autoupdate, "_gh_read", _reader(SCRAPER))
+    read = _reader(SCRAPER, branch="master")  # the DEFAULT branch is looked up, never assumed main
+    monkeypatch.setattr(pr_autoupdate, "_gh_read", read)
     monkeypatch.setattr(queue_drift, "check", lambda *a: pytest.fail("auto has no copy to compare"))
     monkeypatch.setenv("CI_KIT_REQUIRED_CHECKS", "auto")
     for k in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "CI_KIT_TRAIN_TESTS"):
@@ -189,6 +190,7 @@ def test_main_auto_runs_with_protections_list_and_never_reports_drift(monkeypatc
     assert seen and seen[0].required == tuple(sorted(SCRAPER))
     out = capsys.readouterr().out
     assert "required-checks: auto" in out and "DRIFTED" not in out
+    assert "repos/o/r" in read.calls and "repos/o/r/branches/master" in read.calls
 
 
 def test_main_auto_unread_exits_2_and_updates_nothing(monkeypatch, capsys, tmp_path) -> None:
@@ -212,10 +214,13 @@ def test_merge_train_auto_reads_its_base_and_unread_exits_2(monkeypatch) -> None
     monkeypatch.setenv("CI_KIT_REQUIRED_CHECKS", "auto")
     for k in ("GITHUB_STEP_SUMMARY", "CI_KIT_TRAIN_TESTS"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(cli, "_gh_read", _reader(SCRAPER, branch="trunk"))
+    read = _reader(SCRAPER, branch="trunk")
+    monkeypatch.setattr(cli, "_gh_read", read)
     assert cli.main(["--repo", "o/r", "--base", "trunk", "--dry-run"]) == 0
     o, p = seen[0]
     assert o.required == tuple(sorted(SCRAPER)) and any("auto" in s for s in p.summary)
+    # --base is READ, never the default branch looked up in its place (review: a dropped base passed)
+    assert "repos/o/r" not in read.calls and "repos/o/r/branches/trunk" in read.calls
     monkeypatch.setattr(cli, "_gh_read", _reader(None, branch="trunk"))
     monkeypatch.setattr(cli, "run", lambda *a: pytest.fail("the train ran with no list"))
     assert cli.main(["--repo", "o/r", "--base", "trunk", "--dry-run"]) == 2
