@@ -19,37 +19,94 @@ commit, fast-forward only). This module adds only what a relock needs and a heal
     or conflict claim -- a build backend ran beside the job that wrote it;
   * NO LOOP: a relock needed on top of our own relock commit means the tool is not deterministic
     here, and the push is refused rather than made again.
+
+GENERATED FILES TOO (the `regen` input, 2026-12-05). A bot bump can leave a RENDER stale, not only a
+lockfile: a vendored-file kit (`host-kit vendor --write`) re-renders its copies at the new pin, and
+the hosted bot runs no post-upgrade task to do it. `regen` is pr-heal's map (pr_regen.parse_map, ONE
+schema), narrowed for a push that compares exact paths: each entry's `paths` are plain tracked files
+(no glob), `touches` and `shrink` are refused, and `on` is moot (a relock always runs on the bot's
+head). The toolchain the lock job installs is read off the command's first word (TOOL_OF).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-from ci_kit.pr_apply import apply, push, pushed_over, safe_path, unsafe_destination
-from ci_kit.pr_regen import BOT, LOCKFILES, RED, Prepared, collect, commands, git, lockfile_entry, output, snapshot
+from ci_kit.pr_apply import FORBIDDEN, apply, push, pushed_over, safe_path, unsafe_destination
+from ci_kit.pr_regen import (
+    BOT,
+    LOCKFILES,
+    RED,
+    Entry,
+    Prepared,
+    collect,
+    commands,
+    git,
+    glob_match,
+    lockfile_entry,
+    output,
+    parse_map,
+    snapshot,
+)
 
 SUBJECT = "chore(lock): relock"
+# a regen command's first word -> the toolchain the lock job sets up ('' = the runner's own)
+TOOL_OF = {"uv": "uv", "uvx": "uv", "npm": "node", "npx": "node", "node": "node", "corepack": "node",
+           "pnpm": "node", "dotnet": "dotnet"}
 
 
-def parse_lockfiles(text: str) -> list[str]:
+def plain(raw: str, what: str) -> str:
+    """`raw` as a plain repo-relative path (a leading ./ dropped). Raises ValueError. Pure."""
+    p = raw[2:] if raw.startswith("./") else raw
+    parts = p.split("/")
+    if not safe_path(p) or "\\" in p or "" in parts or "." in parts or any(c in p for c in "*?[]"):
+        raise ValueError(f"{what}: {raw!r} is not a plain repository path")
+    return p
+
+
+def parse_lockfiles(text: str, *, required: bool = True) -> list[str]:
     """The `lockfiles` input (space/newline separated) -> repo-relative paths. Raises ValueError: a
-    typo must turn the run red, never relock nothing (or something else). Pure."""
+    typo must turn the run red, never relock nothing (or something else). Empty is red unless
+    `required` is False (a caller that only regenerates). Pure."""
     out: list[str] = []
     for raw in (text or "").split():
-        p = raw[2:] if raw.startswith("./") else raw
-        parts = p.split("/")
-        if not safe_path(p) or "\\" in p or "" in parts or "." in parts or any(c in p for c in "*?[]"):
-            raise ValueError(f"lockfiles: {raw!r} is not a plain repository path")
-        if parts[-1] not in LOCKFILES:
+        p = plain(raw, "lockfiles")
+        if p.split("/")[-1] not in LOCKFILES:
             raise ValueError(f"lockfiles: {raw!r} is not a lockfile kind the kit relocks ({', '.join(LOCKFILES)})")
         if p not in out:
             out.append(p)
+    if not out and required:
+        raise ValueError("lockfiles: empty -- name at least one (the default is uv.lock), or a `regen` map")
+    return out
+
+
+def parse_regen(text: str) -> list[Entry]:
+    """The `regen` input: pr-heal's map, narrowed (module docstring). Raises ValueError. Pure."""
+    out = []
+    for i, e in enumerate(parse_map(text)):
+        if e.touches or e.shrink:
+            raise ValueError(f"regen entry {i}: `touches`/`shrink` are pr-heal's -- a relock writes only its `paths`")
+        paths = tuple(dict.fromkeys(plain(x, f"regen entry {i}") for x in e.paths))
+        # the push token can write workflows: a render may never name what pr-heal refuses to touch
+        barred = [x for x in paths if any(glob_match(g, x) for g in FORBIDDEN)]
+        if barred:
+            raise ValueError(f"regen entry {i}: {', '.join(barred)} -- never a relock's to write ({', '.join(FORBIDDEN)})")
+        words = shlex.split(e.run)
+        out.append(Entry(paths, e.run, frozenset({RED}), tool=TOOL_OF.get(words[0] if words else "", "")))
+    return out
+
+
+def targets(lockfiles: list[str], entries: list[Entry]) -> list[str]:
+    """Every path this relock may write: the lockfiles, then each regen entry's, once. Raises
+    ValueError when there is none. Pure."""
+    out = list(dict.fromkeys([*lockfiles, *(x for e in entries for x in e.paths)]))
     if not out:
-        raise ValueError("lockfiles: empty -- name at least one (the default is uv.lock)")
+        raise ValueError("relock: neither `lockfiles` nor `regen` names a file")
     return out
 
 
@@ -68,14 +125,18 @@ def refusal(event: str, head_repo: str, repo: str, head_ref: str, prefix: str) -
 
 
 def untracked(root: Path, paths: list[str]) -> list[str]:
-    return [p for p in paths if git(root, "ls-files", "--error-unmatch", "--", p, check=False).returncode]
+    """The paths that are not exactly one tracked FILE (a directory lists its files, so it is here)."""
+    return [p for p in paths if [x for x in git(root, "ls-files", "-z", "--", p).stdout.split("\0") if x] != [p]]
 
 
-def prepare(root: Path, paths: list[str], base: str) -> Prepared:
-    """The state pr_regen's `run` and `collect` read: each lockfile's built-in command, a local
-    snapshot to diff against, no merge."""
+def prepare(root: Path, paths: list[str], base: str, entries: list[Entry] | None = None) -> Prepared:
+    """The state pr_regen's `run` and `collect` read: each lockfile's built-in command, then each
+    regen entry's, a local snapshot to diff against, no merge. `allowed` is exact paths, which
+    collect's glob match reads literally (plain() refused every glob character)."""
     head = git(root, "rev-parse", "HEAD").stdout.strip()
-    p = Prepared(RED, base, head, commands=commands([lockfile_entry(x) for x in paths]), allowed=list(paths))
+    locks = [x for x in paths if lockfile_entry(x) and not any(x in e.paths for e in entries or [])]
+    p = Prepared(RED, base, head, commands=commands([*map(lockfile_entry, locks), *(entries or [])]),
+                 allowed=list(paths))
     p.snapshot = snapshot(root)
     p.state = "regen"
     return p
@@ -98,9 +159,9 @@ def artifact_faults(art: Path, allowed: list[str]) -> list[str]:
         out.append("the manifest claims a merge, a conflict or a tier other than regen -- a relock is none of them")
     for k, v in files.items():
         if k not in allowed:
-            out.append(f"{k!r}: not a lockfile this relock may write ({', '.join(allowed)})")
+            out.append(f"{k!r}: not a file this relock may write ({', '.join(allowed)})")
         elif v != "write":
-            out.append(f"{k}: marked {v!r} -- a relock only rewrites a lockfile")
+            out.append(f"{k}: marked {v!r} -- a relock only rewrites a file it names")
     want = {"manifest.json"} | {f"files/{k}" for k in files if k in allowed}
     seen = set()
     for top, dirs, names in os.walk(art, followlinks=False):
@@ -144,8 +205,9 @@ def relock_push(root: Path, art: Path, *, paths: list[str], head: str, base: str
     if linked:
         return "refused", "destination symlink: " + "; ".join(linked), ""
     names = sorted(json.loads((art / "manifest.json").read_text(encoding="utf-8"))["files"])
-    msg = f"{SUBJECT} {', '.join(names)}\n\nThe dependency bot moved the manifest on {ref} without its lockfile."
-    result, why = apply(root, art, head=head, base=base, ref=ref, regen_globs=[], max_lines=0, message=msg)
+    msg = (f"{SUBJECT} {', '.join(names)}\n\nThe dependency bot moved a pin on {ref} without regenerating "
+           "what it pins (a lockfile, or a render the `regen` input names).")
+    result, why = apply(root, art, head=head, base=base, ref=ref, regen_globs=list(paths), max_lines=0, message=msg)
     if result != "ready":
         return result, why, ""
     touched = sorted(git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").stdout.split())
@@ -162,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     gate = argparse.ArgumentParser(add_help=False)
     for a in ("--event", "--head-repo", "--repo", "--ref", "--branch-prefix", "--lockfiles"):
         gate.add_argument(a, required=True)
+    gate.add_argument("--regen", default="", help="pr-heal's regen map, narrowed (module docstring)")
     a = sub.add_parser("prepare", parents=[gate], help="the lock job, before any PR code: snapshot + commands")
     a.add_argument("--base", required=True)
     a.add_argument("--state-file", required=True)
@@ -183,18 +246,19 @@ def main(argv: list[str] | None = None) -> int:
             st, args.failed = "loop", "a relock is needed on top of our own relock commit: the lock tool is not deterministic here"
         output(state=st)
         if st == "nothing":
-            print("::notice title=relock::the lockfile(s) already match the manifest -- nothing to push")
+            print("::notice title=relock::the lockfile(s) and render(s) are already current -- nothing to push")
         elif st != "regen":
-            print(f"::error::relock {st}: {args.failed or 'the lock tool wrote outside the lockfile(s), or left a marker'}")
+            print(f"::error::relock {st}: {args.failed or 'a lock tool or render wrote outside its paths, or left a marker'}")
         return 0 if st in ("nothing", "regen") else 1
     try:
         no = refusal(args.event, args.head_repo, args.repo, args.ref, args.branch_prefix)
-        paths = parse_lockfiles(args.lockfiles)
+        entries = parse_regen(args.regen)
+        paths = targets(parse_lockfiles(args.lockfiles, required=not entries), entries)
         if args.cmd == "prepare":
             gone = untracked(root, paths)
             if no or gone:
-                raise ValueError(no or f"lockfiles not tracked at the head: {', '.join(gone)}")
-            st = prepare(root, paths, args.base)
+                raise ValueError(no or f"not tracked at the head: {', '.join(gone)}")
+            st = prepare(root, paths, args.base, entries)
             Path(args.state_file).write_text(json.dumps(st.__dict__), encoding="utf-8")
             tools = {x["tool"] for x in st.commands}
             output(state=st.state, **{t: str(t in tools).lower() for t in ("uv", "node", "dotnet")})
