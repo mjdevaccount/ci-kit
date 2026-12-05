@@ -51,7 +51,7 @@ def test_no_later_rule_puts_a_hold_back_on_a_registry_manager() -> None:
     # a later rule re-holds a kit when it sets a hold AND reaches registry packages: a registry
     # manager (or no manager filter) and no package list, or a package list naming a kit
     later = [r for r in _rules()[at + 1:]
-             if r not in _kit_groups()
+             if r not in _kit_groups() and r not in _splits()
              and any(k in r and r[k] is not None for k in HOLDS)
              and (not r.get("matchManagers") or set(r["matchManagers"]) & REGISTRY_MANAGERS)
              and (not r.get("matchPackageNames")
@@ -74,6 +74,17 @@ def _kit_groups() -> list[dict]:
     return [r for r in _rules() if r.get("groupName") in KITS]
 
 
+#: Declared re-splits of a kit group: a workspace package released on its own tag whose bump is red
+#: on purpose (host-kit: until a session re-renders its vendored copies), so grouped it would hold
+#: every sibling's bump. Group name -> (the kit group it leaves, the depNames it takes). Nothing else
+#: may re-split a kit: the checks below exempt exactly these rules, and the test after them pins their shape.
+SPLITS = {"groundwork host-kit": ("groundwork", ("groundwork/host-kit",))}
+
+
+def _splits() -> list[dict]:
+    return [r for r in _rules() if r.get("groupName") in SPLITS]
+
+
 def test_each_kit_release_is_one_pr_across_its_depnames_must_fire() -> None:
     # a consumer, 2026-11-12: ci-kit v1.25.0 opened #2995 (pep621, depName `ci-kit`) AND #2996
     # (github-actions, depName `mjdevaccount/ci-kit`) -- two heavy unit runs for one release
@@ -88,7 +99,8 @@ def test_each_kit_release_is_one_pr_across_its_depnames_must_fire() -> None:
         assert set(r) - {"description"} == {"matchSourceUrls", *HOLDS}
         assert r["schedule"] == KIT_WINDOW and r["minimumReleaseAge"] is None
         # no later group re-splits it: one naming the kit, or one with no package filter on a kit's manager
-        assert not [x for x in _rules()[i + 1:] if x not in _kit_groups() and x.get("groupName") is not None
+        assert not [x for x in _rules()[i + 1:] if x not in _kit_groups() and x not in _splits()
+                    and x.get("groupName") is not None
                     # naming = a MATCHER names it; prose (prBodyNotes citing "ci-kit renovate/...") is not
                     and (kit in str({k: v for k, v in x.items() if k.startswith("match")})
                          or (not any(k in x for k in NAME_MATCHERS)
@@ -181,3 +193,14 @@ def test_the_kit_window_holds_a_cold_repos_measured_runs_must_not_fire() -> None
 
 def test_the_old_four_hour_window_missed_them_must_fire() -> None:
     assert days_missed(["* 4-7 * * *"], MEASURED_RUNS_ET) == list(MEASURED_RUNS_ET)
+
+
+def test_a_declared_split_takes_only_its_named_packages_after_its_kit_group() -> None:
+    rules = _rules()
+    assert {r["groupName"] for r in _splits()} == set(SPLITS), "each declared split is one preset rule"
+    for r in _splits():
+        parent, names = SPLITS[r["groupName"]]
+        assert set(r) == {"description", "matchDepNames", "groupName"}, r  # a name filter only, no hold
+        assert tuple(r["matchDepNames"]) == names and all(n.startswith(parent + "/") for n in names)
+        kit_at = next(i for i, x in enumerate(rules) if x.get("groupName") == parent)
+        assert rules.index(r) > kit_at, "a later rule wins: the split must follow its kit group"

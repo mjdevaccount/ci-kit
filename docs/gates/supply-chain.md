@@ -38,9 +38,16 @@ consumer must not fail silently.
   stalled connection is a printed failed try and, when a later try answers, a `::warning::`, not a
   red "could not look". Each date-fetch try uses its own bare repo.
 - A file that pins nothing is exit 2 (ci-kit's own CI runs that blind direction).
+- `--package PKG` (v1.108.0): a repo that releases each package on its own tag,
+  `<pkg>-vX.Y.Z` (a workspace), is read per package. The pins are `<kit>@<pkg>-vX.Y.Z` /
+  `?tag=<pkg>-vX.Y.Z` / a release asset under that tag, and the newest release is the highest
+  `<pkg>-vX.Y.Z` tag, so another package's release is never this one's lag. No index pin is read
+  in this mode. Renovate's preset bumps the same shapes (`groundwork package pinned by git URL tag`),
+  so this is the watcher for that bumper.
 
 ```bash
 uvx --from git+https://github.com/mjdevaccount/ci-kit@v1.51.0 ci-pin-drift --file uv.lock --remote https://github.com/mjdevaccount/ci-kit.git
+ci-pin-drift --file .github/workflows/ci.yml --remote https://github.com/mjdevaccount/groundwork.git --package host-kit
 ```
 
 ## `ci-green`
@@ -122,13 +129,16 @@ Dockerfiles only and passes `pip install -r requirements.txt`. **The kit adds on
 | `pip`, `npm` (kit) | the same shapes in files Scorecard never reads: `.ps1` / `.psm1`, Makefiles, justfiles, Containerfiles (`pip3.12` too); a quoted-path pip (`"$venv/bin/pip" install`) anywhere | the same |
 | `pip`, `npm` (kit, wrapped) | in the files Scorecard DOES read (shell, Dockerfile, YAML): an installer behind a process wrapper -- `timeout 45 pip install x`, `sudo -E pip install -r r.txt`, `env K=V nice -n 5 npm install` (`timeout` / `sudo` / `doas` / `env` / `nice` / `ionice` / `nohup` / `setsid` / `stdbuf` / `time` / `chronic`, stacked or not). Scorecard 5.7.0 judges an installer only as the command word, so a retry clock around a pip line hid it (planted 2026-12-05). Deduped one for one against a Scorecard finding on the same line | `--require-hashes` / a local `.whl` behind the wrapper; `npm ci` |
 | `lock-header` | a `requirements.lock` whose header Renovate's pip-compile manager cannot re-run: no `--generate-hashes`, no `--output-file=`, a `-o`, a `--python-platform`, or no `--hash=` lines | `uv pip compile --universal --generate-hashes --python-version=X.Y --output-file=requirements.lock requirements.in` |
-| `unparsed` | a Scorecard parse error on a snippet that names an installer: not judged, so not clean | a parse error on SQL / python handed to psql or `python -c` (counted on stderr) |
+| `unparsed` | a Scorecard parse error on a snippet that names an installer: not judged, so not clean. In a `.sh` / `.bash` (or sh / bash shebang) file that `bash -n` also rejects, the finding carries bash's line and error, `NOT VALID SHELL`: the script itself is broken (1.110.0) | a parse error on SQL / python handed to psql or `python -c` (counted on stderr) |
 
 A kit command word inside a quoted string is data (`echo "uv sync failed"`, `msg="..."`, `git commit -m
 "..."`, `grep "..."`) unless it sits at a command position of that string, which is then handed to
 a shell: `ssh host "cd x && uv sync"`, `bash -c 'uv sync'`, YAML `run: "uv sync"`, `"$(uv sync)"`. A
 Dockerfile exec-form `RUN ["uv", "sync"]` is read as its command; a YAML key other than `run:` (a
-step `name:`) is data.
+step `name:`) is data. The command a string belongs to is the first word of its statement: after the
+last `&&` `||` `;` `|` or block bracket `{ } ( )`, past a compound keyword (`then`, `do`, `else`,
+`if`, ...). So `if ($rc) { throw "uv sync failed" }` and `...; then echo "uv sync failed"` are data
+(1.106.0; before, the statement's `if` / `then` was read as the command and the message counted).
 `dotnet restore -p:RestoreLockedMode=true` is a locked restore (Scorecard accepts only
 `--locked-mode`), so it does not count.
 
@@ -355,3 +365,9 @@ changes every consumer; ci-kit's CI runs `renovate-config-validator --strict` on
 - **`customManagers`** bump first-party kit pins outside `uses:` (the shapes `ci-pin-drift` reads)
   and `# renovate: datasource=... depName=...` annotated pins
   (`tests/test_renovate_annotation_must_fire.py`).
+- **groundwork package pins** (1.107.0): each groundwork package is released by its own tag,
+  `<package>-vX.Y.Z`, so a git-URL pin (`groundwork@host-kit-v0.2.0`) and a `host-kit.toml` `pin`
+  are read per package and filtered to that package's tags. Both host-kit spots share the depName
+  `groundwork/host-kit` and a group of their own (out of the `groundwork` group, which it would hold),
+  so they move in ONE PR; it stays red on `host-kit vendor --check` until a
+  session re-renders the copies (`tests/test_renovate_groundwork_tags_must_fire.py`).

@@ -287,6 +287,16 @@ guest() {
   [ "$(jq -r '.exitcode // 1' <<<"${js}")" = 0 ]
 }
 
+# <dir> -> `du -sbx <dir>` on stdout; rc 0 when du finished cleanly OR every complaint it made was
+# an entry that vanished mid-walk (the overlay2 read in maint_disk says why). Runs INSIDE the VM
+# (declare -f ships it), so it uses only bash, du and grep; LC_ALL=C pins the message text.
+du_settled() {
+  local e r
+  { e="$(LC_ALL=C du -sbx "$1" 2>&1 >&3)"; r=$?; } 3>&1
+  [ "${r}" = 0 ] && return 0
+  [ -n "${e}" ] && ! LC_ALL=C grep -qvE "^du: cannot access .*: No such file or directory$" <<<"${e}"
+}
+
 # The bearer rides a process substitution, never curl's argv: argv is in the Proxmox host's `ps`
 # (a secret-on-argv lint checks it).
 # CONNECT TIMEOUT: dozens of ticks a day died on `curl: (28) Connection timed out after
@@ -635,8 +645,13 @@ isnum "${_base}" && emit "${MP}runner_mem_base_bytes $(( _base * 1024 * 1024 ))"
 # ONE guest exec for the three boot facts (2026-12-01): each `qm guest exec` costs ~0.9 s on the
 # host (perl loading the PVE modules), and the tick's decision waits behind every one of them.
 # Each line is TAGGED, so a fact the guest could not print leaves the others where they were.
-# shellcheck disable=SC2016  # awk's $1/$2 and the guest's $(uname -r), not the shell's
-facts="$(guest 10 bash -c 'awk "\$1 == \"oom_kill\" { print \"oom\", \$2 }" /proc/vmstat; awk "\$1 == \"btime\" { print \"btime\", \$2 }" /proc/stat; echo "kernel $(uname -r)"; true')" || facts=""
+# The two GATES below ride the same exec (2026-12-05): `docker` = the daemon answered `docker info`
+# (its version), `image ok` = the pinned image ID (an argv, never spliced) is present. They were two
+# more serial execs on the decision path, 1.1-2.4 s each by load (traced on a consumer's host); a
+# gate whose line is missing reads exactly as its own failed exec did.
+image_id="$(cat "${STATE}/image.id" 2>/dev/null)"
+# shellcheck disable=SC2016  # awk's $1/$2 and the guest's $(uname -r) / $1, not the shell's
+facts="$(guest 30 bash -c 'awk "\$1 == \"oom_kill\" { print \"oom\", \$2 }" /proc/vmstat; awk "\$1 == \"btime\" { print \"btime\", \$2 }" /proc/stat; echo "kernel $(uname -r)"; v=$(docker info --format "{{.ServerVersion}}" 2>/dev/null) && echo "docker ${v:-unknown}"; [ -n "$1" ] && docker image inspect "$1" >/dev/null 2>&1 && echo "image ok"; true' _ "${image_id}")" || facts=""
 fact() { awk -v k="$1" '$1 == k && NF == 2 { print $2; exit }' <<<"${facts}"; }
 oom_n="$(fact oom)"
 isnum "${oom_n}" && emit "${MP}runner_vm_oom_kills_total ${oom_n}"
@@ -654,7 +669,7 @@ if [ -z "${TOKEN}" ]; then
   publish; exit 2
 fi
 
-if ! guest 30 docker info --format '{{.ServerVersion}}' >/dev/null; then
+if [ -z "$(fact docker)" ]; then
   fail_note "VM ${VMID} guest agent or docker not answering"
   publish; exit 2
 fi
@@ -665,8 +680,7 @@ fi
 # handed secrets) would start from it. An image ID is a content hash: a job can delete it, never
 # change it. So: run by ID; when the ID is gone, rebuild from the HOST's Dockerfile (stdin, no
 # context) with --pull --no-cache, and record the new ID.
-image_id="$(cat "${STATE}/image.id" 2>/dev/null)"
-if [ -z "${image_id}" ] || ! guest 10 docker image inspect "${image_id}" >/dev/null; then
+if [ -z "${image_id}" ] || [ "$(fact image)" != ok ]; then
   echo "ci-runner-supervisor: pinned image ${image_id:-<none>} absent in the VM; rebuilding (minutes)" >&2
   js="$(qm guest exec "${VMID}" --timeout 1500 --pass-stdin 1 -- \
         docker build --pull --no-cache --label "${L_KEEP}=1" -q -t "${IMAGE}" - < "${DOCKERFILE}" 2>/dev/null)"
@@ -736,8 +750,15 @@ guest 30 bash -c 'now=$(date +%s); busy=" $1 "; docker ps -q | xargs -r docker i
   | sed 's/^/ci-runner-supervisor: /' >&2 || true
 # Work folders whose runner is gone (it took its job and exited --rm). Socket runners only: a
 # secure runner's work folder is inside its own container and goes with it.
+# DECIDED IN LINE, DELETED OFF THE PATH (2026-12-05). Which folders go stays here, before the starts
+# (a start in flight has made its folder but not yet its container), but a dead folder is only
+# RENAMED into ${WORK_TRASH} -- one directory entry, same filesystem -- and maint_disk deletes the
+# trash in the background. The `rm -rf` of a job's checkout and caches took 10.2 s of one traced
+# tick's 51 s to its first start (a consumer's host, 2026-12-05), with every queued job waiting.
+# A rename that fails (trash not creatable, a cross-device root) falls back to removing in line.
+WORK_TRASH="${WORK_ROOT}/.trash"
 if [ "${ISOLATION}" = socket ]; then
-  guest 30 bash -c 'live=" $(docker ps --format "{{.Names}}" | tr "\n" " ") "; for d in '"${WORK_ROOT}/${PREFIX}"'*; do [ -d "$d" ] || continue; case "$live" in *" ${d##*/} "*) ;; *) rm -rf "$d" ;; esac; done; true' >/dev/null || true
+  guest 30 bash -c 'live=" $(docker ps --format "{{.Names}}" | tr "\n" " ") "; mkdir -p "$1" 2>/dev/null; for d in '"${WORK_ROOT}/${PREFIX}"'*; do [ -d "$d" ] || continue; case "$live" in *" ${d##*/} "*) ;; *) mv -T "$d" "$1/${d##*/}.$$" 2>/dev/null || rm -rf "$d" ;; esac; done; true' _ "${WORK_TRASH}" >/dev/null || true
 fi
 
 # DISK UPKEEP, ONE FUNCTION (2026-12-01): the reaper's witness, the volume sweep and the image /
@@ -752,6 +773,16 @@ fi
 STRAY_JQ='[.[] | (.Config.Labels // {}) as $l | select(.Id != $x and ($l["'"${L_REPO}"'"] // "") == "")
   | $now - (.State.StartedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)] | (max // 0) | floor'
 maint_disk() {
+  # THE SWEEP'S TRASH (socket only; the sweep above renames dead work folders into it): emptied here,
+  # off the decision path. <prefix>runner_vm_workdir_trash_left = entries still there after the
+  # purge -- 0 every tick, or a delete is failing and the trash is eating the VM disk the
+  # disk-free gauge (and its alert) reads from outside.
+  if [ "${ISOLATION}" = socket ]; then
+    local tl
+    # shellcheck disable=SC2016  # the guest's $1, not the shell's
+    tl="$(guest 300 bash -c '[ -d "$1" ] || { echo 0; exit 0; }; find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; find "$1" -mindepth 1 -maxdepth 1 | wc -l' _ "${WORK_TRASH}")" || tl=""
+    isnum "${tl}" && emit "${MP}runner_vm_workdir_trash_left ${tl}"
+  fi
   # THE REAPER'S WITNESS: the oldest container it should have removed and has not -- no
   # repo label, not the recorded cache: exactly the reaper's own exemptions (the secure canary
   # needs none: it is started and removed inside secure_checks, after this read) -- read apart from
@@ -838,9 +869,17 @@ maint_disk() {
   # in STATE and is re-emitted for up to 30 min, and measure_ok says whether THIS tick measured --
   # an alert reads it, as one reads prune_ok. Past 30 min the gauge goes ABSENT rather than
   # stale: a frozen number under the overlay2-size alert would read as calm.
+  # THE WALK RACES THE CHURN (2026-12-05): du exits 1 when an entry it listed is gone before it
+  # stats it -- a runner's layer removed, a build's .tmp-committed renamed -- and still prints the
+  # total. Under pipefail that read as a failed measure: 13 of 117 back-to-back du runs in one
+  # consumer's busy VM, and its CIRunnerOverlay2Unmeasured fired on a gauge that was measuring.
+  # du_settled (shipped into the guest with declare -f) accepts exactly that: rc 0, or rc != 0
+  # whose EVERY complaint is `cannot access ...: No such file or directory`. Anything else --
+  # permission, I/O, `fts_read failed` (which aborts the walk: an undercount) -- is still a miss.
   OVL_F="${STATE}/overlay2_bytes"
   ovl_ok=0
-  if ovl_b="$(guest 120 du -sbx /var/lib/docker/overlay2 | cut -f1)" && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
+  if ovl_b="$(guest 120 bash -c "$(declare -f du_settled); du_settled /var/lib/docker/overlay2" | cut -f1)" \
+     && [[ "${ovl_b}" =~ ^[0-9]+$ ]]; then
     ovl_ok=1
     printf '%s %s\n' "${ovl_b}" "$(date +%s)" > "${OVL_F}.new" && mv -f "${OVL_F}.new" "${OVL_F}"
   else
@@ -1176,21 +1215,30 @@ if [ "${ISOLATION}" = socket ]; then
   # is not in `docker ps`, and a start in flight has made its folder but not yet its container.
   maint_bg disk maint_disk
   maint_bg cache maint_cache
-  sock_gid="$(guest 10 stat -c %g /var/run/docker.sock)" \
-    || { fail_note "VM ${VMID}: cannot read the docker socket's group"; publish; exit 2; }
 else
   secure_checks || { fail_note "VM ${VMID}: the secure isolation check could not look or found a violation (above); nothing starts"; publish; exit 2; }
 fi
-free_b="$(guest 10 df --output=avail -B1 / | tail -1 | tr -d ' ')" || free_b=""
-isnum "${free_b}" && emit "${MP}runner_vm_disk_free_bytes ${free_b}"
-# REAL MEMORY BESIDE THE BOOKING. Admission books every runner at its pool's declared
+# THE VM'S STATE, ONE EXEC (2026-12-05): free disk, the docker socket's group (socket instance:
+# every start's --group-add) and the memory line below were three serial execs on the decision
+# path, 1.1-2.4 s each by host load. Each answer is a TAGGED line (vmf), so one the guest could not
+# print leaves the others where they were; a missing `gid` stops the run exactly as its own failed
+# exec did.
+# REAL MEMORY BESIDE THE BOOKING (the `mem` line). Admission books every runner at its pool's declared
 # peak (at times most of the VM's memory committed) while `free -m` in the VM read a fraction of it
 # used and most of it available, and nothing published the second number -- so how far a declared peak sits from
 # reality, and the SIBLING containers a job starts on this daemon (buildx_buildkit_*,
-# testcontainers, promtool) that no runner cgroup counts, were only visible by hand. One exec:
+# testcontainers, promtool) that no runner cgroup counts, were only visible by hand:
 # MemAvailable, then the working set summed over every container WITHOUT the repo label.
 # shellcheck disable=SC2016  # expands in the guest's bash, not here
-vmmem="$(guest 15 bash -c 'set -o pipefail; a=$(awk "/^MemAvailable:/ {print \$2 * 1024}" /proc/meminfo) || exit 1; s=0; n=0; while read -r id repo; do [ -n "${repo}" ] && continue; d="/sys/fs/cgroup/system.slice/docker-${id}.scope"; cur=$(cat "${d}/memory.current" 2>/dev/null) || continue; ia=0; while read -r k v; do [ "${k}" = inactive_file ] && ia=${v}; done <"${d}/memory.stat"; s=$((s + cur - ia)); n=$((n + 1)); done < <(docker ps --no-trunc --format "{{.ID}} {{.Label \"'"${L_REPO}"'\"}}") && echo "${a} ${s} ${n}"')" || vmmem=""
+vmfacts="$(guest 20 bash -c 'f=$(df --output=avail -B1 / | tail -1 | tr -d " ") && echo "free ${f}"; if [ "$1" = socket ]; then g=$(stat -c %g /var/run/docker.sock) && echo "gid ${g}"; fi; ( set -o pipefail; a=$(awk "/^MemAvailable:/ {print \$2 * 1024}" /proc/meminfo) || exit 1; s=0; n=0; while read -r id repo; do [ -n "${repo}" ] && continue; d="/sys/fs/cgroup/system.slice/docker-${id}.scope"; cur=$(cat "${d}/memory.current" 2>/dev/null) || continue; ia=0; while read -r k v; do [ "${k}" = inactive_file ] && ia=${v}; done <"${d}/memory.stat"; s=$((s + cur - ia)); n=$((n + 1)); done < <(docker ps --no-trunc --format "{{.ID}} {{.Label \"'"${L_REPO}"'\"}}") && echo "mem ${a} ${s} ${n}" ); true' _ "${ISOLATION}")" || vmfacts=""
+vmf() { awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }' <<<"${vmfacts}"; } # tag -> the rest of its line
+if [ "${ISOLATION}" = socket ]; then
+  sock_gid="$(vmf gid)"
+  isnum "${sock_gid}" || { fail_note "VM ${VMID}: cannot read the docker socket's group"; publish; exit 2; }
+fi
+free_b="$(vmf free)"
+isnum "${free_b}" && emit "${MP}runner_vm_disk_free_bytes ${free_b}"
+vmmem="$(vmf mem)"
 read -r vm_avail sib_ws sib_n <<<"${vmmem}"
 vm_read=0
 if isnum "${vm_avail}" && isnum "${sib_ws}" && isnum "${sib_n}"; then

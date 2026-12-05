@@ -467,3 +467,62 @@ def test_a_date_fetch_killed_mid_transfer_does_not_poison_the_next_try_must_fire
     dates = pin_drift.tag_dates(str(remote), ["v1.0.0", "v1.1.0"])
     assert set(dates) == {"v1.0.0", "v1.1.0"} and all(v > 0 for v in dates.values())
     assert len(fetches) == 2 and fetches[0] != fetches[1], "the retry reused the killed try's repo"
+
+
+# ---- --package: a workspace releasing each package on its own `<pkg>-vX.Y.Z` tag (v1.108.0) ----
+
+def test_pins_in_reads_only_this_packages_tags() -> None:
+    text = ('a uvx --from "git+https://github.com/example-org/groundwork@host-kit-v0.2.0#subdirectory=x"\n'
+            "b groundwork.git?tag=host-kit-v0.1.5#abc\n"
+            "c groundwork/releases/download/host-kit-v0.3.0/host_kit-0.3.0-py3-none-any.whl\n"
+            "d groundwork@platform-kit-v0.37.0\n"          # another package's line: not this one's pin
+            "e groundwork@v1.0.0\n"                        # the plain shape: not a package pin
+            "f groundwork@host-kit-v0.2.0-rc1\n"           # pre-release
+            "g host-kit==0.2.0\n")                         # an index pin: not read in this mode
+    assert pin_drift.pins_in(text, "groundwork", "host-kit") == [(1, "host-kit-v0.2.0"), (2, "host-kit-v0.1.5"),
+                                                                  (3, "host-kit-v0.3.0")]
+    assert pin_drift.pins_in(text, "groundwork") == [(5, "v1.0.0")]   # the plain mode never reads a package tag
+
+
+def _workspace(new_repo, *tags: str) -> Path:
+    r = new_repo("groundwork")
+    write(r / "README.md", "x\n")
+    git(r, "add", "-A")
+    _dated(r, OLD, "commit", "-q", "-m", "init")
+    for t in tags:
+        git(r, "tag", t)
+    return r
+
+
+WS_TAGS = ("host-kit-v0.1.0", "host-kit-v0.2.0", "platform-kit-v9.0.0", "v5.0.0")
+
+
+def test_a_lagging_package_pin_is_exit_1_must_fire(new_repo, tmp_path: Path) -> None:
+    remote = _workspace(new_repo, *WS_TAGS)
+    f = _consumer(tmp_path, "run: uvx --from git+https://x/groundwork@host-kit-v0.1.0#sub\n", "ci.yml")
+    r = run_tool("pin_drift", tmp_path, "--file", str(f), "--remote", str(remote), "--package", "host-kit")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert ":1: host-kit-v0.1.0" in r.stdout and "behind groundwork host-kit host-kit-v0.2.0" in r.stdout
+
+
+def test_a_current_package_pin_is_exit_0_whatever_other_packages_released_must_not_fire(
+        new_repo, tmp_path: Path) -> None:
+    remote = _workspace(new_repo, *WS_TAGS)
+    f = _consumer(tmp_path, "run: uvx --from git+https://x/groundwork@host-kit-v0.2.0#sub\n", "ci.yml")
+    r = run_tool("pin_drift", tmp_path, "--file", str(f), "--remote", str(remote), "--package", "host-kit")
+    assert r.returncode == 0, r.stdout + r.stderr  # platform-kit-v9.0.0 and v5.0.0 are other release lines, never this pin's lag
+
+
+def test_a_package_with_no_release_tag_is_exit_2(new_repo, tmp_path: Path) -> None:
+    remote = _workspace(new_repo, "platform-kit-v9.0.0", "v5.0.0")
+    f = _consumer(tmp_path, "groundwork@host-kit-v0.2.0\n", "ci.yml")
+    r = run_tool("pin_drift", tmp_path, "--file", str(f), "--remote", str(remote), "--package", "host-kit")
+    assert r.returncode == 2 and "no host-kit-vX.Y.Z tag" in r.stderr
+
+
+def test_a_package_name_that_is_not_one_is_exit_2(new_repo, tmp_path: Path) -> None:
+    remote = _workspace(new_repo, *WS_TAGS)
+    f = _consumer(tmp_path, "groundwork@host-kit-v0.2.0\n", "ci.yml")
+    for bad in ("Host_Kit", "host-kit-v", "-x", "a b"):
+        r = run_tool("pin_drift", tmp_path, "--file", str(f), "--remote", str(remote), f"--package={bad}")
+        assert r.returncode == 2 and "not a package name" in r.stderr, bad

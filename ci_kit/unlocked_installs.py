@@ -38,7 +38,9 @@ THE KIT ADDS ONLY WHAT SCORECARD WAS SEEN TO MISS (scorecard 5.7.0, planted fixt
                 log WARN only, so the lock goes stale while every check stays green.
   unparsed      Scorecard's located "Error" (a string it tried to read as nested shell and could
                 not) whose text names an installer: not judged, so not clean. One naming no
-                installer (SQL for psql, python -c) is counted on stderr, not a finding.
+                installer (SQL for psql, python -c) is counted on stderr, not a finding. In
+                a shell file `bash -n` also rejects, the finding names bash's line and error
+                (NOT VALID SHELL): the script is broken, not the tool.
 A kit command word INSIDE a quoted string is data (`echo "uv sync failed"`) unless it sits at a
 command position of that string (`ssh h "cd x && uv sync"`, `bash -c 'uv sync'`, `"$(uv sync)"`):
 see `runs_here`. A Dockerfile exec-form `RUN [...]` is read as its command.
@@ -187,6 +189,11 @@ _DATA_CMDS = re.compile(
     r"^(?:echo|printf|print|say|Write-\w+|throw|die|log\w*|warn\w*|err\w*|fail\w*|info|notice|"
     r"grep|egrep|rg|Select-String|::\w+)$", re.IGNORECASE)
 _SEP_END = re.compile(r"(?:&&|\|\||[;|(]|\$\()\s*$")
+#: where the statement holding a quoted string starts: a list operator, or a block / group bracket
+#: (`if (...) { throw "..."`, `( echo "..." )`, a `case` arm `x) echo "..."`)
+_STMT_SPLIT = re.compile(r"&&|\|\||[;|{}()]")
+#: a compound-command keyword that heads a statement before its command word (`then echo "..."`)
+_STMT_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!"})
 _YAML_KEY = re.compile(r"^\s*(?:-\s+)?([A-Za-z_][\w.-]*):(?:\s|$)")
 _CMD_END = re.compile(r"&&|\|\||[;|)]")
 _VALUE_OPTS = frozenset({
@@ -376,7 +383,12 @@ def runs_here(cmd: str, inside: list[bool], i: int) -> bool:
     before = cmd[:q].rstrip()
     if before.endswith(("=", "-m", "--message")):
         return False
-    segment = re.split(r"&&|\|\||[;|]", before)[-1].split()
+    # the command word of the statement the string belongs to: after its last list operator or
+    # block bracket, past any compound keyword (1.106.0: `if ($rc) { throw "uv sync failed" }` read
+    # `if` as the command and counted the message; so did `...; then echo "uv sync failed"`)
+    segment = _STMT_SPLIT.split(before)[-1].split()
+    while segment and segment[0] in _STMT_KEYWORDS:
+        segment = segment[1:]
     return not (segment and _DATA_CMDS.match(segment[0].lstrip("@&")))
 
 
@@ -582,7 +594,7 @@ def scan_tree(root: pathlib.Path, exempt: Sequence[str]) -> tuple[list[Site], in
             kit += [Site(rel, 1, "lock-header", p, "kit") for p in lock_header_problems(read(rel))]
         elif file_kind(rel, _head(root / rel)) is not None:
             kit += kit_sites(read(rel), rel)
-    sc_sites = [_true_line(root, s) for s in sc_sites]
+    sc_sites = [_shell_verdict(root, _true_line(root, s)) for s in sc_sites]
     sites = sc_sites + _dedupe(kit, sc_sites)
     keep = [s for s in sites if not _exempt_by(s.path, exempt)]
     stale = []
@@ -602,6 +614,34 @@ def _head(p: pathlib.Path) -> str:
             return fh.read(200).decode("utf-8", errors="replace")
     except OSError:
         return ""
+
+
+_BASH_LINE = re.compile(r"line (\d+): (.*)")
+
+
+def _shell_verdict(root: pathlib.Path, s: Site) -> Site:
+    """An `unparsed` site in a .sh / .bash file (or a sh / bash shebang) gets `bash -n`'s own verdict.
+    Scorecard says only "Possibly incomplete results", which reads like a tool fault; when the WHOLE
+    file is not valid shell it is a real defect (a consumer deploy script 2026-12-05: one
+    apostrophe in a comment inside a single-quoted `ssh '...'` script closed the quote, and the deploy
+    would have died mid-run). bash's line is where the parse broke, usually after the stray quote.
+    A file bash parses keeps Scorecard's text: the failure was in a nested string it re-parsed."""
+    if s.kind != UNPARSED or not (s.path.endswith((".sh", ".bash")) or (
+            "." not in s.path.rsplit("/", 1)[-1] and re.search(r"\b(?:ba)?sh\b", _head(root / s.path)))):
+        return s
+    bash = shutil.which("bash")
+    if bash is None:
+        return s
+    try:
+        r = subprocess.run([bash, "-n", s.path], cwd=root, capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return s
+    if r.returncode == 0:
+        return s
+    m = _BASH_LINE.search(r.stderr)
+    line, why = (int(m.group(1)), m.group(2).strip()) if m else (s.line, r.stderr.strip()[:120])
+    return Site(s.path, line, s.kind, f"NOT VALID SHELL (bash -n): {why} -- an unbalanced quote above this "
+                f"line is the usual cause; Scorecard judged no install in the file"[:160], s.source)
 
 
 def _true_line(root: pathlib.Path, s: Site) -> Site:
@@ -634,6 +674,9 @@ def _dedupe(kit: list[Site], sc: list[Site]) -> list[Site]:
 
 # --------------------------------------------------------------------------- selftest
 _KIT_BAD = {
+    # a block bracket or compound keyword before a string that IS run still counts (1.106.0)
+    "block.sh": ('if [ -n "$x" ]; then bash -c "uv sync"; fi\n{ sh -c "uv sync"; }\n', 2),
+    "block.ps1": ('if ($x) { uv sync }\nif ($y) { & bash -c "uv sync" }\n', 2),
     "a.ps1": ("& $py -m pip install -q -r $req\n"
               "pip install fastapi\n"
               "npm install -g @x/y@1.2.3\n"
@@ -684,6 +727,9 @@ _KIT_GOOD = {
                'msg="uv sync failed"\ngit commit -m "uv sync"\ngrep -q "uv pip install" log.txt\n'),
     "Makefile": '\t@echo "  install    uv sync (deps + dev)"\n',
     "m.ps1": "Write-Warning ('not installed: uv tool install \"somepkg[extra]\"')\nthrow \"run: uv sync\"\n",
+    "throw.ps1": 'if ($LASTEXITCODE -ne 0) { throw "uv sync into $prefix failed (rc $LASTEXITCODE)" }\n',
+    "then.sh": ('if [ -n "$x" ]; then echo "uv sync failed"; fi\nfor r in a b; do echo "uv pip install $r"; done\n'
+                'case "$1" in sync) printf "%s\\n" "uv sync is the fix" ;; esac\n{ echo "npm install x"; }\n'),
     "env.sh": "export UV_FROZEN=1\nuv sync\n",
     "wrapok.sh": ("timeout 45 python3 -m pip install --require-hashes --no-deps -r requirements.lock\n"
                   "sudo apt-get install -y curl\n"

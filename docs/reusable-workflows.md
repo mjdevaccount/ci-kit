@@ -505,6 +505,7 @@ jobs:
 | input | type | default | what |
 |---|---|---|---|
 | `lockfiles` | string | `uv.lock` | the lockfiles to relock, repo-relative, space- or newline-separated; each a tracked file of a kind ci_kit/pr_regen.LOCKFILES knows (uv.lock, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, packages.lock.json), relocked in its own directory. |
+| `regen` | string | `''` | generated files to re-render too (v1.109.0): pr-heal's JSON map narrowed to `[{"paths": [plain tracked files], "run": "..."}]`; the command's first word picks the toolchain (uv/uvx -> setup-uv). With a map, `lockfiles` may be `''` |
 | `branch-prefix` | string | `renovate/` | the dependency bot's branch prefix; only a same-repo PR whose head ref starts with it is relocked, matched case-INSENSITIVELY (GitHub's startsWith; ci_kit/pr_relock.refusal agrees). '' or any whitespace = red |
 | `python-version` | string | `''` | setup-uv python-version ('' = uv's choice) |
 | `dotnet-version` | string | `''` | setup-dotnet version for a NuGet relock ('' = 10.0.x, only when a packages.lock.json is listed) |

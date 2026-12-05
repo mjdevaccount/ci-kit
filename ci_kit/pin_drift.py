@@ -15,6 +15,13 @@ WHAT IT READS. Every `--file` given is scanned for exact-version pins of the kit
     <name>==1.1.0  <name>[extra,...]==1.1.0      a PEP 508 exact pin of a kit on an index (PyPI),
                                                  read as tag v1.1.0; the name PEP 503-normalized
 
+A WORKSPACE RELEASING PACKAGES BY THEIR OWN TAGS (`--package PKG`, v1.108.0). A repo that tags
+each package `<pkg>-vX.Y.Z` (one repo, several packages, each on its own release line) is read per
+package: the pins are `<name>@<pkg>-vX.Y.Z` / `?tag=<pkg>-vX.Y.Z` / a release asset under that tag,
+and the newest release is the highest `<pkg>-vX.Y.Z` tag, so another package's release is never
+this one's lag. An index pin (`<pkg>==X.Y.Z`) is not read in this mode: such a package is installed
+from the repo, not an index.
+
 Moving refs (`@v1`) and SHA pins are deliberately NOT pins here: `v1` cannot lag by construction,
 and a SHA says nothing comparable. Neither is a range (`>=1.1.0`) or a pre-release (`==1.1.0rc1`).
 The newest release is the highest `vX.Y.Z` tag on `--remote` (`git ls-remote --tags`), so a
@@ -65,7 +72,8 @@ import sys
 import tempfile
 import time
 
-TAG = re.compile(r"refs/tags/(v\d+\.\d+\.\d+)$")
+#: a `--package` name: hyphen-joined lowercase words, never ending `-v` (the tag's own separator)
+PACKAGE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?<!-v)")
 REMOTE_TRIES = 3        # one stalled connection must not decide the verdict
 REMOTE_TRY_S = 40       # per try: three fit inside the 120s the single try had
 REMOTE_PAUSE_S = 2      # between tries: three failures in one second are one look, not three
@@ -78,12 +86,23 @@ def name_of(remote: str) -> str:
     return tail[:-4] if tail.endswith(".git") else tail
 
 
-def pin_re(name: str) -> re.Pattern[str]:
+def prefix_of(package: str) -> str:
+    """The text before X.Y.Z in a release tag: `v`, or `<package>-v` for a per-package release line."""
+    return f"{package}-v" if package else "v"
+
+
+def tag_re(prefix: str = "v") -> re.Pattern[str]:
+    """An `ls-remote --tags` line naming a release tag of this shape, the tag captured."""
+    return re.compile(r"refs/tags/(" + re.escape(prefix) + r"\d+\.\d+\.\d+)$")
+
+
+def pin_re(name: str, prefix: str = "v") -> re.Pattern[str]:
     """`name` as a whole word (not `my-name`), optionally `.git`, then EITHER a GitHub release
     asset (`name/releases/download/v1.1.0/<wheel>`: a kit no index publishes) OR an optional path
     inside the repo (a reusable workflow: `name/.github/workflows/x.yml@v1.1.0`) and `@` or
-    `?tag=` -- then an EXACT vX.Y.Z, not a pre-release (`-rc1`), not a longer dotted string."""
-    tag = r"(v\d+\.\d+\.\d+)"
+    `?tag=` -- then an EXACT vX.Y.Z (or `<prefix>X.Y.Z`), not a pre-release (`-rc1`), not a longer
+    dotted string."""
+    tag = r"(" + re.escape(prefix) + r"\d+\.\d+\.\d+)"
     return re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?:\.git)?(?:"
                       + r"/releases/download/" + tag + r"/"
                       + r"|(?:/[^@\s?#\"']*)?(?:@|\?tag=)" + tag + r"(?![\w.-]))")
@@ -100,17 +119,18 @@ def index_pin_re(name: str) -> re.Pattern[str]:
 
 
 def _ver(tag: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in tag[1:].split("."))
+    return tuple(int(x) for x in tag.rsplit("v", 1)[1].split("."))
 
 
-def pins_in(text: str, name: str) -> list[tuple[int, str]]:
+def pins_in(text: str, name: str, package: str = "") -> list[tuple[int, str]]:
     """(line number, pinned tag) for every exact-version pin of `name` in `text`, in line order.
-    An index pin's `1.1.0` is reported as the tag it was released from, `v1.1.0`."""
-    rx, ix = pin_re(name), index_pin_re(name)
+    An index pin's `1.1.0` is reported as the tag it was released from, `v1.1.0`; with `package`,
+    only `<package>-vX.Y.Z` pins are read and no index pin is."""
+    rx, ix = pin_re(name, prefix_of(package)), None if package else index_pin_re(name)
     out: list[tuple[int, int, str]] = []
     for i, ln in enumerate(text.splitlines(), 1):
         out += [(i, m.start(), m.group(1) or m.group(2)) for m in rx.finditer(ln)]
-        out += [(i, m.start(), "v" + m.group(1)) for m in ix.finditer(ln)]
+        out += [(i, m.start(), "v" + m.group(1)) for m in ix.finditer(ln)] if ix else []
     return [(i, tag) for i, _, tag in sorted(out)]
 
 
@@ -141,8 +161,8 @@ def read_remote(argv, what: str, run=None) -> tuple[subprocess.CompletedProcess 
     return None, why
 
 
-def release_tags(remote: str) -> list[str]:
-    """Every vX.Y.Z tag on `remote`, or exit 2."""
+def release_tags(remote: str, prefix: str = "v") -> list[str]:
+    """Every `<prefix>X.Y.Z` tag on `remote` (`vX.Y.Z` by default), or exit 2."""
     try:
         r, why = read_remote(["git", "ls-remote", "--tags", "--refs", remote], f"git ls-remote {remote}")
     except OSError as exc:
@@ -152,10 +172,11 @@ def release_tags(remote: str) -> list[str]:
         print(f"ci-pin-drift: git ls-remote {remote} failed {REMOTE_TRIES} time(s) "
               f"({why}) -- exit 2, could not look", file=sys.stderr)
         raise SystemExit(2)
+    rx = tag_re(prefix)
     tags = [m.group(1) for ln in r.stdout.decode("utf-8", errors="replace").splitlines()
-            if (m := TAG.search(ln.strip()))]
+            if (m := rx.search(ln.strip()))]
     if not tags:
-        print(f"ci-pin-drift: no vX.Y.Z tag on {remote} -- exit 2, nothing to compare against",
+        print(f"ci-pin-drift: no {prefix}X.Y.Z tag on {remote} -- exit 2, nothing to compare against",
               file=sys.stderr)
         raise SystemExit(2)
     return tags
@@ -214,12 +235,27 @@ def pending_age_h(pin: str, tags: list[str], dates: dict[str, int], grace_h: flo
     return max(h for h in ages if h is not None)
 
 
+def _name(a: argparse.Namespace) -> str | None:
+    """The kit's name in a pin, or None (printed why) when it cannot be named or `--package` is no name."""
+    name = a.name or name_of(a.remote)
+    if not name:
+        print(f"ci-pin-drift: cannot derive a kit name from {a.remote!r}; pass --name", file=sys.stderr)
+        return None
+    if a.package and not PACKAGE.fullmatch(a.package):
+        print(f"ci-pin-drift: --package {a.package!r} is not a package name ([a-z0-9-])", file=sys.stderr)
+        return None
+    return name
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ci-pin-drift", description=__doc__.splitlines()[0])
     ap.add_argument("--file", action="append", required=True,
                     help="file to scan for <name>@vX.Y.Z pins (repeatable)")
     ap.add_argument("--remote", required=True, help="the kit's git remote (its tags are the releases)")
     ap.add_argument("--name", default="", help="the kit's name in a pin (default: from --remote)")
+    ap.add_argument("--package", default="",
+                    help="read <name>@<package>-vX.Y.Z pins against the <package>-vX.Y.Z tags "
+                         "(a workspace that releases each package on its own tag)")
     ap.add_argument("--grace-hours", type=float, default=48.0,
                     help="a lag whose every missing release is younger than this is PENDING, "
                          "not a finding (default 48; 0 = strict)")
@@ -227,10 +263,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.grace_hours < 0:
         print("ci-pin-drift: --grace-hours must be >= 0", file=sys.stderr)
         return 2
-    name = a.name or name_of(a.remote)
-    if not name:
-        print(f"ci-pin-drift: cannot derive a kit name from {a.remote!r}; pass --name", file=sys.stderr)
+    name = _name(a)
+    if name is None:
         return 2
+    prefix = prefix_of(a.package)
 
     found: list[tuple[str, int, str]] = []
     for f in a.file:
@@ -243,13 +279,14 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, UnicodeDecodeError) as exc:
             print(f"ci-pin-drift: could not read {f}: {exc} -- exit 2, could not look", file=sys.stderr)
             return 2
-        found += [(f, ln, tag) for ln, tag in pins_in(text, name)]
+        found += [(f, ln, tag) for ln, tag in pins_in(text, name, a.package)]
     if not found:
-        print(f"ci-pin-drift: no {name}@vX.Y.Z pin in {a.file} -- exit 2: a drift check that "
+        print(f"ci-pin-drift: no {name}@{prefix}X.Y.Z pin in {a.file} -- exit 2: a drift check that "
               f"found no pin has verified nothing (did the pin move to a file not listed?)", file=sys.stderr)
         return 2
 
-    tags = release_tags(a.remote)
+    tags = release_tags(a.remote, prefix)
+    name = f"{name} {a.package}" if a.package else name   # the release line, in every message below
     newest = max(tags, key=_ver)
     # A pin that names no release (a typo, a bump past the newest tag, a deleted tag) is a
     # finding too: nothing installs from a workflow comment or a doc, so nothing else would fail.
