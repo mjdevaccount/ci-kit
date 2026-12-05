@@ -14,6 +14,7 @@
 #     relock:
 #       uses: mjdevaccount/ci-kit/.github/workflows/relock.yml@v1
 #       # with: { lockfiles: uv.lock, branch-prefix: renovate/ }      # the defaults
+#       # with: { lockfiles: "", regen: '[{"paths": ["vendor/x.py"], "run": "uvx tool render --write"}]' }
 #       secrets:
 #         token: ${{ secrets.YOUR_PUSH_PAT }}                         # contents RW on this repo
 #         EDGE_BOT_PRIVATE_KEY: ${{ secrets.EDGE_BOT_PRIVATE_KEY }}   # optional: the App (token-source)
@@ -57,6 +58,14 @@
 # branch carrying a commit it did not write unless `gitIgnoredAuthors` names that address (ci-kit's
 # renovate/default.json5 does). Cost: a bot rebase of a stale-lock branch is two CI runs.
 #
+# GENERATED FILES (`regen`, v1.109.0). The same push for a RENDER the bump leaves stale, not only a
+# lockfile: a vendored-file kit's `vendor --write` at the new pin. `regen` is pr-heal's map (ONE schema,
+# ci_kit/pr_regen.parse_map), narrowed: plain tracked paths only (push compares exact paths), no
+# `touches`/`shrink`. The command runs in `lock` beside the PR code, like the lock tools; push writes
+# only the paths in ITS OWN copy of the input. Telemetry: a render that fails or writes outside its
+# paths is a RED `lock` check on the PR; one that changes nothing is a notice, and the PR's own CI
+# (the caller's `--check` step) stays the judge of whether the head is current.
+#
 # NO LOOP. A second relock needed on top of our own relock commit means the lock tool is not
 # deterministic here; `push` refuses rather than pushing again. A relock that re-runs on its own
 # commit and finds the lock current is the normal, quiet end.
@@ -77,6 +86,13 @@ on:
           pnpm-lock.yaml, packages.lock.json), relocked in its own directory. The ONLY paths `push` writes
         type: string
         default: uv.lock
+      regen:
+        description: >-
+          generated files to re-render too: pr-heal's JSON map, narrowed -- [{"paths": [plain tracked files],
+          "run": "the command that rewrites them"}]; the command's first word picks the toolchain
+          (uv/uvx -> setup-uv). With a map, `lockfiles` may be ''. '' = lockfiles only
+        type: string
+        default: ""
       branch-prefix:
         description: >-
           the dependency bot's branch prefix; only a same-repo PR whose head ref starts with it is relocked,
@@ -88,7 +104,7 @@ on:
         type: string
         default: ""
       dotnet-version:
-        description: setup-dotnet version for a NuGet relock ('' = 10.0.x, only when a packages.lock.json is listed)
+        description: setup-dotnet version for a NuGet relock or a dotnet render ('' = 10.0.x, only when one runs)
         type: string
         default: ""
       git-ssh-repos:
@@ -193,10 +209,11 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PREFIX: ${{ inputs.branch-prefix }}
           LOCKFILES: ${{ inputs.lockfiles }}
+          REGEN: ${{ inputs.regen }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: >-
           python3 -m ci_kit.pr_relock prepare --event "$EVENT" --head-repo "$HEAD_REPO" --repo "$GITHUB_REPOSITORY"
-          --ref "$HEAD_REF" --branch-prefix "$PREFIX" --lockfiles "$LOCKFILES" --base "$BASE"
+          --ref "$HEAD_REF" --branch-prefix "$PREFIX" --lockfiles "$LOCKFILES" --regen "$REGEN" --base "$BASE"
           --state-file "$RUNNER_TEMP/relock.json"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.prepare.outputs.uv == 'true'
@@ -285,7 +302,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           PREFIX: ${{ inputs.branch-prefix }}
           LOCKFILES: ${{ inputs.lockfiles }}
+          REGEN: ${{ inputs.regen }}
         run: >-
           python3 -m ci_kit.pr_relock push --event "$EVENT" --head-repo "$HEAD_REPO" --repo "$GITHUB_REPOSITORY"
-          --ref "$HEAD_REF" --branch-prefix "$PREFIX" --lockfiles "$LOCKFILES" --artifact "$RUNNER_TEMP/relock"
+          --ref "$HEAD_REF" --branch-prefix "$PREFIX" --lockfiles "$LOCKFILES" --regen "$REGEN" --artifact "$RUNNER_TEMP/relock"
           --head "$HEAD" --base "$BASE"

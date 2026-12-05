@@ -68,6 +68,8 @@ def faults(wf: dict) -> list[str]:
     env = apply.get("env") or {}
     if env.get("LOCKFILES") != "${{ inputs.lockfiles }}" or "--lockfiles \"$LOCKFILES\"" not in apply.get("run", ""):
         out.append("push: the paths it writes are not its own `lockfiles` input")
+    if env.get("REGEN") != "${{ inputs.regen }}" or "--regen \"$REGEN\"" not in apply.get("run", ""):
+        out.append("push: the generated paths it writes are not its own `regen` input")
     kit = next((s for s in push.get("steps", []) if s.get("id") == "kit"), {})
     if (kit.get("with") or {}).get("ref") != "${{ inputs.kit-ref }}":
         out.append("push: ci-kit is not fetched at its own kit-ref")
@@ -120,11 +122,13 @@ def test_push_trusts_no_lock_output_and_no_lock_kit_must_fire() -> None:
     wf = _wf()
     apply = next(s for s in wf["jobs"]["push"]["steps"] if s.get("id") == "apply")
     apply["env"]["LOCKFILES"] = "${{ needs.lock.outputs.paths }}"
+    apply["env"]["REGEN"] = "${{ needs.lock.outputs.regen }}"
     kit = next(s for s in wf["jobs"]["push"]["steps"] if s.get("id") == "kit")
     kit["with"]["ref"] = "${{ needs.lock.outputs.kit-sha }}"
     got = faults(wf)
     assert any("reads a lock output" in f for f in got)
     assert "push: the paths it writes are not its own `lockfiles` input" in got
+    assert "push: the generated paths it writes are not its own `regen` input" in got
     assert "push: ci-kit is not fetched at its own kit-ref" in got
 
 

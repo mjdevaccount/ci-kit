@@ -71,9 +71,9 @@ def test_a_clean_relock_artifact_passes_must_not_fire(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("files,why", [
-    ({"../uv.lock": "write"}, "not a lockfile this relock may write"),
-    ({"sub/uv.lock": "write"}, "not a lockfile this relock may write"),
-    ({"uv.lock": "write", "src/app.py": "write"}, "not a lockfile this relock may write"),
+    ({"../uv.lock": "write"}, "not a file this relock may write"),
+    ({"sub/uv.lock": "write"}, "not a file this relock may write"),
+    ({"uv.lock": "write", "src/app.py": "write"}, "not a file this relock may write"),
     ({"uv.lock": "delete"}, "only rewrites"),
     ({}, "names no file"),
 ])
