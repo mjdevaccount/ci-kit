@@ -105,7 +105,7 @@ def test_utf16_text_is_not_skipped_as_binary(new_repo) -> None:
 
 
 def test_a_raw_nul_in_utf8_text_is_a_finding_whatever_the_suffix(new_repo) -> None:
-    """trade-ui / TradingEdge.Scraper, 2026-11-14: a NUL typed raw as a key separator in a .ts /
+    """ui-repo / scraper-repo, 2026-11-14: a NUL typed raw as a key separator in a .ts /
     .cs string. It decodes, so it is text with a hidden U+0000 -- under a suffix the kit lists
     (.ts) or not (.zig). Only a suffix the CALLER declares binary lets controls pass (an empty zip
     decodes too); the next test proves every other class still fires there."""
@@ -210,7 +210,7 @@ def test_cli_selftest_exit_codes(new_repo) -> None:
 
 @pytest.mark.parametrize("cp", hu.RENOVATE)
 def test_renovate_flags_every_pinned_renovate_code_point(new_repo, cp: int) -> None:
-    """--renovate (v1.49.0, moved from trade-data): what Renovate's dashboard warns about fails
+    """--renovate (v1.49.0, moved from api-repo): what Renovate's dashboard warns about fails
     here first. Without the flag NBSP and the Unicode spaces stay text (other callers' prose)."""
     r = _add(new_repo(), {"docs/a.md": "a" + chr(cp) + "b" + NL})
     assert run_tool("hidden_unicode", r, "--renovate").returncode == 1

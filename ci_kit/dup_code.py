@@ -29,7 +29,7 @@ re-freeze that adds clones is a deliberate act -- delete the file first, in the 
 sees it. (5) The report format every ci-kit gate shares (`site_lint.check`).
 
 THRESHOLDS, MEASURED 2026-10-31 on three live repos at jscpd's floor (30 tokens / 3 lines), then
-re-cut offline: trade-data 6,520 clones, trade-infra 1,339, mcp 291. By FORMAT the noise was json
+re-cut offline: api-repo 6,520 clones, infra-repo 1,339, mcp 291. By FORMAT the noise was json
 (grafana dashboards, golden fixtures, openapi) and markdown; by SIZE, 5-line test-setup repeats
 (a monkeypatch prologue, a `_Client` fake) were ~25% of python hits at 50/5 and gone at 70/7,
 where what remains is lab-script twins, copied `_dsn()`/`_log()` helpers and shared test fakes --

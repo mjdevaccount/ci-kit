@@ -27,12 +27,12 @@
 #         token: ${{ secrets.PR_UPDATE_TOKEN }}   # the same PAT pr-autoupdate holds
 #         EDGE_BOT_PRIVATE_KEY: ${{ secrets.EDGE_BOT_PRIVATE_KEY }}   # v1.37.0, optional: the App (token-source)
 #
-# WOKEN BY THE QUEUE (v1.34.0). A cron every 20 min found work on 3 of 52 passes (trade-data
+# WOKEN BY THE QUEUE (v1.34.0). A cron every 20 min found work on 3 of 52 passes (api-repo
 # 2026-11-14), each a secure-pool job. pr-autoupdate already reads every PR with its checks, so
 # with `train-workflow: merge-train.yml` it dispatches this workflow when a pass would find work
 # (ci_kit/train_kick.py), and the cron is an hourly backstop for whatever it misses.
 #
-# WHY (trade-data operator, 2026-11-11): "when we get like 8 prs queued up ... merge them into a
+# WHY (api-repo operator, 2026-11-11): "when we get like 8 prs queued up ... merge them into a
 # common branch and let CI run against that. Keep the commit history per PR at least." The design,
 # the trailers and the bisect: ci_kit/merge_train/__init__.py and policy.py; one pass:
 # ci_kit/merge_train/cli.py. GitHub's merge queue needs an organisation; the hosted ones are paid.

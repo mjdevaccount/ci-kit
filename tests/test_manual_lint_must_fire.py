@@ -62,7 +62,7 @@ def test_bad_pointer_is_1(new_repo, ptr: str, needle: str | None) -> None:
 
 @pytest.mark.parametrize("span", [
     "/admin/run/snapshot",        # an HTTP route
-    "#/work",                     # a cockpit hash route
+    "#/work",                     # a dashboard hash route
     "--scan/--write-baseline",    # a flag list
     "tier1/tier2/tier3",          # prose: first segment is not a tracked name
     "America/New_York",           # a timezone, by the same rule

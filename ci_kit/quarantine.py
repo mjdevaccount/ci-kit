@@ -1,6 +1,6 @@
 """ci-quarantine: every `@pytest.mark.quarantine` carries a reason, an issue, and an unexpired until.
 
-MOVED FROM trade-data (v1.49.0, `scripts/lint_quarantine.py`; W3-5). Its nightly integration suite
+MOVED FROM api-repo (v1.49.0, `scripts/lint_quarantine.py`; W3-5). Its nightly integration suite
 was red on 14 of 22 runs, one streak 29 nights long, and a suite that is always red carries no
 signal. Quarantine lets a known-bad test leave the GATING run while a non-gating job keeps running
 and reporting it; this gate keeps quarantine from being a quiet delete. A mark needs:

@@ -1,6 +1,6 @@
 """Which names and source modules a TEST file references -- outside prose. Library (v1.50.0).
 
-MOVED FROM trade-data (`scripts/_testrefs.py` + the reader half of `lint_guards_have_tests.py`),
+MOVED FROM api-repo (`scripts/_testrefs.py` + the reader half of `lint_guards_have_tests.py`),
 shared by `ci-guards-have-tests` and `ci-untested-modules`: one definition of "a test references
 X", so the two gates cannot disagree about it.
 

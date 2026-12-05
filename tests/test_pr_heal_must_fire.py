@@ -66,7 +66,7 @@ def test_setup_steps_need_the_networks_word_or_a_missing_log() -> None:
 
 
 def test_a_paths_filter_connect_timeout_is_machinery_must_fire() -> None:
-    # 2026-11-28 trade-data#3287 run 46174475373: `lint + doc checks` died in `Run dorny/paths-filter@v4`
+    # 2026-11-28 api-repo#3287 run 46174475373: `lint + doc checks` died in `Run dorny/paths-filter@v4`
     # with "##[error]Connect Timeout Error" (one 20s blip from a home runner). Read as judgment, the heal
     # ladder escalated it to a tier that cannot start and the PR sat red; it needed only a rerun.
     job = {"conclusion": "failure", "steps": [{"name": "Run actions/checkout@v7", "conclusion": "success"},
@@ -307,7 +307,7 @@ def test_comment_pages_are_all_read() -> None:
 
 
 def test_github_diff_under_heavy_load_is_machinery_must_fire() -> None:
-    # 2026-11-28 trade-infra#988 and #989 (minutes apart): `detect` died in `Run dorny/paths-filter@v4` with
+    # 2026-11-28 infra-repo#988 and #989 (minutes apart): `detect` died in `Run dorny/paths-filter@v4` with
     # GitHub's own 5xx for the PR diff. Read as judgment, neither PR was rerun by the heal ladder.
     job = {"conclusion": "failure", "steps": [{"name": "Run actions/checkout@v7", "conclusion": "success"},
                                               {"name": "Run dorny/paths-filter@v4", "conclusion": "failure"}]}

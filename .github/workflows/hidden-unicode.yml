@@ -6,7 +6,7 @@
 #       with:
 #         args: --binary-suffix .age   # optional: a binary format the kit's list does not hold
 #
-# Reports as "<caller job> / lint". Born 2026-11-14: Renovate flagged trade-data for hidden
+# Reports as "<caller job> / lint". Born 2026-11-14: Renovate flagged api-repo for hidden
 # Unicode; every hit was benign, and benign is the problem -- a zero-width space and a Trojan
 # Source bidi override look the same in a diff. Every tracked file is read; one it cannot read
 # (not UTF-8, or a NUL under a suffix it does not know) is exit 2, named with its fix.

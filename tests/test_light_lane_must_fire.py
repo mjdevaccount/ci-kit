@@ -1,7 +1,7 @@
 """The five lint workflows take the caller's LIGHT lane before its CI_RUNNER (v1.18.0).
 
-A self-hosted pool admits a runner at its pool's measured peak memory; a doc lint on trade-data's
-CI_RUNNER pool was booked at 2560 MB and held the room a unit job needed (home-host, 2026-11-08:
+A self-hosted pool admits a runner at its pool's measured peak memory; a doc lint on api-repo's
+CI_RUNNER pool was booked at 2560 MB and held the room a unit job needed (observer-repo, 2026-11-08:
 ~75% of queued jobs were these lints). Each lint workflow must read vars.CI_RUNNER_LIGHT first,
 then CI_RUNNER, then ubuntu-latest -- and an explicit `runner` input still wins. Must-fire: the
 check is run against a mutated copy that drops the light lane and must fail.

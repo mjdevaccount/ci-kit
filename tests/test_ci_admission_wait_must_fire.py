@@ -1,7 +1,7 @@
 """CI ADMISSION (v1.75.0): a CI job the PR queue holds back WAITS PENDING, never reads red -- must
 fire, both directions.
 
-The defect (trade-data, 2026-11-30 04:00Z, operator: "every trade data pr is fucked"): the
+The defect (api-repo, 2026-11-30 04:00Z, every PR in the queue looked red): the
 scheduler preempted a non-head PR's `unit tests` by CANCELLING its run, and `gh pr checks` prints a
 cancelled job as `fail` -- `unit tests`, `lint + doc checks`, `image-pr-build` red on every PR
 behind the head until the refill. Now a `queue admit` job decides first and the scarce job parks

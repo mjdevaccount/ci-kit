@@ -1,4 +1,4 @@
-"""The moved-from-trade-data python gates (v1.49.0), driven as a caller runs them: a throwaway REAL
+"""The moved-from-api-repo python gates (v1.49.0), driven as a caller runs them: a throwaway REAL
 git repo, the tool run from inside it, the exit code the verdict. One helper, so four must-fire
 suites are a table each and not four copies of the same harness."""
 from __future__ import annotations

@@ -207,7 +207,7 @@ def selftest(caller: str = "sqllit") -> int:
          + "x = 1" + NL, 0),
         # ENGLISH HAS A WORD "FROM".
         ("prose containing the word from",
-         "def f():" + NL + "    " + Q3 + "room_up came from gex_levels_history" + APOS
+         "def f():" + NL + "    " + Q3 + "room_up came from grid_levels_history" + APOS
          + "s call wall." + Q3 + NL, 0),
         ("a real read in a function that also has a docstring",
          "def f():" + NL + "    " + Q3 + "Reads the tape." + Q3 + NL

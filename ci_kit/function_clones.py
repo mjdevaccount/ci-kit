@@ -1,6 +1,6 @@
 """ci-function-clones: a file may not ADD a function that is a structural twin of one in another file.
 
-MOVED FROM trade-data (v1.49.0, `scripts/lint_function_clones.py`; DEDUP-CONSOLIDATION D8,
+MOVED FROM api-repo (v1.49.0, `scripts/lint_function_clones.py`; DEDUP-CONSOLIDATION D8,
 2026-10-07). The duplication tax there was never the text clones (1.85% of lines); it was
 RE-IMPLEMENTED LOGIC that then drifted: a Black-Scholes engine with a private mirror, so one fix
 had to be written twice; two prereg-stamp twins that had already diverged; three streamers whose

@@ -1,6 +1,6 @@
 """ci-http-clients: a hand-built HTTP client outside the repo's outbound-HTTP seam may not GROW.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_http_clients.py`). A seam module builds the one
+MOVED FROM api-repo (v1.50.0, `scripts/lint_http_clients.py`). A seam module builds the one
 client whose transport is counted and whose logger redacts query strings; an inventory there
 found 49 hand-built httpx constructions in 37 files, `requests` in 9 and `urllib.request` in 2,
 each with its own timeout literal and auth f-string, none counted. This stops the next one while

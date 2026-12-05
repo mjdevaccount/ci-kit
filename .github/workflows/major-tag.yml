@@ -17,7 +17,7 @@
 # REUSABLE (2026-10-24): `workflow_call` lets another repo run this same job against ITS OWN
 # tags -- checkout and the token are the caller's, so the caller declares the three triggers
 # and `permissions: contents: write`, and calls `...ci-kit/.github/workflows/major-tag.yml@v1`.
-# edge-ci's v1 sat two releases behind for want of exactly this; one rule, not a copy per repo.
+# runner-repo's v1 sat two releases behind for want of exactly this; one rule, not a copy per repo.
 name: major-tag
 
 on:

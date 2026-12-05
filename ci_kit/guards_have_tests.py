@@ -1,6 +1,6 @@
 """ci-guards-have-tests: every guard script must be named by a test, OUTSIDE PROSE. Shrink-only.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_guards_have_tests.py`). A passing check and a check
+MOVED FROM api-repo (v1.50.0, `scripts/lint_guards_have_tests.py`). A passing check and a check
 that cannot fail are byte-identical from the outside; what separates them is someone having
 watched the guard go red, and in a repo with pytest that proof belongs in a test. This gate does
 not prove a guard works -- it stops a NEW guard landing with no test at all.

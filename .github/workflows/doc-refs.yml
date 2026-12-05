@@ -38,7 +38,7 @@ jobs:
     # registered queues forever, so the variable is the switch, never a default here.
     # ONE fromJSON over the first non-empty lane ('' is falsy): the input, the caller's
     # LIGHT LANE (v1.18.0) -- a pool booked at a lint's peak
-    # (~768 MB), not at the repo's heaviest job's (trade-data 2560) -- home-host ci/runners.yml.
+    # (~768 MB), not at the repo's heaviest job's (api-repo 2560) -- observer-repo ci/runners.yml.
     runs-on: ${{ fromJSON(inputs.runner || vars.CI_RUNNER_LIGHT || vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:

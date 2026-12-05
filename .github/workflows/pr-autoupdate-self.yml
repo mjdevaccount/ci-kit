@@ -1,6 +1,6 @@
 # pr-autoupdate-self -- merge main into the NEXT armed PR in line (a serial queue, below), on every push
-# to main and whenever the ci workflow finishes. The estate's caller shape (trade-data, home-host,
-# edge-host) over ci-kit's reusable pr-autoupdate.yml; ci-kit declares the secrets by its own names,
+# to main and whenever the ci workflow finishes. The estate's caller shape (api-repo, observer-repo,
+# host-repo) over ci-kit's reusable pr-autoupdate.yml; ci-kit declares the secrets by its own names,
 # so they are MAPPED below -- `secrets: inherit` only works when the caller's names match.
 # ci-kit's OWN caller (2026-11-14). pr-autoupdate.yml is the public REUSABLE (workflow_call only),
 # so until this file ci-kit ran no updater on itself: its armed PRs were updated by nothing, and

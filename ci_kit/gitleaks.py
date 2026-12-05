@@ -3,7 +3,7 @@
 WHY (2026-11-08). gitleaks/gitleaks-action@v3 downloads its own gitleaks tarball from
 `github.com/<o>/<r>/releases/download/...` on every run, with no retry and no other path. That
 endpoint answered 504 for every repo for over an hour while the REST asset API served the same
-bytes, and every PR whose required check ran the action went red without scanning (trade-data
+bytes, and every PR whose required check ran the action went red without scanning (api-repo
 #2880-2884, run 42464597214). The binary now comes through `release_bin`: pinned by version AND
 sha256, cached (`$CI_KIT_CACHE_DIR`, shared on the home runners), retried, with the REST fallback.
 No docker either, so it runs on a pool without a docker socket (the secure pool).
@@ -27,9 +27,9 @@ its diff filter makes git's count the wrong question). A range needs the commits
 A BASELINE ENTRY THAT CAN NEVER MATCH IS exit 2, before any scan (2026-11-09). gitleaks matches a
 .gitleaksignore fingerprint by exact string. A finding's file path is repo-relative in the git modes;
 in tree mode it is the walked path, --source joined on, so relative to the working directory unless
---source is absolute. The old edge-ci scan ran in docker with the repo mounted at /repo, so its
+--source is absolute. The old runner-repo scan ran in docker with the repo mounted at /repo, so its
 fingerprints read `/repo/tools/...`; under ci-gitleaks no finding ever carries that path, the entry
-silently stopped baselining anything, and TradingEdge.Scraper#156 went red on an item the file said
+silently stopped baselining anything, and scraper-repo#156 went red on an item the file said
 was handled. Every file gitleaks 8.30.1 LOADS is judged (cmd/root.go:300-321), not only the one named:
 `--gitleaks-ignore-path` (default `.`) as a file, or the .gitleaksignore inside it as a folder, AND
 `<source>/.gitleaksignore` always -- so a caller that passes no --ignore-path is still checked. Dead:
@@ -104,7 +104,7 @@ def range_opts(event_name: str, event: dict) -> str | None:
 def merged_side(log_opts: str) -> str | None:
     """The same range WITHOUT `--first-parent`, or None when there is nothing to widen.
 
-    A merge-queue draft (Mergify, 2026-12-01: trade-data#3437) is main plus the queued PRs merged
+    A merge-queue draft (Mergify, 2026-12-01: api-repo#3437) is main plus the queued PRs merged
     in, so its first-parent range holds only merge commits and `--no-merges` leaves NOTHING: exit 2
     on every draft. The content those merges bring in sits on their other parents. Dropping
     `--first-parent` (and keeping `--no-merges`) walks it: the non-merge commits reachable from head

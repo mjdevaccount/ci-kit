@@ -37,13 +37,13 @@
 #         token: ${{ secrets.PR_UPDATE_TOKEN }}     # whatever YOUR repo names it
 #         ntfy-url: ${{ secrets.NTFY_URL }}         # optional
 #
-# NO GATE JOB (v1.34.0). trade-data ran a `gate` job ahead of this one to debounce non-last check
+# NO GATE JOB (v1.34.0). api-repo ran a `gate` job ahead of this one to debounce non-last check
 # completions: 289 gates on 2026-11-14 (00:00-17:38Z), 142 said go. Each was a single-use
 # secure-pool runner (~1.64 runner-min whatever its length), so the 147 no-gos cost more than the
 # passes they skipped, and every go paid twice. A pass that runs on a non-last completion is a
 # no-op for that PR (pr_queue holds a PR whose required checks are running), and the job-level
 # concurrency group collapses a burst to one running + one pending pass, which reads the newest
-# state. Also list in `workflow_run` only workflows that can finish last: trade-data's
+# state. Also list in `workflow_run` only workflows that can finish last: api-repo's
 # `image (PR build)` finished last on 0 of 55 PR heads, so its completions only added runs.
 #
 # THE MERGE TRAIN (v1.34.0, `train-workflow`): name the caller's merge-train workflow and each pass
@@ -289,7 +289,7 @@ on:
         type: number
         default: 135
       base-retry-cap:
-        description: base-driven retries (since the PR's last own commit) of an armed PR held red + BEHIND on a check MAIN went red -> green on (ci_kit/pr_baseretry.py; once per head, after every green PR; at the cap a marker comment + a red pass; 0 = off; DEFAULT 1 since v1.43.0, measured on edge-host 11-14..11-23 -- 2 retries, both PRs merged, none spent; at most 30, a larger value is refused)
+        description: base-driven retries (since the PR's last own commit) of an armed PR held red + BEHIND on a check MAIN went red -> green on (ci_kit/pr_baseretry.py; once per head, after every green PR; at the cap a marker comment + a red pass; 0 = off; DEFAULT 1 since v1.43.0, measured on host-repo 11-14..11-23 -- 2 retries, both PRs merged, none spent; at most 30, a larger value is refused)
         type: number
         default: 1
       base-retry-max-per-pass:
@@ -381,16 +381,16 @@ jobs:
     name: update armed PRs
     # It holds the token (push to every armed PR), so it NEVER joins the shared socket pool
     # (CI_RUNNER: there a job is root over docker and can read a concurrent job's secrets). It may
-    # run on the caller's SECRET pool -- home-host VM 111, no docker socket in any runner, icc off
-    # (home-host docs/CI-RUNNER.md § The secure pool) -- when the caller sets CI_SECURE_RUNNER, and
+    # run on the caller's SECRET pool -- observer-repo VM 111, no docker socket in any runner, icc off
+    # (observer-repo docs/CI-RUNNER.md § The secure pool) -- when the caller sets CI_SECURE_RUNNER, and
     # then runs in the caller's `ci-secure` environment, whose default-branch-only policy is the
     # gate: the token job cannot run from any other ref. The token itself is STILL the one passed
     # in `secrets:` -- an environment secret does NOT override a declared workflow_call secret
-    # (measured 2026-11-07, claude-plugins run 42337000304: env secret set, job deployed to
+    # (measured 2026-11-07, plugins-repo run 42337000304: env secret set, job deployed to
     # ci-secure, token empty), so the environment holds no copy. Without the variable: hosted, no
     # environment, the passed secret -- exactly as before. vars resolve to the CALLER.
     # CI_SECURE_RUNNER is an ON/OFF switch, never a label list: the labels are fixed HERE, so a
-    # typo in a repo variable cannot send this token job to a socket runner (home-host review
+    # typo in a repo variable cannot send this token job to a socket runner (observer-repo review
     # 2026-11-07, finding 5). Any non-empty value turns it on.
     runs-on: ${{ inputs.secure-runner && fromJSON(inputs.secure-runner) || vars.CI_SECURE_RUNNER && fromJSON('["self-hosted","home-secure"]') || 'ubuntu-latest' }}
     environment: ${{ (inputs.secure-runner || vars.CI_SECURE_RUNNER) && 'ci-secure' || '' }}

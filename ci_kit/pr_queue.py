@@ -262,7 +262,7 @@ def blocked(prs: list[dict], required: tuple[str, ...] = (), eligible: frozenset
         the pass the PR becomes head (pr_sched._refill: "the head's now"). A REFUSED head re-run
         drops the label in that pass, so the next pass skips it again: a persistent refusal costs
         one pass, never freezes main behind a head that cannot re-run. Skipped, a CURRENT parked
-        PR waited for main to move: trade-data #3367, 2026-11-30 04:57Z -- `review gate` SUCCESS,
+        PR waited for main to move: api-repo #3367, 2026-11-30 04:57Z -- `review gate` SUCCESS,
         `lint + doc checks` / `unit tests` CANCELLED by the queue, up to date, labelled parked.
         A parked PR whose `review gate` reads FAILURE (an alls-green over a cancelled review run)
         is still skipped: a FAILURE is never presumed ours;

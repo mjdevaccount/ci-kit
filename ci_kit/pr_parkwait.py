@@ -6,7 +6,7 @@ head showed failed checks and read as broken. Since v1.70.0 the review gate park
 run stays active, and `verdict` + the caller's required `review gate` are not created -- pending,
 never green (the WHY and the GitHub measurements: the `wait` job in review-gate.yml).
 
-CI ADMISSION (v1.75.0). A CI workflow's scarce-pool job (trade-data's `unit tests` on home-heavy)
+CI ADMISSION (v1.75.0). A CI workflow's scarce-pool job (api-repo's `unit tests` on home-heavy)
 was preempted by CANCELLING its run, and `gh pr checks` prints a cancelled job as `fail`: every PR
 behind the head showed red `unit tests` / `lint + doc checks` / `image-pr-build` until the
 scheduler's refill. Now the workflow asks first: a job `queue admit` (ADMIT_JOB) runs

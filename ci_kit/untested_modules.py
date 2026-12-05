@@ -1,6 +1,6 @@
 """ci-untested-modules: the set of source modules NO test references may not GROW. Shrink-only.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_untested_modules.py`). There three methods counted
+MOVED FROM api-repo (v1.50.0, `scripts/lint_untested_modules.py`). There three methods counted
 "untested" three ways (a basename grep 117, a dotted-path scan 166, a review row 92) and none
 refused the next untested module, so a 1,119-line read stack arrived one unreferenced file at a
 time. This gate is ONE definition. A module is TESTED when a tracked file under `--tests` reaches

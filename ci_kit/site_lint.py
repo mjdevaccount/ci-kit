@@ -58,7 +58,7 @@ def waived_lines(text: str, waiver: str, *, min_reason: int = 8) -> tuple[set[in
     must be at least `min_reason` characters, else the line is BARE and the gate reports it rather
     than honouring it -- a waiver that costs nothing to write reproduces the defect it waives.
     The marker matches anywhere on the line, followed by a word boundary. v1.14.0: three
-    trade-data gates (`# zero-ok`, `# null-ok`, the hardcoded-None waiver) each carried this loop."""
+    api-repo gates (`# zero-ok`, `# null-ok`, the hardcoded-None waiver) each carried this loop."""
     pattern = re.compile(re.escape(waiver) + r"\b(.*)$")
     good: set[int] = set()
     bare: list[tuple[int, str]] = []
@@ -79,7 +79,7 @@ def repo_on_path(root: pathlib.Path, marker: str) -> None:
     For a gate that imports its own repo's package (a registry it audits). Conditional on purpose:
     a must-fire fixture repo holds only SOURCES under its root and relies on the installed package,
     so an unconditional insert would shadow it with a half tree. Idempotent. v1.14.0: two
-    trade-data gates (lint_llm_surfaces, lint_watched_surfaces) each carried this."""
+    api-repo gates (lint_llm_surfaces, lint_watched_surfaces) each carried this."""
     if (root / marker).is_file() and str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
@@ -95,7 +95,7 @@ def dir_floors(values: Sequence[str], *, gate: str, default: int = 1) -> dict[st
     """`--dir DIR[:FLOOR]` values as {dir: floor}, each dir its OWN scan floor (v1.49.0).
 
     PER DIR, because a total hides a directory the scan read nothing from: `service/` alone clears
-    any total floor whether `sources/` was read or not (trade-data row 33, 2026-10-03). No `--dir`
+    any total floor whether `sources/` was read or not (api-repo row 33, 2026-10-03). No `--dir`
     at all is exit 2: a gate told to rule nothing has verified nothing."""
     out: dict[str, int] = {}
     for v in values:

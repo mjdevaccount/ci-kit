@@ -1,6 +1,6 @@
 """ci-test-standins: no new SIGNATURE-BLIND stand-in for a project callable in the tests. Shrink-only.
 
-MOVED FROM trade-data (v1.50.0, `scripts/lint_test_standins.py`). There a nightly went red
+MOVED FROM api-repo (v1.50.0, `scripts/lint_test_standins.py`). There a nightly went red
 because a test replaced a source function with `lambda symbols, period: {...}`; a later PR passed
 the real function a new keyword, production was fine, and the lambda raised TypeError -- in the
 nightly only, because PR CI never ran that directory. A bare lambda or a hand-written def carries

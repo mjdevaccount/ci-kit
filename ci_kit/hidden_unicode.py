@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """hidden_unicode -- no invisible character in any tracked text file: write the escape, or drop it.
 
-WHY (trade-data, 2026-11-14). Renovate's Dependency Dashboard flagged a repo for "hidden Unicode
+WHY (api-repo, 2026-11-14). Renovate's Dependency Dashboard flagged a repo for "hidden Unicode
 characters ... could be an attempt to smuggle text". Fourteen files held them, every one benign:
 zero-width spaces typed as LITERALS in regexes and test strings, BOMs inside test strings,
 variation selector 16 after emoji in docs, zero-width spaces inside captured email text. Benign
@@ -102,10 +102,10 @@ BASE_RANGES = RANGES
 _HIDDEN = _compile(RANGES)
 _BOM = chr(0xFEFF)
 
-#: `--renovate` (v1.49.0, moved from trade-data): ALSO refuse what Renovate's dependency dashboard
+#: `--renovate` (v1.49.0, moved from api-repo): ALSO refuse what Renovate's dependency dashboard
 #: warns about. Renovate's `hiddenUnicodeCharactersRegex` (renovatebot/renovate lib/util/regex.ts,
 #: read at 3412de84cead; applied by lib/util/unicode.ts to every file it READS) holds NBSP and the
-#: Unicode spaces, which the default set calls text. trade-data's dashboard warning outlived its gate
+#: Unicode spaces, which the default set calls text. api-repo's dashboard warning outlived its gate
 #: for twelve days on one raw NBSP in a translate table. Opt-in: a repo with prose NBSPs that does
 #: not run Renovate keeps the default. Bump the pin when Renovate's regex changes.
 RENOVATE_RANGES: tuple[tuple[int, int, str], ...] = (

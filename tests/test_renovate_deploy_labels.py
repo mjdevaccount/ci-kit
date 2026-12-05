@@ -19,8 +19,8 @@ import json5
 import pytest
 
 PRESET = pathlib.Path(__file__).resolve().parent.parent / "renovate" / "default.json5"
-# The consumer's compose, in both places it lives while its config repo folds into edge-host: the
-# old repo's root, and the same file under edge-host's `stack/`. Every verdict below holds in both.
+# The consumer's compose, in both places it lives while its config repo folds into host-repo: the
+# old repo's root, and the same file under host-repo's `stack/`. Every verdict below holds in both.
 LAYOUTS = [("mjdevaccount/trade-infra", "docker-compose.yml"),
            ("mjdevaccount/edge-host", "stack/docker-compose.yml")]
 # image -> the policy service(s) it runs: none of them may be recreated by a merge
@@ -34,7 +34,7 @@ HELD = {
 }
 # a merge DOES recreate these (deploy POLICY recreate): the label must stay deploys-on-merge
 # crawl4ai (2026-11-15) and valkey (2026-11-23) moved to drained `recreate` in that policy
-# (edge-host scripts/infra_config.py), so a merge recreates them: they are no longer held.
+# (host-repo scripts/infra_config.py), so a merge recreates them: they are no longer held.
 RECREATED = ("grafana/loki", "prom/node-exporter", "searxng/searxng", "unclecode/crawl4ai", "valkey/valkey")
 
 
@@ -80,7 +80,7 @@ def test_a_service_a_merge_recreates_keeps_deploys_on_merge_must_not_fire(image:
 
 
 def test_the_folded_caddy_rule_is_scoped_to_stack() -> None:
-    # A caddy compose OUTSIDE edge-host's stack/ is not the consumer's: no held-deploy from this rule.
+    # A caddy compose OUTSIDE host-repo's stack/ is not the consumer's: no held-deploy from this rule.
     assert labels_for("caddy", "minor", "mjdevaccount/edge-host", "docker-compose.yml") == ["deps", "deploys-on-merge"]
 
 

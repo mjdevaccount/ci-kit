@@ -1,6 +1,6 @@
 """A CURRENT parked PR red only from the queue's own cancels is the head, not skipped (v1.72.0).
 
-Must fire both ways. The fixture is the live shape of trade-data #3367 at 2026-11-30 04:57Z
+Must fire both ways. The fixture is the live shape of api-repo #3367 at 2026-11-30 04:57Z
 (`gh pr view 3367 --json statusCheckRollup`): up to date with main, labelled `queue:parked`,
 `review gate` SUCCESS, `lint + doc checks` and `unit tests` CANCELLED by the scheduler's
 preemption (run 46350412550), `image-pr-build` SKIPPED. Before, `pr_queue.blocked` skipped it

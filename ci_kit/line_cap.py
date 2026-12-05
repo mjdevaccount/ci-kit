@@ -1,6 +1,6 @@
 """ci-line-cap: a module over the line cap may not appear, and one already over may not grow.
 
-MOVED FROM trade-data (v1.49.0, `scripts/lint_line_cap.py`). There a 400-line cap was stated as
+MOVED FROM api-repo (v1.49.0, `scripts/lint_line_cap.py`). There a 400-line cap was stated as
 HARD in three places and enforced nowhere: measured 2026-09-18, 47 of 859 modules were over it,
 7,891 lines over in total, the worst at 1,086. A rule violated 47 times without one failing build
 is a preference, and worse than no rule, because review keeps citing it with authority the check
@@ -21,11 +21,11 @@ readable in one sitting, and counting only code would make documentation a way t
 
 EVERY RULED DIR HAS ITS OWN FLOOR (`--dir DIR:FLOOR`). The total hides a directory the scan read
 nothing from: `service/` alone clears any total whether `sources/` was read or not, and in
-trade-data the six most failure-prone daemons were all over the cap and all invisible to it.
+api-repo the six most failure-prone daemons were all over the cap and all invisible to it.
 
 NO DIRECTORY IS SILENTLY OUT OF SCOPE. Tracked python under a top-level directory that is neither
 ruled (`--dir`) nor excused with a reason (`--unruled DIR:WHY`; `.` names repo-root files) is
-exit 2: trade-data's `flows/` grew from 230 to 616 lines because nothing made a NEW directory
+exit 2: api-repo's `flows/` grew from 230 to 616 lines because nothing made a NEW directory
 declare itself. Omit every `--unruled` and this check is off.
 
   ci-line-cap --dir service:100 [--dir DIR[:FLOOR] ...] [--cap 400] [--unruled DIR:WHY ...]

@@ -84,9 +84,9 @@
   // Security fixes skip both the window and the age wait -- for a package a manifest NAMES. A
   // TRANSITIVE vulnerability (in the lockfile only) gets no PR from this block: Renovate remediates
   // what a manifest declares, so the fix rides lockFileMaintenance below, up to a week later.
-  // Measured 2026-12-02: all 5 open Dependabot alerts estate-wide were transitive (trade-ui 4, one
-  // critical; trade-data 1); a forced run opened no security PR, a forced lock refresh
-  // (trade-ui#925) moved the critical's package 7.0.6 -> 7.1.2. A fix that is a MAJOR above what the
+  // Measured 2026-12-02: all 5 open Dependabot alerts estate-wide were transitive (ui-repo 4, one
+  // critical; api-repo 1); a forced run opened no security PR, a forced lock refresh
+  // (ui-repo#925) moved the critical's package 7.0.6 -> 7.1.2. A fix that is a MAJOR above what the
   // parent's range allows no lock refresh can reach: that one needs the parent bumped or an
   // `overrides` entry. The local-mcp gh-security brief row names each repo's open alerts with the
   // worst severity meanwhile; a critical one is the reason to tick that repo's dashboard
@@ -388,13 +388,13 @@
     // (default true) moves the open PR to the newest release in place.
     // TWELVE HOURS, NOT FOUR (2026-11-20). The window is a filter on runs Mend starts, and Mend
     // runs a repo it does not consider hot only a few times a day at times of its choosing -- the
-    // weekend window's lesson (top of file), relearned. 04:00-07:59 ET held trade-infra's ci-kit
+    // weekend window's lesson (top of file), relearned. 04:00-07:59 ET held infra-repo's ci-kit
     // v1.42.0 bump "Awaiting Schedule" for four days: its Mend runs (Dependency Dashboard edits,
     // ET) fell at 02:29/08:05 (11-16), 02:24/13:42 (11-17), 00:51/08:08/16:08 (11-18) and
     // 00:27/09:06 (11-19) -- two of them 5 and 8 minutes past the window -- and the PR opened only
     // on 11-20 at 05:48. ci-pin-drift (48h grace) went red 11-18, 11-19 and 11-20. Every one of
     // those days had a run inside 00:00-11:59. Still before the afternoon: a consumer's deploy
-    // fence covers the RTH half of the morning, as it covers the weekend window's deploys.
+    // fence covers the trading-hours half of the morning, as it covers the weekend window's deploys.
     // ci-pin-drift's grace is 48h for this (ci_kit/pin_drift.py): two windows to land in.
     {
       description: "first-party kits",
@@ -537,7 +537,7 @@
     // ---- a database-image MAJOR is HELD FOR APPROVAL, by name (2026-11-26) --------------------
     // A Postgres major is a pg_upgrade of a stateful cluster, not a tag bump. Until now nothing
     // said that: a consumer's "update database images to v19" (langfuse-pg 18.6 -> 19.0, the
-    // backup sidecar's pg_dump client 18 -> 19) and edge-platform's CI service container
+    // backup sidecar's pg_dump client 18 -> 19) and platform-repo's CI service container
     // (postgres 18 -> 19) sat in "Pending Status Checks" from 2026-11-20 -- the dashboard section
     // that reads "a wait that will end". It would not: the docker datasource takes the release
     // timestamp from Docker Hub's `tag_last_pushed` (renovate lib/modules/datasource/docker/
@@ -637,11 +637,11 @@
     // GREEN MERGES (2026-11-28, operator: "isnt that the point of coded tests to check this shit?
     // they are green"). The HOLD lives in the DEPLOY, not the merge: the consumer's deploy
     // reconciler ships a merged held-deploy pin unattended through its drain-safe held deploy
-    // (edge-host runbooks/lib-held-infra.sh: hold -> drain -> deploy -> verify -> release, one
+    // (host-repo runbooks/lib-held-infra.sh: hold -> drain -> deploy -> verify -> release, one
     // stateful unit per slot, a failed drain defers, never forced) and pages a pin merged but not
-    // running for 12h (home-host HeldDeployOwedStuck). So `automerge` is true and `held-deploy`
+    // running for 12h (observer-repo HeldDeployOwedStuck). So `automerge` is true and `held-deploy`
     // stays as an INFORMATIONAL label: nothing reads it. The lane picks what to deploy from its own
-    // unit list (edge-host scripts/infra_config.py HELD_UNITS) vs the running containers, so a NEW
+    // unit list (host-repo scripts/infra_config.py HELD_UNITS) vs the running containers, so a NEW
     // stateful image added here must ALSO be added there, or it merges on green and nothing ships it. MAJORS stay held: the default major rule
     // (automerge false) is not overridden here -- this rule matches minor/patch/digest only.
     {
@@ -733,7 +733,7 @@
     // names the recreate still owed. Majors keep their own PRs (groupName null above), relabelled.
     // database images (pg-batch, langfuse-pg/-db, pgai), windmill, langfuse and minio have rules.
     // crawl4ai and valkey LEFT this rule (2026-11-28): the consumer's policy recreates both now,
-    // drained (crawl4ai 2026-11-15, valkey 2026-11-23, edge-host scripts/infra_config.py POLICY),
+    // drained (crawl4ai 2026-11-15, valkey 2026-11-23, host-repo scripts/infra_config.py POLICY),
     // so a merge DOES recreate them and "compose images" (deploys-on-merge) is their true label.
     // caddy stays: its non-major bumps merge on green (the compose defaults) and the consumer's
     // held deploy recreates it (langfuse stack rule above).
@@ -751,10 +751,10 @@
       groupName: "compose images (held-deploy)",
       groupSlug: "compose-images-held-deploy",
     },
-    // The same two rules for the same compose once it lives under edge-host's `stack/` (the consumer
-    // folds its config repo into edge-host, history kept, layout unchanged under the prefix). Both
+    // The same two rules for the same compose once it lives under host-repo's `stack/` (the consumer
+    // folds its config repo into host-repo, history kept, layout unchanged under the prefix). Both
     // repos match until the old one is archived, so a caddy bump keeps `held-deploy` whichever repo
-    // Renovate finds it in. Scoped to `stack/**`: a caddy elsewhere in edge-host is not that compose.
+    // Renovate finds it in. Scoped to `stack/**`: a caddy elsewhere in host-repo is not that compose.
     {
       matchRepositories: ["mjdevaccount/edge-host"],
       matchFileNames: ["stack/**"],
@@ -822,7 +822,7 @@
     // opened in the weekend window and NOT re-pushed between windows, so the digest CI judged is
     // the one that lands. Merges on green since 2026-11-28 (langfuse stack rule above: the hold is
     // in the deploy): the consumer's held deploy recreates langfuse-minio and -minio-ilm under a
-    // drain, and only for the digest of an image it names (edge-host scripts/held_infra.py).
+    // drain, and only for the digest of an image it names (host-repo scripts/held_infra.py).
     // Until then: no auto-merge (minio holds langfuse's event store, a data volume; a `latest`
     // move can be a minio release, same reasoning as the litellm floating-tag rule).
     {
@@ -896,7 +896,7 @@
     // ci_kit/pr_renovate.py since v1.32.0 -- no hand step; an outside PR reconciler is the witness).
     // A PR ALREADY CLEAN (every check green, current with main) cannot be armed -- GitHub refuses
     // "clean status" -- so with the queue IDLE (nothing in flight or next, no train) pr-autoupdate
-    // MERGES the lowest one itself, pinned to its head (v1.61.0, pr_renovate.land_idle): trade-infra
+    // MERGES the lowest one itself, pinned to its head (v1.61.0, pr_renovate.land_idle): infra-repo
     // #977/#978 sat CLEAN under "armed once main moves" on a quiet Saturday until a hand merge,
     // 2026-11-28. UNSTABLE (stability-days still pending, or any red check) is never landed. A repo that adds pr-autoupdate.yml with
     // max-in-flight joins this list (tests/test_renovate_merge_queue.py pins it).
