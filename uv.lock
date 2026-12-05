@@ -160,7 +160,7 @@ wheels = [
 
 [[package]]
 name = "ci-kit"
-version = "1.105.0"
+version = "1.105.1"
 source = { editable = "." }
 
 [package.optional-dependencies]
