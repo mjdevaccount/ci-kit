@@ -88,3 +88,30 @@ def test_blind_inputs_exit_2(new_repo, tmp_path: Path) -> None:
     cp = _run(shallow, _deny(tmp_path))
     assert cp.returncode == 2 and "shallow" in cp.stderr
     assert run_tool("consumer_words_history", r).returncode == 2   # no --deny
+
+
+def test_since_reads_only_what_the_old_head_cannot_reach(new_repo, tmp_path: Path) -> None:
+    r = new_repo()
+    _commit(r, {"a.md": f"{WORD}\n"}, msg="old")
+    old = git(r, "rev-parse", "HEAD").stdout.strip()
+    _commit(r, {"b.md": "clean\n"}, msg="new")
+    deny = _deny(tmp_path)
+    assert _run(r, deny).returncode == 1                       # the whole history holds the word
+    cp = _run(r, deny, "--since", old)
+    assert cp.returncode == 0, cp.stdout + cp.stderr          # the old blob is not re-read
+    assert "not reachable from" in cp.stdout
+    assert _run(r, deny, "--since", "HEAD").returncode == 0     # nothing new is clean, not blind
+    _commit(r, {"c.md": f"x {WORD}\n"}, msg="newer")
+    assert _run(r, deny, "--since", old).returncode == 1       # a new blob with the word fires
+
+
+def test_since_off_the_ancestry_is_blind(new_repo, tmp_path: Path) -> None:
+    r = new_repo()
+    _commit(r, {"a.md": "x\n"})
+    git(r, "checkout", "-q", "-b", "side")
+    _commit(r, {"s.md": "y\n"})
+    side = git(r, "rev-parse", "HEAD").stdout.strip()
+    git(r, "checkout", "-q", "-")
+    _commit(r, {"m.md": "z\n"})
+    cp = _run(r, _deny(tmp_path), "--since", side)
+    assert cp.returncode == 2 and "not an ancestor" in cp.stderr
