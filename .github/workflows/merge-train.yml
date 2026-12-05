@@ -75,7 +75,7 @@ on:
         type: string
         default: main
       required-checks:
-        description: comma-separated required check names (branch protection's contexts; '' = every check)
+        description: comma-separated required check names (branch protection's contexts; '' = every check; `auto` (v1.113.0) = read from `base`'s protection every run, unreadable = exit 2)
         type: string
         default: ""
       train-tests:
