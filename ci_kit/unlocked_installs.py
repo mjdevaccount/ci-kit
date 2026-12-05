@@ -26,7 +26,12 @@ THE KIT ADDS ONLY WHAT SCORECARD WAS SEEN TO MISS (scorecard 5.7.0, planted fixt
   tool-install  `uv tool install X`, `pipx install X` (transitive deps resolve unlocked)
   pip, npm      the same judgement as Scorecard's, in files Scorecard never reads (`.ps1`,
                 `.psm1`, Makefiles, justfiles, Containerfiles), and a quoted-path pip
-                (`"$venv/bin/pip" install`) anywhere
+                (`"$venv/bin/pip" install`) anywhere; and in the files Scorecard DOES read, a pip /
+                npm behind a process wrapper (`timeout 45 pip install x`, `sudo -E pip install`,
+                `env K=V nice -n 5 npm install`): Scorecard judges an installer only as the
+                command word, so behind `timeout` it saw nothing (planted 2026-12-05: wrapping a
+                workflow's pip lines in a retry clock dropped the file's count). Deduped against
+                Scorecard one for one, so a wrapper it does read is not counted twice.
   lock-header   a tracked `requirements.lock` whose header Renovate's pip-compile manager cannot
                 re-run (no `--generate-hashes`, no `--output-file=`, a `-o` short flag, a
                 `--python-platform`) or that holds no hashes. Renovate SKIPS such a file with a
@@ -164,6 +169,18 @@ _PIPV = r"pip(?:3(?:\.\d+)?)?(?:\.exe)?"  # pip, pip3, pip3.12, pip.exe
 PIP = re.compile(r"(?<![\w.$-])(?:" + _PIPV + r"|-m\s+pip)\s+install\b")
 QUOTED_PIP = re.compile(r"[\"'][^\"'\s]*[/\\]" + _PIPV + r"[\"']\s+install\b")
 NPM = re.compile(_B + r"npm(?:\.cmd)?\s+(?:install|i|add)\b")
+#: A process wrapper that runs its arguments as the command (`timeout 45 pip install x`), stacked or
+#: not, with its options, an option's value, a duration and `VAR=val` words between it and the
+#: installer. Scorecard 5.7.0 reads an installer only as the command word, so these hide it there.
+#: An option's separate value may NOT itself read as a duration or a `VAR=val`: `-k 5` would
+#: otherwise parse two ways (one token, or `-k` + a duration), and a line of n such pairs with no
+#: installer backtracked 2^n paths (22 pairs: 4 s; review of v1.105.1).
+_WRAP = (r"(?:(?:/\S*/)?(?:timeout|sudo|doas|env|nice|ionice|nohup|setsid|stdbuf|time|chronic)"
+         r"(?:\s+(?:-[A-Za-z]\s+(?!\d+(?:\.\d+)?[smhd]?(?:\s|$)|[A-Za-z_]\w*=)[^-\s]\S*"
+         r"|-\S+|[A-Za-z_]\w*=\S*|\d+(?:\.\d+)?[smhd]?))*\s+)+")
+WRAPPED_PIP = re.compile(_B + _WRAP + r"(?:(?:\S*/)?python[\d.]*(?:\.exe)?\s+-m\s+pip|(?:\S*/)?" + _PIPV
+                         + r")\s+install\b")
+WRAPPED_NPM = re.compile(_B + _WRAP + r"npm(?:\.cmd)?\s+(?:install|i|add)\b")
 UV_BEFORE = re.compile(r"\b" + _UV + r"$")
 #: A quoted string handed to one of these is a message or a pattern, not a command.
 _DATA_CMDS = re.compile(
@@ -379,6 +396,11 @@ def _cmd_kinds(cmd: str, fk: str, env_locked: bool) -> list[str]:
               if not locked_env(m) and not UV_SYNC_OK.search(_CMD_END.split(cmd[m.end():], 1)[0])]
     kinds += ["tool-install" for _ in hits(TOOL)]
     kinds += ["pip" for m in hits(QUOTED_PIP) if pip_unlocked(cmd[m.end():])]
+    if fk == "shell":
+        # Scorecard reads these files but not an installer behind a wrapper; in the files it never
+        # reads (below) PIP / NPM already match anywhere on the line, so this would count twice there
+        kinds += ["pip" for m in hits(WRAPPED_PIP) if pip_unlocked(cmd[m.end():])]
+        kinds += ["npm" for _ in hits(WRAPPED_NPM)]
     if fk in ("ps", "make", "unread"):
         # a quoted path never matches PIP: its closing quote sits between `pip` and `install`
         kinds += ["pip" for m in hits(PIP)
@@ -633,6 +655,16 @@ _KIT_BAD = {
     "Containerfile": ("FROM x\nRUN pip install flask\n", 1),
     "ci.yml": ('jobs:\n  a:\n    steps:\n      - run: "uv sync"\n', 1),
     "late.sh": ("uv sync\nexport UV_LOCKED=1\nuv sync\n", 1),
+    "wrap.sh": ('timeout --kill-after=5 45 python3 -m pip install --quiet "kit @ git+https://example.invalid/kit@v1.0.0"\n'
+                "sudo -u builder pip install flask\n"
+                "env PIP_NO_CACHE_DIR=1 nice -n 10 pip3 install httpx\n"
+                "timeout 30 npm install -g x@1\n"
+                "if timeout 45 /usr/bin/python3 -m pip install -r requirements.txt; then :; fi\n"
+                "sudo -E pip install -r requirements.txt\n"
+                "timeout 45 .venv/bin/pip install -r requirements.txt\n"
+                "/usr/bin/timeout -k 5 -s KILL 45 sudo -u b nice -n 5 pip install x\n", 8),
+    "wrap.yml": ("jobs:\n  a:\n    steps:\n      - run: timeout 45 python -m pip install x\n"
+                 "      - run: |\n          for i in 1 2; do timeout 45 pip install y && break; done\n", 2),
 }
 _KIT_GOOD = {
     "b.ps1": ("# pip install fastapi\n<#\nnpm install\n#>\n"
@@ -653,6 +685,14 @@ _KIT_GOOD = {
     "Makefile": '\t@echo "  install    uv sync (deps + dev)"\n',
     "m.ps1": "Write-Warning ('not installed: uv tool install \"somepkg[extra]\"')\nthrow \"run: uv sync\"\n",
     "env.sh": "export UV_FROZEN=1\nuv sync\n",
+    "wrapok.sh": ("timeout 45 python3 -m pip install --require-hashes --no-deps -r requirements.lock\n"
+                  "sudo apt-get install -y curl\n"
+                  'echo "timeout 45 pip install x"\n'
+                  "timeout 45 pip download x\n"
+                  "nice -n 5 npm ci\n"
+                  "timeout 45 uv pip install --require-hashes -r requirements.lock\n"
+                  "sudo pip install ./dist/x-1.0-py3-none-any.whl\n"
+                  "pip install -r requirements.txt  # Scorecard's to judge, not the kit's\n"),
 }
 _LOCK_OK = ("# This file was autogenerated by uv via the following command:\n"
             "#    uv pip compile --universal --generate-hashes --python-version=3.12 "
