@@ -244,3 +244,23 @@ def test_wrapper_regex_is_linear_on_a_line_with_no_installer(line) -> None:
     t = time.perf_counter()
     assert ui.kit_sites(line + "\n", "x.sh") == []
     assert time.perf_counter() - t < 0.5
+
+
+@pytest.mark.skipif(ui.shutil.which("bash") is None, reason="needs bash -n")
+def test_unparsed_whole_file_gets_bash_verdict_a_valid_one_keeps_scorecards(new_repo, monkeypatch, capsys) -> None:
+    # 2026-12-05: one apostrophe in a comment inside a single-quoted `ssh '...'` script closed the
+    # quote; Scorecard's "Possibly incomplete results" read like a tool fault, and the file was broken
+    broken = ("#!/bin/bash\nssh h 'sudo install -d /x || exit 1\n"
+              "sudo install -m 0644 a /x/a || exit 1   # host-kit's writer\n"
+              "pip install y'\nif (true); then echo ok; fi\n# a (paren) comment\n")
+    valid = "#!/bin/bash\nssh h 'pip install x'\n"
+    repo = tracked_repo(new_repo, {"ops/deploy.sh": broken, "ops/ok.sh": valid})
+    err = "Possibly incomplete results: error parsing shell code"
+    stub(monkeypatch, finding("ops/deploy.sh", 0, "Error", snippet="pip install y", message=err),
+         finding("ops/ok.sh", 2, "Error", snippet="pip install x", message=err))
+    rc, out = gate(repo, capsys)
+    assert rc == 1, out
+    deploy = next(ln for ln in out.splitlines() if "ops/deploy.sh|unparsed" in ln)
+    assert "NOT VALID SHELL (bash -n)" in deploy and " -- L0 " not in deploy, deploy
+    ok = next(ln for ln in out.splitlines() if "ops/ok.sh|unparsed" in ln)
+    assert "NOT VALID SHELL" not in ok and "Possibly incomplete results" in ok, ok
