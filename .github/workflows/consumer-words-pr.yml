@@ -22,10 +22,10 @@
 #
 # The range is the checked-out merge commit's first parent (the base GitHub merged against) to the
 # PR head: `base.sha` in the payload can lag the base, and a stale one would read already-published
-# base messages. A payload that HAS a pull request under another event (`pull_request_target`
-# checks out the base, not the PR) is exit 2, never a green notice.
+# base messages. A payload that HAS a pull request under another event (`pull_request_target`, the
+# review events: they check out the base, not the merge) is exit 2, never a green notice.
 #
-# On any event but pull_request the job says so and passes: there is no base..head and no PR text.
+# On an event with no pull request the job says so and passes: no base..head and no PR text.
 # Reports as "<caller job> / lint".
 name: consumer-words-pr
 

@@ -173,7 +173,7 @@ It checks out the whole history, writes the title and body from the event to fil
 RECEIPT (`commits>=1 texts=2 findings=0`), then runs the selftest. The range is the checked-out merge
 commit's first parent to the PR head. On an event with no pull request it says so and passes, so a
 caller can sit it under an aggregate that also runs on push; a pull request under another event
-(`pull_request_target`) is exit 2. A second, `edited`-only caller blocks a retitle only if its check
+(`pull_request_target`, the review events) is exit 2. A second, `edited`-only caller blocks a retitle only if its check
 is REQUIRED; otherwise it is a flag on a PR auto-merge still lands.
 
 ```yaml

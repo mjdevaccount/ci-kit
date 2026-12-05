@@ -144,14 +144,24 @@ def _steps() -> list[dict]:
 
 
 def test_the_workflow_reads_the_merged_range_and_both_texts() -> None:
-    gate = [s for s in _steps() if (s.get("with") or {}).get("tool") == "ci-consumer-words-pr"
+    steps = _steps()
+    gate = [i for i, s in enumerate(steps) if (s.get("with") or {}).get("tool") == "ci-consumer-words-pr"
             and "--deny" in str((s.get("with") or {}).get("args", ""))]
     assert len(gate) == 1
-    args = gate[0]["with"]["args"]
+    g = steps[gate[0]]
+    args = g["with"]["args"]
     assert "--base HEAD^1" in args and "base.sha" not in args          # never the payload's lagging base
     assert args.count("--text ") == 2
-    assert gate[0]["if"] == "github.event_name == 'pull_request'"
-    assert gate[0]["env"][cwp.RECEIPT_ENV].endswith("/consumer-words-pr.receipt")
+    assert g["if"] == "github.event_name == 'pull_request'"
+    receipt = g["env"][cwp.RECEIPT_ENV]
+    assert receipt.endswith("/consumer-words-pr.receipt")
+    # a stale receipt is removed BEFORE the gate, under the same condition: a leftover clean one
+    # would pass a gate step that never ran
+    before = steps[gate[0] - 1]
+    assert before["env"]["RECEIPT"] == receipt and 'rm -f "$RECEIPT"' in before["run"]
+    assert before.get("if") == g["if"] and not before.get("continue-on-error")
+    after = steps[gate[0] + 1]
+    assert after["env"]["RECEIPT"] == receipt and after.get("if") == g["if"]
 
 
 def test_a_pull_request_under_another_event_is_exit_2_not_a_notice() -> None:
