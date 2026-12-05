@@ -2,7 +2,7 @@
 
 `ci/consumer-words-found.json` holds the sha256 digests (never the words) of every consumer word a
 scan of this repository's own tree found (2026-12-05), plus a private data source's names, listed
-ahead of any use (its name sat in one test path, renamed the same day). The found words were already
+so they cannot return (the name sat in one test path, renamed the same day). The found words were already
 in the public history, so those digests publish nothing new; the wider list stays private with its
 owner. The words were renamed to neutral ones. What remains is FUNCTIONAL and is listed, per file and per word, in the shrink-only
 `ci/consumer-words-baseline.json`:
