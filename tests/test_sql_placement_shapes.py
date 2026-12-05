@@ -79,7 +79,7 @@ def test_an_unparseable_sql_value_exits_2_never_passes() -> None:
 
 @pytest.mark.parametrize(("rel", "scoped"), [
     ("app/repositories/x_repo.py", False),
-    ("app/tear/repositories/y_repo.py", False),
+    ("app/pack_b/repositories/y_repo.py", False),
     ("app/content/mail/repositories/z.py", False),
     ("scripts/lint_scoping.py", False),
     ("app/repositories_old/x.py", True),
@@ -88,6 +88,6 @@ def test_an_unparseable_sql_value_exits_2_never_passes() -> None:
     ("scripts/backfill_x.py", True),
 ])
 def test_owner_and_exempt_prefixes(rel: str, scoped: bool) -> None:
-    m = placement.prefix_matcher(["app/repositories/", "app/tear/repositories/", "app/content/*/repositories/",
+    m = placement.prefix_matcher(["app/repositories/", "app/pack_b/repositories/", "app/content/*/repositories/",
                                   "scripts/lint_"])
     assert m is not None and (not m.match(rel)) is scoped

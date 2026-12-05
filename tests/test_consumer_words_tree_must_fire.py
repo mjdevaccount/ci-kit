@@ -1,9 +1,10 @@
 """THE CONSUMER WORDS ONCE FOUND IN THIS PUBLIC TREE DO NOT COME BACK -- must fire, both ways.
 
 `ci/consumer-words-found.json` holds the sha256 digests (never the words) of every consumer word a
-scan of this repository's own tree found (2026-12-05). Each was already in the public history, so
-the digests publish nothing new; the wider list stays private with its owner. The words were renamed
-to neutral ones. What remains is FUNCTIONAL and is listed, per file and per word, in the shrink-only
+scan of this repository's own tree found (2026-12-05), plus a private data source's names, listed
+so they cannot return (the name sat in one test path, renamed the same day). The found words were already
+in the public history, so those digests publish nothing new; the wider list stays private with its
+owner. The words were renamed to neutral ones. What remains is FUNCTIONAL and is listed, per file and per word, in the shrink-only
 `ci/consumer-words-baseline.json`:
   - the deprecated app-token variable and secret names the v1.40.0 aliases still read, until every
     caller passes the generic `app-client-id` / `app-private-key`;
