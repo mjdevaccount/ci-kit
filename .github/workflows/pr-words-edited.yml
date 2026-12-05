@@ -1,0 +1,28 @@
+# pr-words-edited -- an open PR whose title or body is EDITED is ruled again against ci/pr-words.json.
+#
+# ci.yml's `test` job rules the PR's commit messages, title and body on every push. A title or body
+# edited after that push is never pushed, so ci.yml never re-reads it; this runs the kit's own
+# consumer-words-pr reusable on `edited` alone rather than re-running the whole of ci.yml.
+#
+# THE HOLE IT LEAVES: this check is NOT required, so it FLAGS, it does not block. A PR whose `test`
+# is already green and whose auto-merge is armed still merges after a retitle that names a word.
+name: pr-words-edited
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr-words-edited:
+    if: github.event.pull_request.state == 'open' # a merged PR's edit has no merge ref and nothing left to stop
+    permissions:
+      contents: read
+    uses: ./.github/workflows/consumer-words-pr.yml
+    with:
+      deny: ci/pr-words.json

@@ -164,6 +164,19 @@ jobs:
         run: |
           cat "$RUNNER_TEMP/cwp.receipt"
           grep -Eq '^commits=[1-9][0-9]* texts=2 findings=0$' "$RUNNER_TEMP/cwp.receipt"
+      # THIS pull request's own text against ci/pr-words.json: names that may never be published here
+      # (a private data source's), ruled before the squash writes the commit messages and title into
+      # main. Narrower than ci/consumer-words-found.json on purpose: the kit's PR text routinely names
+      # the consumer repositories its renovate rules and callers are about (110 of 272 PRs, 2026-12-05).
+      # pr-words-edited.yml re-reads a title or body edited later (flags; not required).
+      - name: consumer-words-pr -- this pull request's text names no word on ci/pr-words.json
+        if: github.event_name == 'pull_request'
+        uses: ./
+        with:
+          tool: ci-consumer-words-pr
+          args: >-
+            --deny ci/pr-words.json --base HEAD^1 --head ${{ github.event.pull_request.head.sha }}
+            --text ${{ runner.temp }}/pr-title.txt --text ${{ runner.temp }}/pr-body.txt
       - name: declared-literal selftest (through the action; planted literals fire, comments and the declared file pass, no rule is 2)
         uses: ./
         with:
