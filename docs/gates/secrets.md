@@ -155,6 +155,11 @@ author and committer (name by the word rule, email by the address rule; a `norep
   `commits=N blobs=N findings=N`.
 - A finding in history is not fixed by a commit: the repository publishes as a fresh-history
   extraction from a clean tree, and the private repository stays as it is.
+- **`--since OLD`** (v1.103.0) reads only what OLD cannot reach: the commits after it, the blobs
+  and paths they add. Blobs never change, so a scheduled re-scan of a public repository pays for its
+  new commits only and its union with the earlier scan is the whole history. OLD must be an
+  ancestor of `--rev`; a rewritten history is exit 2, so the caller scans it whole rather than
+  trusting a gap. Nothing new is exit 0, not blind.
 
 ## `ci-declared-literal`: one value, one file
 

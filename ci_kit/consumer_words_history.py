@@ -29,7 +29,11 @@ Exit 0 clean, 1 findings, 2 could not look: not a git repository, an unknown `--
 (its ancestry is cut, so a clean result would be a lie), a broken deny file, or git failing. With
 `CI_KIT_CONSUMER_WORDS_HISTORY_RECEIPT` set a finished scan writes `commits=N blobs=N findings=N`.
 
-  ci-consumer-words-history --deny FILE [--rev REV] [--root DIR]
+  ci-consumer-words-history --deny FILE [--rev REV] [--since REV] [--root DIR]
+
+`--since OLD` reads only the commits, blobs and paths OLD cannot reach: a scheduled re-scan of a public
+repository pays for its new commits only. OLD must be an ancestor of `--rev`; a rewritten history
+(OLD not an ancestor) is exit 2, so the caller scans it whole instead of trusting a gap.
   ci-consumer-words-history --selftest
 """
 
@@ -100,9 +104,9 @@ class Tally:
         return out
 
 
-def _commits(root: pathlib.Path, rev: str) -> Iterator[tuple[str, str, str, str, str, str]]:
+def _commits(root: pathlib.Path, rng: list[str]) -> Iterator[tuple[str, str, str, str, str, str]]:
     fmt = _SEP.join(("%H", "%an", "%ae", "%cn", "%ce", "%B")) + _END
-    raw = _git(root, "log", f"--format={fmt}", rev).decode("utf-8", "replace")
+    raw = _git(root, "log", f"--format={fmt}", *rng).decode("utf-8", "replace")
     for rec in raw.split(_END):
         rec = rec.lstrip("\n")
         if rec:
@@ -110,9 +114,10 @@ def _commits(root: pathlib.Path, rev: str) -> Iterator[tuple[str, str, str, str,
             yield h, an, ae, cn, ce, body
 
 
-def _blobs(root: pathlib.Path, rev: str) -> dict[str, str]:
-    """blob sha -> the first path git lists it at, over every tree on the ancestry of rev."""
-    objs = _git(root, "rev-list", "--objects", rev).decode("utf-8", "replace").splitlines()
+def _blobs(root: pathlib.Path, rng: list[str]) -> dict[str, str]:
+    """blob sha -> the first path git lists it at, over every tree in the range (a `^since` excludes
+    every object already reachable from it)."""
+    objs = _git(root, "rev-list", "--objects", *rng).decode("utf-8", "replace").splitlines()
     shas = [line.split(" ", 1) for line in objs if " " in line]
     if not shas:
         return {}
@@ -126,12 +131,24 @@ def _blobs(root: pathlib.Path, rev: str) -> dict[str, str]:
     return out
 
 
-def scan(root: pathlib.Path, deny: cw.Deny, rev: str) -> Tally:
+def _range(root: pathlib.Path, rev: str, since: str | None) -> list[str]:
+    _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    if since is None:
+        return [rev]
+    _git(root, "rev-parse", "--verify", "--quiet", f"{since}^{{commit}}")
+    try:
+        _git(root, "merge-base", "--is-ancestor", since, rev)
+    except Blind:
+        raise Blind(f"--since {since} is not an ancestor of {rev} (history rewritten?): scan it whole") from None
+    return [rev, f"^{since}"]
+
+
+def scan(root: pathlib.Path, deny: cw.Deny, rev: str, since: str | None = None) -> Tally:
     if _git(root, "rev-parse", "--is-shallow-repository").strip() == b"true":
         raise Blind("shallow clone: its ancestry is cut, so a clean result would be a lie (fetch-depth: 0)")
-    _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    rng = _range(root, rev, since)
     t = Tally()
-    for h, an, ae, cn, ce, body in _commits(root, rev):
+    for h, an, ae, cn, ce, body in _commits(root, rng):
         t.commits += 1
         for role, name, mail in (("author", an, ae), ("committer", cn, ce)):
             t.judge(f"{role} name", h[:10], name, deny)
@@ -139,10 +156,10 @@ def scan(root: pathlib.Path, deny: cw.Deny, rev: str) -> Tally:
                 t.judge(f"{role} email", h[:10], mail, deny)
         for ln, line in enumerate(body.split("\n"), start=1):
             t.judge("commit message", f"{h[:10]}:{ln}", line, deny)
-    if not t.commits:
+    if not t.commits and since is None:
         raise Blind(f"{rev} has no commits to read")
-    blobs = _blobs(root, rev)
-    named = _git(root, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", rev)
+    blobs = _blobs(root, rng)
+    named = _git(root, "log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", *rng)
     for path in sorted({*blobs.values(), *named.decode("utf-8", "replace").splitlines()} - {""}):
         t.judge("path", path, path, deny, path)
     if blobs:
@@ -162,9 +179,9 @@ def scan(root: pathlib.Path, deny: cw.Deny, rev: str) -> Tally:
     return t
 
 
-def run(root: pathlib.Path, deny_path: pathlib.Path, rev: str) -> int:
+def run(root: pathlib.Path, deny_path: pathlib.Path, rev: str, since: str | None = None) -> int:
     try:
-        t = scan(root, cw.load_deny(deny_path), rev)
+        t = scan(root, cw.load_deny(deny_path), rev, since)
     except Blind as exc:
         print(f"{GATE}: DID NOT FINISH LOOKING -- {exc}", file=sys.stderr)
         return 2
@@ -173,7 +190,8 @@ def run(root: pathlib.Path, deny_path: pathlib.Path, rev: str) -> int:
         print("\n".join(found))
     verdict = f"{len(found)} finding group(s)" if found else "OK"
     print(f"{GATE}: {verdict} -- {t.commits} commit(s), "
-          f"{t.blobs} text blob(s) read ({t.binary} binary) on the ancestry of {rev}")
+          f"{t.blobs} text blob(s) read ({t.binary} binary) on the ancestry of {rev}"
+          + (f" not reachable from {since}" if since else ""))
     receipt = os.environ.get(RECEIPT_ENV)
     if receipt:
         pathlib.Path(receipt).write_text(f"commits={t.commits} blobs={t.blobs} findings={len(found)}\n",
@@ -252,6 +270,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--deny", type=pathlib.Path, metavar="FILE", help="the deny file ci-consumer-words reads")
     ap.add_argument("--rev", default="HEAD", help="read the ancestry of this revision (default HEAD)")
+    ap.add_argument("--since", metavar="REV", help="read only what REV cannot reach (an ancestor of --rev): "
+                    "an incremental re-scan; blobs never change, so the union with the earlier scan is whole")
     ap.add_argument("--root", type=pathlib.Path, default=pathlib.Path("."), help="the repository (default .)")
     ap.add_argument("--selftest", action="store_true", help="prove the scan fires and stays quiet")
     args = ap.parse_args(argv)
@@ -265,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.deny is None:
         print(f"{GATE}: need --deny FILE -- a scan told to refuse nothing cannot look", file=sys.stderr)
         return 2
-    return run(args.root, args.deny, args.rev)
+    return run(args.root, args.deny, args.rev, args.since)
 
 
 if __name__ == "__main__":
