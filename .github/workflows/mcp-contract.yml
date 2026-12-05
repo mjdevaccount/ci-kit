@@ -86,7 +86,7 @@ jobs:
         with:
           download-from-astral-mirror: false
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.12"   # exact: a tool-cache hit = no network (action.yml)
+          version: "0.13.13"   # exact: a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
       - name: install
         if: inputs.install != ''
