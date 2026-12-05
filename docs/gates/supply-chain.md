@@ -38,9 +38,16 @@ consumer must not fail silently.
   stalled connection is a printed failed try and, when a later try answers, a `::warning::`, not a
   red "could not look". Each date-fetch try uses its own bare repo.
 - A file that pins nothing is exit 2 (ci-kit's own CI runs that blind direction).
+- `--package PKG` (v1.108.0): a repo that releases each package on its own tag,
+  `<pkg>-vX.Y.Z` (a workspace), is read per package. The pins are `<kit>@<pkg>-vX.Y.Z` /
+  `?tag=<pkg>-vX.Y.Z` / a release asset under that tag, and the newest release is the highest
+  `<pkg>-vX.Y.Z` tag, so another package's release is never this one's lag. No index pin is read
+  in this mode. Renovate's preset bumps the same shapes (`groundwork package pinned by git URL tag`),
+  so this is the watcher for that bumper.
 
 ```bash
 uvx --from git+https://github.com/mjdevaccount/ci-kit@v1.51.0 ci-pin-drift --file uv.lock --remote https://github.com/mjdevaccount/ci-kit.git
+ci-pin-drift --file .github/workflows/ci.yml --remote https://github.com/mjdevaccount/groundwork.git --package host-kit
 ```
 
 ## `ci-green`
