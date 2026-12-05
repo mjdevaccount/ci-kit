@@ -161,7 +161,24 @@ recent_merge() { # ghrepo; reads/updates queued_runs + active_runs -> LAG
 # pages left unread; LAG is recent_merge's. Nonzero = some list could not be read: the lists still
 # hold what WAS read, and the caller decides whether a partial view is blind (book the pool blind,
 # or publish collect_ok 0 and still serve what it saw).
+# ONE PARSE PER REPOSITORY PER TICK (2026-12-05). memo_get made every list ONE READ, but each caller
+# still re-parsed it: the supervisor calls open_runs once per repository in its wave-2 fan-out and
+# again for every pool of that repository, ~13 jq forks each (a page count and a slice per status,
+# the merge, recent_merge's two). One traced tick of a consumer with 16 pools on 12 repositories ran
+# open_runs 28 times -- 280 of the 787 jq forks before its first start, ~25 ms each on a loaded host.
+# The answer is a pure function of MEMO, so the first SUCCESSFUL one is kept (OPEN_*) and handed back;
+# a call that could not read a list (rc 1) is not kept, so a later call retries the unprefetched
+# pages exactly as before. OPEN_CACHE=0 recomputes every call (the must-fire test's other half).
+declare -A OPEN_Q=() OPEN_A=() OPEN_U=() OPEN_L=()
 open_runs() { # ghrepo -> queued_runs, active_runs, UNREAD, LAG; nonzero = a list could not be read
+  if [ "${OPEN_CACHE:-1}" != 0 ] && [ -n "${OPEN_Q[$1]+set}" ]; then
+    queued_runs="${OPEN_Q[$1]}"; active_runs="${OPEN_A[$1]}"; UNREAD="${OPEN_U[$1]}"; LAG="${OPEN_L[$1]}"
+    return 0
+  fi
+  open_runs_read "$1" || return 1
+  OPEN_Q[$1]="${queued_runs}"; OPEN_A[$1]="${active_runs}"; OPEN_U[$1]="${UNREAD}"; OPEN_L[$1]="${LAG}"
+}
+open_runs_read() { # open_runs, uncached
   local s rc=0 unread=0 notyet=""
   queued_runs='{"total_count":0,"workflow_runs":[]}'; active_runs="${queued_runs}"
   for s in ${OPEN_STATUSES}; do
