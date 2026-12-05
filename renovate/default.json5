@@ -219,6 +219,43 @@
       extractVersionTemplate: "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
     },
     {
+      // groundwork is a WORKSPACE of packages, each released by its own tag `<package>-vX.Y.Z`
+      // (2026-12-05). The `@vX.Y.Z` manager above never reads `@host-kit-v0.2.0`, so a consumer's
+      // git-URL pin of one package was a pin nobody bumped. depName is per package, the lookup is
+      // the repo's tags filtered to that package's prefix.
+      description: "groundwork package pinned by git URL tag (@<package>-vX.Y.Z)",
+      customType: "regex",
+      managerFilePatterns: [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/\\.(py|sh|bash|ps1|psm1)$/",
+        "/(^|/)(Docker|Container)file[^/]*$/",
+      ],
+      matchStrings: [
+        "https://github\\.com/mjdevaccount/groundwork(?:\\.git)?@(?<pkg>[a-z][a-z0-9-]*?)-v(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:[^\\w.-]|$)",
+      ],
+      depNameTemplate: "groundwork/{{{pkg}}}",
+      packageNameTemplate: "mjdevaccount/groundwork",
+      datasourceTemplate: "github-tags",
+      versioningTemplate: "semver",
+      extractVersionTemplate: "^{{{pkg}}}-v(?<version>\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
+      // host-kit's consumer config names the version its vendored copies were rendered by. Same
+      // depName as the CI line that installs that version, and its own group (packageRules,
+      // "groundwork host-kit alone"), so both move in ONE PR -- and that PR
+      // stays red on `host-kit vendor --check` until a session runs `host-kit vendor --write`:
+      // deliberate, like a sha256 table, no copy moves on text nobody re-rendered.
+      description: "host-kit pin in host-kit.toml",
+      customType: "regex",
+      managerFilePatterns: ["/(^|/)host-kit\\.toml$/"],
+      matchStrings: ["(?:^|\\n)pin\\s*=\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      depNameTemplate: "groundwork/host-kit",
+      packageNameTemplate: "mjdevaccount/groundwork",
+      datasourceTemplate: "github-tags",
+      versioningTemplate: "semver",
+      extractVersionTemplate: "^host-kit-v(?<version>\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
       description: "first-party kit pinned by GitHub release-asset URL (version in tag AND file name)",
       customType: "regex",
       managerFilePatterns: [
@@ -447,6 +484,10 @@
     // reports this one source URL, so one group holds them all -- a consumer pins siblings that share
     // a dependency at ONE commit anyway.
     { description: "first-party workspace groundwork (every package), one PR a day", matchSourceUrls: ["https://github.com/mjdevaccount/groundwork", "https://github.com/mjdevaccount/groundwork.git"], groupName: "groundwork", schedule: ["* 0-11 * * *"], minimumReleaseAge: null },
+    // host-kit OUT of that group, AFTER it on purpose (a later rule wins): its bump is red until a
+    // session re-renders the vendored copies, and grouped it would hold every other groundwork
+    // package's bump with it (the same reason the ci_kit gate binaries are not grouped, above).
+    { description: "groundwork host-kit alone: its bump waits on a re-render", matchDepNames: ["groundwork/host-kit"], groupName: "groundwork host-kit" },
 
     // ---- container images in compose files DEPLOY ON MERGE ---------------------------------
     // A consumer's compose may be shipped by a deploy reconciler within the hour, unattended.
