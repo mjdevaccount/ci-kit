@@ -73,6 +73,14 @@
   // (2026-11-12 03:21:47Z) was merged by Renovate two minutes after a session disarmed it and added
   // `autoland-off`. Ticking the PR's rebase box overrides the label for that one pass.
   stopUpdatingLabel: "autoland-off",
+  // The PR body's MACHINE-READ sections go BEFORE the release notes. Renovate's default order puts
+  // {{{changelogs}}} ahead of {{{configDescription}}} (the `**Automerge**: Enabled` line that the
+  // Mergify rule and ci_kit/pr_renovate.py read) and {{{controls}}} (the rebase checkbox). A big
+  // changelog pushes the body past GitHub's limit and the hosted Renovate cuts it at the end, so
+  // both sections vanish: a consumer's docker-tag PR (2026-12-05) sat green for five hours, never
+  // queued, its body ending "PR body was truncated to here" mid release notes. With this order a
+  // truncation can only cut release notes. Pinned by tests/test_renovate_pr_body_order.py.
+  prBodyTemplate: "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{configDescription}}}{{{controls}}}{{{changelogs}}}{{{footer}}}",
   // A relock commit is still Renovate's branch. Renovate will not auto-merge (or rebase) a branch
   // carrying a commit it did not author, and the relock workflows (ci-kit relock.yml and its
   // predecessors) commit as github-actions[bot] -- a consumer's #221 sat CLEAN, every check green,
