@@ -22,6 +22,7 @@ nothing else: plain flags, **no quotes** (they would stay literal) and no glob e
 | [`hidden-unicode.yml`](#hidden-unicodeyml) | `ci-hidden-unicode` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`declared-literal.yml`](#declared-literalyml) | `ci-declared-literal` + its selftest | [gates/secrets.md](gates/secrets.md) |
 | [`consumer-words.yml`](#consumer-wordsyml) | `ci-consumer-words` + its selftest | [gates/secrets.md](gates/secrets.md) |
+| [`consumer-words-pr.yml`](#consumer-words-pryml) | `ci-consumer-words-pr` + its selftest: a PR's commit messages, title and body | [gates/secrets.md](gates/secrets.md#ci-consumer-words-pr-what-a-squash-would-publish-before-it-does) |
 | [`mcp-contract.yml`](#mcp-contractyml) | `ci-mcp-contract` + its selftest: an MCP server's `tools/list` against its snapshot | [gates/structure.md](gates/structure.md#ci-mcp-contract) |
 | [`gitleaks.yml`](#gitleaksyml) | `ci-gitleaks` secret scan | [gates/secrets.md](gates/secrets.md) |
 | [`unlocked-installs.yml`](#unlocked-installsyml) | `ci-unlocked-installs` + its selftest | [gates/supply-chain.md](gates/supply-chain.md#ci-unlocked-installs-every-install-resolves-from-a-lock) |
@@ -163,6 +164,32 @@ jobs:
 |---|---|---|---|
 | `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
 | `args` | string | required | ci-consumer-words flags (--deny FILE, --path DIR repeatable, --binary-suffix .EXT); required |
+
+## consumer-words-pr.yml
+
+The consumer-word rule over what a squash merge would PUBLISH: the pull request's own commit messages
+(`git log head ^base`), its title and its body, before it merges ([gates/secrets.md](gates/secrets.md#ci-consumer-words-pr-what-a-squash-would-publish-before-it-does)).
+It checks out the whole history, writes the title and body from the event to files, asserts the scan
+RECEIPT (`commits>=1 texts=2 findings=0`), then runs the selftest. On any event but `pull_request` it
+says so and passes, so a caller can sit it under an aggregate that also runs on push.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited: a retitle is re-judged
+jobs:
+  pr-words:
+    permissions:
+      contents: read
+    uses: mjdevaccount/ci-kit/.github/workflows/consumer-words-pr.yml@v1
+    with:
+      deny: ci/consumer-words.json
+```
+
+| input | type | default | what |
+|---|---|---|---|
+| `runner` | string | `''` | JSON runs-on labels; '' = the caller's lane (doc-refs.yml's runner input says which). |
+| `deny` | string | required | the deny file ci-consumer-words reads (sha256 digests); required |
 
 ## declared-literal.yml
 

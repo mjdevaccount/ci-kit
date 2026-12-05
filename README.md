@@ -131,6 +131,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-hidden-unicode` | no invisible, bidi or control character in a tracked text file | [gates/secrets](docs/gates/secrets.md) |
 | `ci-declared-literal` | a literal that must live in one declared file appears nowhere else | [gates/secrets](docs/gates/secrets.md) |
 | `ci-consumer-words` | no file under the given paths names a word on the caller's digest deny-list | [gates/secrets](docs/gates/secrets.md) |
+| `ci-consumer-words-pr` | the same deny-list over a pull request's own commit messages, title and body: what a squash merge would publish | [gates/secrets](docs/gates/secrets.md) |
 | `ci-consumer-words-history` | the same deny-list over every blob, path, commit message and author on a revision's ancestry (pre-publication) | [gates/secrets](docs/gates/secrets.md) |
 
 </details>

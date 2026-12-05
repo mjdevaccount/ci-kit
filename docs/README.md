@@ -8,7 +8,7 @@ gate must prove it can fire, and the dependency policy. Everything else is a ref
 | page | gates |
 |---|---|
 | [gates/docs.md](gates/docs.md) | `ci-doc-lint`, `ci-manual-lint`, `ci-cog` |
-| [gates/secrets.md](gates/secrets.md) | `ci-secret-argv-lint`, `ci-gitleaks`, `ci-hidden-unicode`, `ci-declared-literal`, `ci-consumer-words`, `ci-consumer-words-history` |
+| [gates/secrets.md](gates/secrets.md) | `ci-secret-argv-lint`, `ci-gitleaks`, `ci-hidden-unicode`, `ci-declared-literal`, `ci-consumer-words`, `ci-consumer-words-history`, `ci-consumer-words-pr` |
 | [gates/ratchets.md](gates/ratchets.md) | `ci-line-cap`, `ci-function-clones`, `ci-dup-code`, `ci-test-standins`, `ci-untested-modules`, `ci-guards-have-tests`, `ci-http-clients`, `ci-sql-placement`, `ci-env-reads`, `ci-py-env-reads`, `ci-unread-fields`, `ci-guard-selfproof`, `ci-scaffold-coverage` |
 | [gates/structure.md](gates/structure.md) | `ci-blind-parse`, `ci-quarantine`, `ci-gate-lint`, `ci-setup-uv`, `ci-api-diff`, `ci-image-pr-filter`, `ci-migration-open-prs`, `ci-stage-imports`, `ci-claude-permissions` |
 | [gates/sql.md](gates/sql.md) | `ci-sql-casts`, `ci-pit-reads`, `ci-decimal-reads`, `ci-phantom-columns`, `ci-column-comments` (the `sql` extra) |
