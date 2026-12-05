@@ -907,12 +907,12 @@ def base_retry_warning(bots: tuple[str, ...], cap: int, max_in_flight: int) -> s
     return f"base-retry-bot-authors is set ({', '.join(bots)}) but {off}: the no-author case is OFF"
 
 
-def _train_tests(required_checks: str) -> tuple[tuple[str, ...], str]:
+def _train_tests(required: tuple[str, ...]) -> tuple[tuple[str, ...], str]:
     """(train-tests, why refused). A bad train-only input stops the TRAIN KICK, never the queue
     (reviewer 945 #3): the scheduler, hold, heal and labels keep running and the run ends red naming
     it (main); merge-train refuses the same value on its own."""
     tested = train_policy.tested_from(os.environ.get(train_policy.TESTS_ENV))
-    bad = train_policy.bad_tested(tested, pr_queue.check_names(required_checks))
+    bad = train_policy.bad_tested(tested, required)
     if bad:
         print(f"::error::train-tests refused, the train kick is OFF this pass: {bad}")
         return (), bad
@@ -937,14 +937,15 @@ def _review_pool(scarce: tuple[tuple[str, int], ...], ap: argparse.ArgumentParse
     return pool
 
 
-def _config_red(repo: str, required: tuple[str, ...], train_bad: str, summary: list[str]) -> int:
+def _config_red(repo: str, required: tuple[str, ...], train_bad: str, summary: list[str], auto: str = "") -> int:
     """1 when the caller's own inputs are wrong, AFTER the pass ran: a refused train-tests (the kick
-    was off), or a `required-checks` copy that drifted from branch protection (ci_kit/queue_drift.py)."""
+    was off), or a `required-checks` copy that drifted from branch protection (ci_kit/queue_drift.py).
+    `auto` = the line `required-checks: auto` read its list with: no copy, so nothing to drift."""
     red = 0
     if train_bad:
         summary.append(f"merge train: NOT KICKED, train-tests refused: {train_bad}")
         red = 1
-    line, drifted = queue_drift.check(repo, required, _gh_read)
+    line, drifted = (auto, False) if auto else queue_drift.check(repo, required, _gh_read)
     if line:
         summary.append(line)
     return 1 if drifted else red
@@ -964,6 +965,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="armed PRs tested against current main at once, lowest PR number first (0: every armed PR)")
     ap.add_argument("--required-checks", default=os.environ.get("CI_KIT_REQUIRED_CHECKS", ""),
                     help="comma-separated check names that count for the queue ('' : every check on the head;"
+                         " 'auto': read from the default branch's protection every run, exit 2 if unreadable;"
                          " default: env CI_KIT_REQUIRED_CHECKS, since names carry spaces)")
     ap.add_argument("--scarce-pools", default=os.environ.get("CI_KIT_SCARCE_POOLS", ""),
                     help='the PR scheduler: JSON {"pool-label": capacity} (ci_kit/pr_sched.py; empty: off)')
@@ -987,10 +989,12 @@ def main(argv: list[str] | None = None) -> int:
     if warn := base_retry_warning(bots, cap, args.max_in_flight):
         print(f"::warning::{warn}")
     fail_fast = os.environ.get("CI_KIT_HEAD_FAIL_FAST", "true").strip().lower() not in ("false", "0", "no")
-    train_tests, train_bad = _train_tests(args.required_checks)
+    # `auto` reads protection HERE, before anything acts: unread = exit 2 below, nothing updated
+    required, auto_line, unread = queue_drift.resolve(args.required_checks, args.repo, _gh_read)
+    train_tests, train_bad = ((), "") if unread else _train_tests(required)
     opts = Options(review_workflow=args.review_workflow, tracker=args.tracker, relock=args.relock,
                    label=args.label, max_in_flight=args.max_in_flight,
-                   required=pr_queue.check_names(args.required_checks),
+                   required=required,
                    rerun_limit=args.rerun_limit,
                    scarce=scarce, review_pool=_review_pool(scarce, ap, args.review_workflow),
                    preempt_after_min=args.preempt_after_min, head_stall_min=args.head_stall_min,
@@ -1012,7 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
                    update_held=os.environ.get("CI_KIT_UPDATE_HELD", "").strip().lower() in ("1", "true"),
                    head_fail_fast=fail_fast, head_wait_s=head_wait_s(fail_fast),
                    event=os.environ.get("CI_KIT_EVENT", "").strip())
-    summary: list[str] = []
+    # `auto` with protection unread: no list = the queue cannot judge a PR, so it did not look (2)
+    # and updates nothing, never every-check by default (ci_kit/queue_drift.py resolve)
+    summary: list[str] = [f"DID NOT FINISH: {auto_line}"] if unread else []
     relock: list[int] = []
     healing: list[dict] = []
     later: list[Callable[[list[str]], None]] = []
@@ -1020,9 +1026,11 @@ def main(argv: list[str] | None = None) -> int:
         # `later` goes to `run` whenever the held pass or the verdict wait is on -- and the wait is on
         # by DEFAULT (head fail-fast), so main hands it to every consumer; a double for `run` takes
         # it. Only with both off is the call the five-argument one
-        rc = run(args.repo, summary, relock, opts, healing, later) if opts.update_held or opts.head_wait_s > 0 else \
-            run(args.repo, summary, relock, opts, healing)
-        rc = max(rc, _config_red(args.repo, opts.required, train_bad, summary))
+        # max() calls left to right: the pass runs, THEN its config verdict appends to the summary
+        rc = 2 if unread else max(
+            run(args.repo, summary, relock, opts, healing, later) if opts.update_held or opts.head_wait_s > 0 else
+            run(args.repo, summary, relock, opts, healing),
+            _config_red(args.repo, opts.required, train_bad, summary, auto_line))
     except (subprocess.CalledProcessError, ValueError, KeyError) as e:
         # gh's stderr is the only place the cause is named (a token scope, a GraphQL limit);
         # without it the run says only "returned non-zero exit status 1" (2026-10-24)

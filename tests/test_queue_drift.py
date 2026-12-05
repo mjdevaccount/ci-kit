@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 
-from ci_kit import pr_autoupdate, queue_drift
+from ci_kit import pr_autoupdate, pr_queue, queue_drift
 from ci_kit.queue_drift import check as real_check
 
 SCRAPER = ["build-test", "dup-code / lint", "gitleaks (secret scan) / scan", "doc-refs / lint"]
@@ -121,3 +121,101 @@ def test_main_ends_a_drifted_pass_red_and_an_in_step_one_green(monkeypatch, caps
     # a matrix context's comma is part of its name (check_names, v1.79.1): listed, in step
     mx = ["pytest (ubuntu-latest, 3.12)", "lint"]
     assert _main(monkeypatch, ",".join(mx), _reader(mx)) == 0
+
+
+# ---- `required-checks: auto` (v1.113.0): no copy, read from protection every run
+
+def test_auto_reads_protection_sorted_and_drops_queue_position() -> None:
+    read = _reader([*SCRAPER, queue_drift.QUEUE_CONTEXT])
+    names, line, unread = queue_drift.resolve(" AUTO ", "o/r", read)
+    assert not unread and names == tuple(sorted(SCRAPER))
+    assert "auto" in line and "main" in line and str(len(SCRAPER)) in line
+    assert "repos/o/r/branches/main" in read.calls
+
+
+def test_auto_adds_a_ruleset_required_check_and_reads_the_named_base() -> None:
+    rules = [{"type": "required_status_checks",
+              "parameters": {"required_status_checks": [{"context": "review gate"}]}}]
+    read = _reader(SCRAPER, rules, branch="release")
+    names, _, unread = queue_drift.resolve("auto", "o/r", read, "release")
+    assert not unread and "review gate" in names and set(SCRAPER) <= set(names)
+    assert "repos/o/r" not in read.calls  # an explicit base is not re-read from the repo
+
+
+def test_a_newly_required_check_is_in_the_auto_list_on_the_next_run() -> None:
+    """The 2026-12-04 shape: protection gains a context no caller lists. A copy drifts (red);
+    `auto` carries it with no edit."""
+    grown = [*SCRAPER, "unlocked-installs / lint"]
+    assert real_check("o/r", tuple(SCRAPER), _reader(grown))[1]
+    names, _, unread = queue_drift.resolve("auto", "o/r", _reader(grown))
+    assert not unread and "unlocked-installs / lint" in names
+
+
+@pytest.mark.parametrize("why", ["no-summary", "branch-refused", "rules-refused", "repo-refused", "bad-rule"])
+def test_auto_with_protection_unread_is_did_not_look_never_every_check(capsys, why) -> None:
+    read = {"no-summary": _reader(None),
+            "branch-refused": _reader(SCRAPER, fail="/branches/"),
+            "rules-refused": _reader(SCRAPER, fail="/rules/"),
+            "repo-refused": _reader(SCRAPER, fail="repos/o/r"),
+            "bad-rule": _reader(SCRAPER, [{"type": "required_status_checks", "parameters": None}])}[why]
+    names, line, unread = queue_drift.resolve("auto", "o/r", read)
+    assert unread and names == () and "could not read" in line
+    assert "::error" in capsys.readouterr().out
+
+
+def test_auto_on_a_protection_requiring_nothing_is_every_check_with_a_warning(capsys) -> None:
+    names, _, unread = queue_drift.resolve("auto", "o/r", _reader([]))
+    assert not unread and names == ()
+    assert "::warning" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("raw", ["", "build-test,doc-refs / lint", "pytest (ubuntu-latest, 3.12),lint"])
+def test_an_explicit_list_reads_nothing_and_parses_as_before(raw) -> None:
+    read = _reader(SCRAPER)
+    names, line, unread = queue_drift.resolve(raw, "o/r", read)
+    assert names == pr_queue.check_names(raw) and line == "" and not unread
+    assert read.calls == []
+
+
+def test_main_auto_runs_with_protections_list_and_never_reports_drift(monkeypatch, capsys) -> None:
+    seen: list = []
+    monkeypatch.setattr(pr_autoupdate, "run", lambda repo, summary, relock, opts, *a: seen.append(opts) or 0)
+    monkeypatch.setattr(pr_autoupdate, "_gh_read", _reader(SCRAPER))
+    monkeypatch.setattr(queue_drift, "check", lambda *a: pytest.fail("auto has no copy to compare"))
+    monkeypatch.setenv("CI_KIT_REQUIRED_CHECKS", "auto")
+    for k in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "CI_KIT_TRAIN_TESTS"):
+        monkeypatch.delenv(k, raising=False)
+    assert pr_autoupdate.main(["--repo", "o/r"]) == 0
+    assert seen and seen[0].required == tuple(sorted(SCRAPER))
+    out = capsys.readouterr().out
+    assert "required-checks: auto" in out and "DRIFTED" not in out
+
+
+def test_main_auto_unread_exits_2_and_updates_nothing(monkeypatch, capsys, tmp_path) -> None:
+    out_file = tmp_path / "out"
+    monkeypatch.setattr(pr_autoupdate, "run", lambda *a: pytest.fail("the queue ran with no list"))
+    monkeypatch.setattr(pr_autoupdate, "_gh_read", _reader(SCRAPER, fail="/branches/"))
+    monkeypatch.setenv("CI_KIT_REQUIRED_CHECKS", "auto")
+    monkeypatch.setenv("CI_KIT_TRAIN_TESTS", "build-test")  # must not add a train-tests refusal
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert pr_autoupdate.main(["--repo", "o/r"]) == 2
+    out = capsys.readouterr().out
+    assert "DID NOT FINISH" in out and "could not read" in out and "train-tests refused" not in out
+    assert "relock=[]" in out_file.read_text() and "heal=[]" in out_file.read_text()
+
+
+def test_merge_train_auto_reads_its_base_and_unread_exits_2(monkeypatch) -> None:
+    from ci_kit.merge_train import cli
+    seen: list = []
+    monkeypatch.setattr(cli, "run", lambda o, p: seen.append((o, p)) or 0)
+    monkeypatch.setenv("CI_KIT_REQUIRED_CHECKS", "auto")
+    for k in ("GITHUB_STEP_SUMMARY", "CI_KIT_TRAIN_TESTS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(cli, "_gh_read", _reader(SCRAPER, branch="trunk"))
+    assert cli.main(["--repo", "o/r", "--base", "trunk", "--dry-run"]) == 0
+    o, p = seen[0]
+    assert o.required == tuple(sorted(SCRAPER)) and any("auto" in s for s in p.summary)
+    monkeypatch.setattr(cli, "_gh_read", _reader(None, branch="trunk"))
+    monkeypatch.setattr(cli, "run", lambda *a: pytest.fail("the train ran with no list"))
+    assert cli.main(["--repo", "o/r", "--base", "trunk", "--dry-run"]) == 2

@@ -20,6 +20,15 @@ and what is extra, and the pass ends red (1). The update itself still runs, the 
 train-tests. Unread (gh failed, no protection summary in the answer): a `::warning::` saying
 UNCHECKED. Never clean, but never red either: the pass exists to update PRs, and the daily audit
 exits 2 on anything it could not read. `required-checks: ''` (every check) has no copy to drift.
+
+`required-checks: auto` (v1.113.0) HAS NO COPY AT ALL. On 2026-12-04 a rollout added one required
+context to protection across eight repos and edited none of their callers: every queue went red on
+drift and armed PRs sat BEHIND for a day. A copy that a protection change cannot reach will drift
+again, so `auto` reads the list from the base branch's protection on every run, through the SAME
+two reads the drift check makes (`resolve`). There is nothing to compare, so no drift line. An
+unread protection is NOT the warning it is for a copy: with no list the queue cannot judge a PR at
+all, so the run exits 2 (did not look), never a silent fall back to "every check". An explicit list
+keeps working exactly as before.
 """
 from __future__ import annotations
 
@@ -29,6 +38,9 @@ from collections.abc import Callable
 
 from ci_kit.pr_hold import CONTEXT as QUEUE_CONTEXT
 from ci_kit.pr_hold import default_branch
+from ci_kit.pr_queue import check_names
+
+AUTO = "auto"
 
 Gh = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -69,6 +81,32 @@ def drift(required: tuple[str, ...], protected: frozenset[str]) -> tuple[list[st
     """(missing from the copy, extra in the copy), `queue/position` dropped from both. Pure."""
     want, have = set(protected) - {QUEUE_CONTEXT}, set(required) - {QUEUE_CONTEXT}
     return sorted(want - have), sorted(have - want)
+
+
+def is_auto(raw: str | None) -> bool:
+    """`required-checks: auto` (any case, any surrounding space). Pure."""
+    return str(raw or "").strip().lower() == AUTO
+
+
+def resolve(raw: str | None, repo: str, read: Gh, branch: str | None = None) -> tuple[tuple[str, ...], str, bool]:
+    """(check names, summary line, unread). An explicit list (or '') is parsed, nothing is read and
+    the line is ''. `auto` reads `branch` (default: the repo's default branch) and returns its
+    required contexts, sorted, `queue/position` dropped. unread=True: protection could not be read,
+    the line names it, and the caller exits 2 -- never a silent fall back to '' (every check)."""
+    if not is_auto(raw):
+        return check_names(raw), "", False
+    branch = branch or default_branch(repo, read)
+    protected = protected_contexts(repo, branch, read) if branch else None
+    if protected is None:
+        why = (f"required-checks: auto could not read repos/{repo}/branches/{branch or '<default>'} "
+               "(contents: read) or its rules, so the queue has no required checks to judge by")
+        print(f"::error title=required-checks::{why}")
+        return (), why, True
+    names = tuple(sorted(protected - {QUEUE_CONTEXT}))
+    if not names:
+        print(f"::warning title=required-checks::required-checks: auto read {branch}'s protection and it "
+              "requires no checks: the queue judges every check on the head, as with ''")
+    return names, f"required-checks: auto, {len(names)} read from {branch}'s protection {list(names)}", False
 
 
 def check(repo: str, required: tuple[str, ...], read: Gh) -> tuple[str, bool]:

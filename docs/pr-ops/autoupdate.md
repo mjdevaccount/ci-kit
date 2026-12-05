@@ -56,6 +56,16 @@ In step = one summary line. Drift = `::error::` naming what is missing and what 
 pass ends red after the update has run. Unreadable = `::warning::` UNCHECKED, never clean and
 never red.
 
+**`required-checks: auto` (v1.113.0): no copy at all.** On 2026-12-04 one rollout added a required
+context to protection in eight repos and edited none of their callers; every queue went red on drift
+and armed PRs sat BEHIND for a day. With `auto` the list is read from the default branch's
+protection on every run, through the same two reads (`queue_drift.resolve`), so a newly required
+check is in the queue's list on the next pass and there is nothing to drift. The summary prints the
+list it read. Unreadable is NOT a warning here: with no list the queue cannot judge a PR, so the pass
+updates nothing and exits 2 (`DID NOT FINISH`), never a silent fall back to `''`. A protection that
+requires no checks reads as `''` (every check) with a `::warning::`. An explicit list works exactly
+as before. `merge-train.yml` takes `auto` too and reads its `base` branch.
+
 ### The PR list (`ci_kit/pr_list.py`)
 
 The updater's open-PR list is ONE narrow GraphQL query (check-run name/status/conclusion, status

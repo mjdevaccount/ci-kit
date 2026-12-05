@@ -66,7 +66,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ci_kit import pr_list
+from ci_kit import pr_list, queue_drift
 from ci_kit.merge_train import RIDING, ops, phases, policy
 from ci_kit.merge_train import git as tgit
 from ci_kit.merge_train.ops import Opts, Pass, comment, fetch, label
@@ -146,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--base", default="main")
     ap.add_argument("--required-checks", default=os.environ.get("CI_KIT_REQUIRED_CHECKS", ""),
-                    help="comma-separated required check names (default env CI_KIT_REQUIRED_CHECKS; '' = every check)")
+                    help="comma-separated required check names (default env CI_KIT_REQUIRED_CHECKS; '' = every check;"
+                         " 'auto' = read from --base's protection every run, exit 2 if unreadable)")
     ap.add_argument("--max-batch", type=int, default=8)
     ap.add_argument("--min-batch", type=int, default=2)
     ap.add_argument("--stale-minutes", type=float, default=90)
@@ -161,7 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.min_batch < 2:
         ap.error("--min-batch must be >= 2 (one PR is what auto-merge is for)")
-    required = policy.check_names(a.required_checks)
+    # `auto` (v1.113.0): the base branch's protection, read before anything acts; unread = exit 2
+    required, auto_line, unread = queue_drift.resolve(a.required_checks, a.repo, _gh_read, a.base)
+    if unread:
+        print(f"- DID NOT FINISH: {auto_line}")
+        return 2
     tested = policy.tested_from(os.environ.get(policy.TESTS_ENV))  # env, never a flag: an older @v1 refuses one
     if why := policy.bad_tested(tested, required):
         ap.error(why)
@@ -170,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
              review_workflow=a.review_workflow, train_workflow=a.train_workflow, run_id=a.run_id,
              dry_run=a.dry_run)
     p = Pass()
+    if auto_line:
+        p.say(auto_line)
     try:
         rc = run(o, p)
     except (subprocess.CalledProcessError, ValueError, KeyError, OSError) as e:
