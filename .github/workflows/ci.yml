@@ -390,6 +390,14 @@ jobs:
           plant 'pip install --require-hashes --no-deps -r requirements.lock' '& $py -m pip install --require-hashes --no-deps -r $lock'
           uvx --quiet --from . ci-unlocked-installs --root "$d" && rc=0 || rc=$?
           [ "$rc" = 0 ] || { echo "::error::the locked spelling gave rc=$rc (want 0)"; exit 1; }
+          # an installer behind a process wrapper (a retry clock): Scorecard reads nothing there, the
+          # kit must -- the workflow row fires, the locked PowerShell line stays quiet
+          # shellcheck disable=SC2016
+          plant 'timeout 45 pip install -r requirements.txt' '& $py -m pip install --require-hashes --no-deps -r $lock'
+          uvx --quiet --from . ci-unlocked-installs --root "$d" > "$RUNNER_TEMP/ui.out" 2>&1 && rc=0 || rc=$?
+          cat "$RUNNER_TEMP/ui.out"
+          [ "$rc" = 1 ] || { echo "::error::a wrapped unlocked install gave rc=$rc (want 1)"; exit 1; }
+          grep -qF 'NEW: .github/workflows/ci.yml|pip now 1' "$RUNNER_TEMP/ui.out" || { echo "::error::the wrapped pip did not fire (or counted twice)"; exit 1; }
       - name: ci-tf-seed cold then warm (fixture lock, the live registry)
         run: |
           set -euo pipefail

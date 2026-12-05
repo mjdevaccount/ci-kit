@@ -207,3 +207,30 @@ def test_pip_judgement_matches_scorecard() -> None:
     locked = ["./dist/x-1.0-py3-none-any.whl", "dist/*.whl", "--require-hashes -r requirements.txt"]
     assert all(ui.pip_unlocked(a) for a in unlocked)
     assert not any(ui.pip_unlocked(a) for a in locked)
+
+
+WRAPPED_WF = ("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+              "      - uses: actions/checkout@v4\n"
+              "      - run: |\n"
+              "          for attempt in 1 2 3; do\n"
+              '            timeout --kill-after=5 45 python3 -m pip install --quiet '
+              '"kit @ git+https://example.invalid/kit@v1.0.0" && exit 0\n'
+              "          done\n")
+
+
+def test_installer_behind_a_wrapper_fires_when_scorecard_reads_nothing(new_repo, monkeypatch, capsys) -> None:
+    # Scorecard 5.7.0 judged nothing behind `timeout` (planted 2026-12-05): only the checkout comes back
+    repo = tracked_repo(new_repo, {".github/workflows/ci.yml": WRAPPED_WF})
+    stub(monkeypatch, CHECKOUT)
+    rc, out = gate(repo, capsys)
+    assert rc == 1, out
+    assert "NEW: .github/workflows/ci.yml|pip now 1, baseline 0 -- L9 [kit]" in out, out
+
+
+def test_wrapped_installer_scorecard_does_read_is_counted_once(new_repo, monkeypatch, capsys) -> None:
+    # a wrapper Scorecard DOES see (a `run: |` block line is exact): the kit's site drops one for one
+    repo = tracked_repo(new_repo, {".github/workflows/ci.yml": WRAPPED_WF})
+    stub(monkeypatch, CHECKOUT, finding(".github/workflows/ci.yml", 9, snippet="python3 -m pip install --quiet kit"))
+    rc, out = gate(repo, capsys)
+    assert rc == 1, out
+    assert "NEW: .github/workflows/ci.yml|pip now 1, baseline 0" in out and "now 2" not in out, out
