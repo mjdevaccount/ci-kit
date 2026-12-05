@@ -31,7 +31,7 @@ jobs:
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.12"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - run: uv sync --frozen --all-extras   # the sql extra: ci_kit.sql needs sqlglot
       # docs/versioning.md's rule: `version` in pyproject.toml moves with each vX.Y.Z tag. Nothing checked
       # it, so v1.6.1, v1.7.0 and v1.7.1 were all cut from commits that still said 1.6.0. A tag is
@@ -371,7 +371,7 @@ jobs:
             a:
               runs-on: ubuntu-latest
               steps:
-                - uses: actions/checkout@v4
+                - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
                 - run: $1
           EOF
             echo "$2" > "$d/ops/install.ps1"
@@ -482,7 +482,7 @@ jobs:
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.12"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - run: uv sync --frozen --all-extras
       - run: uv run pytest -q -p no:cacheprovider -rs tests/test_merge_train_live_github.py
 
@@ -503,7 +503,7 @@ jobs:
       - name: renovate-config-validator --strict on the preset and this repo's renovate.json
         env:
           # renovate: datasource=npm depName=renovate
-          RENOVATE_VERSION: 45.15.1
+          RENOVATE_VERSION: 45.15.3
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict --no-global renovate/default.json5 renovate.json
 
   # ci-kit's own dependency-review reusable, called the way the public consumers call it: a PR
