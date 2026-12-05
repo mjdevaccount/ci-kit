@@ -6,6 +6,7 @@ sealed VM has no node, so the review gate's `npm install -g @anthropic-ai/claude
 """
 from __future__ import annotations
 
+import pathlib
 import re
 
 SETUP_NODE = "actions/setup-node@"
@@ -15,9 +16,25 @@ SETUP_NODE = "actions/setup-node@"
 NODE_TOOL = re.compile(r"(^|[\s|;&(`'\"/])(npm|npx|node|pnpm|yarn|corepack)(?=$|[\s|;&)`'\"])")
 
 
-def runs_node(script: str) -> bool:
-    """True when a non-comment line of a `run:` script invokes a node tool."""
-    return any(NODE_TOOL.search(line) for line in script.splitlines() if not line.lstrip().startswith("#"))
+# a step that runs one of the kit's own shell scripts (`bash "$KIT/ci_kit/x.sh"`) runs whatever that
+# script runs: 1.105.0 moved the Claude Code install into ci_kit/claude_code_install.sh, and a check
+# reading only the step text went blind to the `npm ci` inside it
+KIT_SCRIPT = re.compile(r"ci_kit/([\w.-]+\.sh)\b")
+KIT_DIR = pathlib.Path(__file__).resolve().parent.parent / "ci_kit"
+
+
+def runs_node(script: str, _seen: frozenset[str] = frozenset()) -> bool:
+    """True when a non-comment line of a `run:` script invokes a node tool, directly or through a
+    ci_kit/*.sh script it runs. A named kit script that is not on disk raises: unreadable is not clean."""
+    for line in script.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if NODE_TOOL.search(line):
+            return True
+        for name in KIT_SCRIPT.findall(line):
+            if name not in _seen and runs_node((KIT_DIR / name).read_text(encoding="utf-8"), _seen | {name}):
+                return True
+    return False
 
 
 def is_setup_node(step: dict) -> bool:

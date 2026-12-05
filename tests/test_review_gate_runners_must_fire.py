@@ -17,7 +17,7 @@ import pathlib
 
 import _runners
 import yaml
-from _workflow_node import is_setup_node, node_faults
+from _workflow_node import is_setup_node, node_faults, runs_node
 
 WORKFLOW = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / "review-gate.yml"
 SECURE = _runners.SECURE
@@ -115,7 +115,7 @@ def test_fires_when_setup_node_is_dropped() -> None:
 def test_fires_when_npm_moves_above_setup_node() -> None:
     job = _jobs()["review"]
     steps = job["steps"]
-    i = next(n for n, s in enumerate(steps) if "npm install" in str(s.get("run", "")))
+    i = next(n for n, s in enumerate(steps) if runs_node(str(s.get("run", ""))))
     steps.insert(0, steps.pop(i))
     assert toolchain_faults(job)
 

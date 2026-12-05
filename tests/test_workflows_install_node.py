@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import pathlib
 
+import pytest
 import yaml
-from _workflow_node import SETUP_NODE, node_faults
+from _workflow_node import SETUP_NODE, node_faults, runs_node
 
 WORKFLOWS = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
 
@@ -30,6 +31,18 @@ def test_the_check_sees_the_review_gate_install() -> None:
     for job in wf["jobs"].values():
         job["steps"] = [s for s in job.get("steps") or [] if not str(s.get("uses", "")).startswith(SETUP_NODE)]
     assert node_faults(wf)
+
+
+def test_a_kit_script_that_runs_node_is_node_tooling() -> None:
+    # 1.105.0: the CLI install moved into ci_kit/claude_code_install.sh (`npm ci` inside); the
+    # step text alone no longer names npm, so the check follows the script it runs
+    assert runs_node('bash "$KIT/ci_kit/claude_code_install.sh" "$V"')
+    assert not runs_node("# bash ci_kit/claude_code_install.sh")
+
+
+def test_a_named_kit_script_that_is_missing_is_not_clean() -> None:
+    with pytest.raises(OSError):
+        runs_node("bash ci_kit/no_such_script.sh")
 
 
 def _early(run: str) -> dict:
