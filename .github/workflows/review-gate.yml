@@ -156,8 +156,9 @@ on:
       claude-code-version:
         description: the subscription transport's pinned Claude Code CLI
         type: string
-        # renovate: datasource=npm depName=@anthropic-ai/claude-code
-        default: 2.1.332
+        # LOCKED (2026-12-05): ci_kit/npm/claude-code/package-lock.json IS the version (npm ci,
+        # integrity-checked; Renovate moves it). Empty = the lock; any other value fails the install.
+        default: ''
       kit-ref:
         description: the ci-kit ref whose ci_kit.review grades the PR (a tag, branch or sha)
         type: string
@@ -686,8 +687,9 @@ jobs:
         if: steps.admit.outputs.defer != 'true' && needs.decide.outputs.credential == 'oauth'
         continue-on-error: true
         env:
+          KIT: ${{ steps.kit.outputs.dir }}
           CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
-        run: npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" && claude --version
+        run: bash "$KIT/ci_kit/claude_code_install.sh" "$CLAUDE_CODE_VERSION"
 
       - name: Review
         id: review

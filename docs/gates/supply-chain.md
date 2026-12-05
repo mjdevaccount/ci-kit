@@ -155,6 +155,24 @@ nobody (the kit's uv / pipx rules still read them). Text the kit reads as shell 
 baseline it with a reason. No lint sees a command nobody committed; that
 one belongs to a runtime probe of the live service.
 
+### Which lock: the fix, per shape
+
+| the install | the lock | installed with |
+|---|---|---|
+| PyPI-only requirements | `requirements.in` -> `uv pip compile --universal --generate-hashes --python-version=X.Y --output-file=requirements.lock requirements.in` (the header Renovate's pip-compile manager re-runs) | `pip install --require-hashes --no-deps -r requirements.lock` |
+| **any VCS / git dependency** (`pkg @ git+https://...@tag`) | a **uv project lock**: `pyproject.toml` (the git source in `[tool.uv.sources]`) + `uv.lock`, which pins the source by **commit SHA** and every PyPI package by hash | `uv sync --locked` (or `--frozen` where the lock is known current) |
+| a project already on uv | `uv.lock` | `uv sync --locked` / `--frozen`; `UV_LOCKED=1` job-wide for `uv run` |
+| a tool binary in an image (`pip install uv==X`) | none needed: copy it from the tool's own image, **pinned by digest** | `COPY --from=ghcr.io/astral-sh/uv:X.Y.Z@sha256:... /uv /uvx /usr/local/bin/` |
+| a global npm CLI (`npm install -g x@1`) | a `package.json` + `package-lock.json` of its own (this kit: `ci_kit/npm/<tool>/`) | `npm ci --prefix <copy>`, its `node_modules/.bin` on `PATH` |
+| an npm project | `package-lock.json` | `npm ci` |
+
+**Why the VCS row is not `--require-hashes`**: pip and `uv pip` both refuse a hash for a VCS
+requirement (a git checkout has no artifact to hash), so a requirements file that names one cannot
+be installed `--require-hashes` at all: the whole file falls back to unhashed. A uv project lock is
+the shape that pins both halves: the git source to the commit its tag resolved to (a moved tag does
+not move the install) and the PyPI tree by hash. Renovate moves both (its `pep621` manager for the
+direct pins, `lockFileMaintenance` for the transitive tree).
+
 Reusable: [`unlocked-installs.yml`](../reusable-workflows.md#unlocked-installsyml).
 
 ## `ci-dep-census`: who locks a package, across repos
