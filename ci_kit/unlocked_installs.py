@@ -622,7 +622,7 @@ _BASH_LINE = re.compile(r"line (\d+): (.*)")
 def _shell_verdict(root: pathlib.Path, s: Site) -> Site:
     """An `unparsed` site in a .sh / .bash file (or a sh / bash shebang) gets `bash -n`'s own verdict.
     Scorecard says only "Possibly incomplete results", which reads like a tool fault; when the WHOLE
-    file is not valid shell it is a real defect (home-host observer/deploy.sh 2026-12-05: one
+    file is not valid shell it is a real defect (a consumer deploy script 2026-12-05: one
     apostrophe in a comment inside a single-quoted `ssh '...'` script closed the quote, and the deploy
     would have died mid-run). bash's line is where the parse broke, usually after the stray quote.
     A file bash parses keeps Scorecard's text: the failure was in a nested string it re-parsed."""
