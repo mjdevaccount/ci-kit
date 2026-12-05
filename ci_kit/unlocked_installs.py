@@ -187,6 +187,11 @@ _DATA_CMDS = re.compile(
     r"^(?:echo|printf|print|say|Write-\w+|throw|die|log\w*|warn\w*|err\w*|fail\w*|info|notice|"
     r"grep|egrep|rg|Select-String|::\w+)$", re.IGNORECASE)
 _SEP_END = re.compile(r"(?:&&|\|\||[;|(]|\$\()\s*$")
+#: where the statement holding a quoted string starts: a list operator, or a block / group bracket
+#: (`if (...) { throw "..."`, `( echo "..." )`, a `case` arm `x) echo "..."`)
+_STMT_SPLIT = re.compile(r"&&|\|\||[;|{}()]")
+#: a compound-command keyword that heads a statement before its command word (`then echo "..."`)
+_STMT_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!"})
 _YAML_KEY = re.compile(r"^\s*(?:-\s+)?([A-Za-z_][\w.-]*):(?:\s|$)")
 _CMD_END = re.compile(r"&&|\|\||[;|)]")
 _VALUE_OPTS = frozenset({
@@ -376,7 +381,12 @@ def runs_here(cmd: str, inside: list[bool], i: int) -> bool:
     before = cmd[:q].rstrip()
     if before.endswith(("=", "-m", "--message")):
         return False
-    segment = re.split(r"&&|\|\||[;|]", before)[-1].split()
+    # the command word of the statement the string belongs to: after its last list operator or
+    # block bracket, past any compound keyword (1.106.0: `if ($rc) { throw "uv sync failed" }` read
+    # `if` as the command and counted the message; so did `...; then echo "uv sync failed"`)
+    segment = _STMT_SPLIT.split(before)[-1].split()
+    while segment and segment[0] in _STMT_KEYWORDS:
+        segment = segment[1:]
     return not (segment and _DATA_CMDS.match(segment[0].lstrip("@&")))
 
 
@@ -634,6 +644,9 @@ def _dedupe(kit: list[Site], sc: list[Site]) -> list[Site]:
 
 # --------------------------------------------------------------------------- selftest
 _KIT_BAD = {
+    # a block bracket or compound keyword before a string that IS run still counts (1.106.0)
+    "block.sh": ('if [ -n "$x" ]; then bash -c "uv sync"; fi\n{ sh -c "uv sync"; }\n', 2),
+    "block.ps1": ('if ($x) { uv sync }\nif ($y) { & bash -c "uv sync" }\n', 2),
     "a.ps1": ("& $py -m pip install -q -r $req\n"
               "pip install fastapi\n"
               "npm install -g @x/y@1.2.3\n"
@@ -684,6 +697,9 @@ _KIT_GOOD = {
                'msg="uv sync failed"\ngit commit -m "uv sync"\ngrep -q "uv pip install" log.txt\n'),
     "Makefile": '\t@echo "  install    uv sync (deps + dev)"\n',
     "m.ps1": "Write-Warning ('not installed: uv tool install \"somepkg[extra]\"')\nthrow \"run: uv sync\"\n",
+    "throw.ps1": 'if ($LASTEXITCODE -ne 0) { throw "uv sync into $prefix failed (rc $LASTEXITCODE)" }\n',
+    "then.sh": ('if [ -n "$x" ]; then echo "uv sync failed"; fi\nfor r in a b; do echo "uv pip install $r"; done\n'
+                'case "$1" in sync) printf "%s\\n" "uv sync is the fix" ;; esac\n{ echo "npm install x"; }\n'),
     "env.sh": "export UV_FROZEN=1\nuv sync\n",
     "wrapok.sh": ("timeout 45 python3 -m pip install --require-hashes --no-deps -r requirements.lock\n"
                   "sudo apt-get install -y curl\n"

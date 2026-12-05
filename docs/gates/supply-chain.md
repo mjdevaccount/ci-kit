@@ -128,7 +128,10 @@ A kit command word inside a quoted string is data (`echo "uv sync failed"`, `msg
 "..."`, `grep "..."`) unless it sits at a command position of that string, which is then handed to
 a shell: `ssh host "cd x && uv sync"`, `bash -c 'uv sync'`, YAML `run: "uv sync"`, `"$(uv sync)"`. A
 Dockerfile exec-form `RUN ["uv", "sync"]` is read as its command; a YAML key other than `run:` (a
-step `name:`) is data.
+step `name:`) is data. The command a string belongs to is the first word of its statement: after the
+last `&&` `||` `;` `|` or block bracket `{ } ( )`, past a compound keyword (`then`, `do`, `else`,
+`if`, ...). So `if ($rc) { throw "uv sync failed" }` and `...; then echo "uv sync failed"` are data
+(1.106.0; before, the statement's `if` / `then` was read as the command and the message counted).
 `dotnet restore -p:RestoreLockedMode=true` is a locked restore (Scorecard accepts only
 `--locked-mode`), so it does not count.
 
