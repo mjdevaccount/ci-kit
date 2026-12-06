@@ -16,6 +16,8 @@ THE SHAPE, one module per job:
   * github.py  -- the GitHub reads both callers share: the PR, and "did the caller's review gate
                   PASS at this exact head" (the gate's own workflow runs, never a comment).
   * cli.py     -- `ci-merge-train`, one pass of the state machine (finalize / judge / compose).
+  * watch.py   -- the OUTSIDE watcher: a stuck rider, an unfinalized train, a constituent closed
+                  but not landed, a stray rider (pure; the caller does the I/O).
 The review gate's train path is ci_kit/review/train.py, which calls git.verify + github.
 
 THE TRAILERS are the binding between a train commit and its PR: `Merge-Train-PR: <n>` and

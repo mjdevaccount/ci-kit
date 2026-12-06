@@ -24,6 +24,7 @@ gate must prove it can fire, and the dependency policy. Everything else is a ref
 | [pr-ops/merge-train.md](pr-ops/merge-train.md) | `ci-merge-train` |
 | [pr-ops/push-token.md](pr-ops/push-token.md) | the push token (GitHub App or PAT), its record line, generic names, runner pools |
 | [review-gate.md](review-gate.md) | the pre-merge model review gate (the `review` extra) |
+| [ghplane.md](ghplane.md) | `ci-gh-minutes` and the GitHub-plane detectors for one owner's fleet (the `ghplane` extra) |
 | [runners.md](runners.md) | `ci-runners`: self-hosted runner capacity (the `runners` extra) |
 | [github-apps.md](github-apps.md) | `ci-app-audit`: GitHub Apps declared and held to live (the `apps` extra); reading the pr-token record (`ci-pr-token-check`) |
 | [repo-settings.md](repo-settings.md) | `ci-repo-settings-audit`: an account's repository security settings declared and held to live (the `apps` extra) |

@@ -160,7 +160,7 @@ wheels = [
 
 [[package]]
 name = "ci-kit"
-version = "1.113.3"
+version = "1.114.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -170,6 +170,9 @@ apps = [
 ]
 cog = [
     { name = "cogapp" },
+]
+ghplane = [
+    { name = "pyyaml" },
 ]
 lock = [
     { name = "packaging" },
@@ -204,11 +207,12 @@ requires-dist = [
     { name = "pydantic-ai-slim", extras = ["anthropic"], marker = "extra == 'review'", specifier = ">=2.57,<3" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'apps'", specifier = ">=2.10" },
     { name = "pyyaml", marker = "extra == 'apps'", specifier = ">=6.0.2" },
+    { name = "pyyaml", marker = "extra == 'ghplane'", specifier = ">=6.0.2" },
     { name = "pyyaml", marker = "extra == 'runners'", specifier = ">=6.0.2" },
     { name = "pyyaml", marker = "extra == 'workflow'", specifier = ">=6.0.2" },
     { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=30.13" },
 ]
-provides-extras = ["sql", "workflow", "cog", "lock", "runners", "review", "apps"]
+provides-extras = ["sql", "workflow", "cog", "lock", "runners", "review", "apps", "ghplane"]
 
 [package.metadata.requires-dev]
 dev = [
