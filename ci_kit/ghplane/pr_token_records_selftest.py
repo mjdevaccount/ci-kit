@@ -233,6 +233,12 @@ def _selftest_discovery() -> list[str]:
     d = token_workflows({KIT: kit, "mjdevaccount/shared-ci": {"wrap.yml": ld(deep)}, cb: {"upd.yml": ld(upd)}})
     if d.unresolved.get(cb) != {"upd.yml": ["mjdevaccount/other/x.yml"]}:
         f.append(f"an unloaded repo two calls down was not UNRESOLVED on the caller: {d.unresolved}")
+    # A consumer under ANOTHER owner than ci-kit's: its direct call is found, and its own owner's
+    # unloaded wrapper is UNRESOLVED (the owners followed are the trees read, never one hard-coded).
+    ext = "on: {pull_request: {}}\njobs:\n  u: {uses: acme/wrap/.github/workflows/wrap.yml@v1, secrets: inherit}\n"
+    d = token_workflows({KIT: kit, "acme/app": {"pr-autoupdate.yml": ld(_TD_AUTOUPDATE)}, "acme/caller": {"upd.yml": ld(ext)}})
+    if d.callers.get("acme/app") != {"pr-autoupdate.yml": both} or d.unresolved.get("acme/caller") != {"upd.yml": ["acme/wrap/wrap.yml"]}:
+        f.append(f"another owner's consumer was not discovered, or its unloaded wrapper not UNRESOLVED: {d.callers} {d.unresolved}")
     # R3-3: the wrapper drops the key -> the two-hop caller's path names the wrapper's job.
     d = token_workflows({**trees, "mjdevaccount/shared-ci": {"wrap.yml": ld(wrap.replace(", secrets: inherit", ""))}})
     if d.wiring.get(cb, {}).get("upd.yml") != [{"repo": "mjdevaccount/shared-ci", "file": "wrap.yml", "job": "u",

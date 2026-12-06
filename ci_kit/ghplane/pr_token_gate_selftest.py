@@ -32,7 +32,7 @@ def _g(w, *args: str, registry=(_TD,), now=RS._NOW, clock=None, slug: str = "mjd
 def cases() -> list[str]:
     f: list[str] = []
     for fn in (_args, _ready, _window, _never_reached, _executions, _round6, _round7, _limits, _model, _scenarios,
-               _blind, _static, _untouched, _crash):
+               _blind, _static, _untouched, _crash, _other_owner):
         f += [f"[{fn.__name__}] {x}" for x in fn()]
     return f
 
@@ -45,6 +45,20 @@ def _died(rid: int) -> str:
     """What ONLY a standing never-reached finding prints: its run URL and the finding (R7-F4: GATE_RULE,
     printed on every run, holds "never reached its token step", so that substring proves nothing)."""
     return f"https://x/runs/{rid}: the job started and never reached its token step"
+
+
+def _other_owner() -> list[str]:
+    """A gated repo under ANOTHER owner than ci-kit's, reaching ci-kit through its OWN `./` wrapper: the
+    gate follows the gated repo's owner and ci-kit's, so the token jobs are found -- never 'nothing to
+    prove' because the wrapper's owner was not the one hard-coded."""
+    wrap = ("on: {workflow_call: {}}\njobs:\n  u: {uses: mjdevaccount/ci-kit/.github/workflows/pr-autoupdate.yml@v1, "
+            "secrets: inherit}\n")
+    w = RS._World(td_tree={"pr-autoupdate.yml": "on: {pull_request: {}}\njobs:\n  update: {uses: "
+                                                "./.github/workflows/wrap.yml, secrets: inherit}\n", "wrap.yml": wrap})
+    rc, out = _g(w, slug="acme/app", registry=("acme/app",))
+    if "nothing to prove" in out or "a pr-token step" in out:  # rc 2 here = no runs in the fake: past discovery
+        return [f"a consumer under another owner, through its own wrapper, was not followed: rc {rc} {out[:300]}"]
+    return []
 
 
 def _args() -> list[str]:
