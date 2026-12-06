@@ -167,7 +167,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 | `ci-quarantine` | every quarantined test carries a reason, an issue and an unexpired date | [gates/structure](docs/gates/structure.md) |
 | `ci-gate-lint` | a job that can skip funnels into one always-run aggregate; `--callers`: a reusable's caller grants the permissions it declares (`workflow` extra) | [gates/structure](docs/gates/structure.md) |
 | `ci-setup-uv` | every `astral-sh/setup-uv` step installs one exact, Renovate-annotated uv from GitHub Releases, never `latest` (`workflow` extra) | [gates/structure](docs/gates/structure.md#ci-setup-uv) |
-| `ci-selftests-run` | every tracked `.py`/`.ps1` that declares a selftest is RUN by a workflow step that reaches it (directly or through a caller's selftest), waivers with reasons, and the gate itself runs in main mode | [gates/structure](docs/gates/structure.md#ci-selftests-run) |
+| `ci-selftests-run` | every tracked `.py`/`.ps1` that declares a selftest is RUN by a workflow step that reaches it (directly or through a caller's selftest), waivers with reasons, and the gate itself runs in main mode (`workflow` extra) | [gates/structure](docs/gates/structure.md#ci-selftests-run) |
 | `ci-api-diff` | a committed OpenAPI contract may grow, never break (oasdiff) | [gates/structure](docs/gates/structure.md) |
 | `ci-mcp-contract` | an MCP server's `tools/list` equals its committed snapshot, and every tool is described and annotated (pinned MCP Inspector CLI) | [gates/structure](docs/gates/structure.md#ci-mcp-contract) |
 | `ci-image-pr-filter` | every Dockerfile COPY is listed in the image PR build's paths-filter (`workflow` extra) | [gates/structure](docs/gates/structure.md) |

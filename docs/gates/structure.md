@@ -246,6 +246,11 @@ passing check and an unrun one look the same from outside. Over every tracked `.
 - The gate itself must run in MAIN mode somewhere (`ci-selftests-run` / `ci_kit.selftests_run`,
   or `--gate-name` for a consumer wrapper).
 
+Kit action steps are read from parsed YAML (the `workflow` extra): a step counts only when its
+`uses:` is `./` or `<owner>/ci-kit@<ref>`, so another action's `tool:`/`args:` runs nothing. With
+no `--workflow`, every tracked workflow counts as coverage, dispatch- and schedule-only ones too;
+pass `--workflow` for the merge-gating workflow(s) when that matters.
+
 Exit 2 when git cannot list the tree, no workflow exists, the waiver file is malformed,
 PowerShell is missing while `.ps1` files are tracked, or a tracked language declares no selftest
 at all (a blind run in that language, not a clean one).
