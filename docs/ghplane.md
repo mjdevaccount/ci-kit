@@ -18,6 +18,7 @@ dependencies = ["ci-kit[ghplane] @ git+https://github.com/mjdevaccount/ci-kit@v1
 | `hosted_spend` | the dollar line: page when a UTC day's private GROSS spend passes a budget | `run(rows, state_path, pager, budget_usd=..., hint=...)`; the pager is `pager(title, body) -> (ok, err)` |
 | `ci_minutes` | `ci-gh-minutes`: billed minutes per workflow and per JOB from job timings | `--repo OWNER/NAME` (repeatable), `--since/--until/--days` |
 | `queue_orphans` | a queued run whose Mergify merge-queue draft branch is gone (cancelled with `act`) | `sweep(slug, read, write, act)` |
+| `gh_net` | `gh` over a network that blinks: the ONE retried read (`read`, `whoami`, `ride`), bounded per run, and the ONE namer of why `gh` failed (`classify`, `why`); needs `tenacity` (the `ghplane` extra) | `read(call, argv)` where `call(argv) -> (rc, out[, err])` is the caller's own gh runner; `reset(budget_s=...)` starts a run |
 | `ci_kit.merge_train.watch` | the merge train's outside watcher: stuck rider, unfinalized train, unlanded constituent, stray rider | the caller does the I/O and passes the PR lists |
 
 ## The contract

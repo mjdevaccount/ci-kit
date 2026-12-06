@@ -15,6 +15,7 @@ MODULES = [
     "ci_kit.ghplane.hosted_minutes",
     "ci_kit.ghplane.ci_minutes",
     "ci_kit.ghplane.queue_orphans",
+    "ci_kit.ghplane.gh_net",
     "ci_kit.merge_train.watch",
 ]
 
