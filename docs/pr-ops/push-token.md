@@ -120,6 +120,13 @@ token job onto another pool); else `ubuntu-latest`. The secure pool runs in the 
 exactly the pools it ran on before. Secret-holding jobs never run on the shared `CI_RUNNER` pool
 ([reusable-workflows.md](../reusable-workflows.md#runs-on)).
 
+**uv is installed BOUNDED on the secure pool (v1.113.2).** Its runners start every job with an
+empty tool cache, so each job downloads uv, and a stalled CDN flow (one in ~5 on 2026-12-06)
+outlasted ci-green's job timeout: the advance was cancelled and nothing re-fires a `workflow_run`
+job. Every secure job that runs the composite now tries setup-uv twice at 1 min each, a NEW flow
+the second time, before it; the composite's own setup-uv is then a tool-cache hit
+(`tests/test_secure_uv_bounded_must_fire.py`; the measurements are in `ci-green.yml`).
+
 `sealed-runner` needs `kit-ref` at v1.40.0 or later: an older pinned kit's `pr_admit` reads the
 JSON list as ONE label, which names no pool, so the review never parks, silently.
 

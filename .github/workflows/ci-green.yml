@@ -102,7 +102,7 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ${{ inputs.secure-runner && fromJSON(inputs.secure-runner) || vars.CI_SECURE_RUNNER && fromJSON('["self-hosted","home-secure"]') || 'ubuntu-latest' }}
     environment: ${{ (inputs.secure-runner || vars.CI_SECURE_RUNNER) && 'ci-secure' || '' }}
-    timeout-minutes: 5
+    timeout-minutes: 7
     steps:
       # the App or the PAT (v1.37.0, ci_kit/pr_token.py): empty is still RED (ci-green NOT advancing),
       # and `workflows: write` is what lets a push over `.github/workflows/**` through
@@ -118,6 +118,38 @@ jobs:
           token: ${{ steps.token.outputs.token }}
           # the ancestry checks need main's history and the branch's; the tool fetches the branch
           fetch-depth: 0
+      # uv, BOUNDED (v1.113.2, 2026-12-06). The secure pool's runners start every job with an EMPTY
+      # tool cache (it mounts no uv-tool cache, unlike the shared pool), so the composite's setup-uv
+      # downloads uv on every job -- and setup-uv has no stall timeout, nor does a composite step
+      # take timeout-minutes. A stalled flow is not an error: on 2026-12-06 one TCP flow in ~5 to
+      # GitHub's release CDN trickled at 10-50 KB/s on the house's WAN path (3/16 from a box off the
+      # pool, PyPI's Fastly 2/12, Google's CDN 0/12; a NEW flow ran at 30-45 MB/s), so 17 MB of uv
+      # outlasted this job's timeout. A consumer's run 47618755429 was CANCELLED inside setup-uv on
+      # attempt 1 and again on attempt 2, another's 47620295849 once, and nothing re-fires a
+      # workflow_run job: ci-green sat ~6.5 h behind a green main and the box deployed nothing newer.
+      # A JOB step can be bounded: a stall is abandoned at 1 min and a NEW flow tried. The
+      # composite's own setup-uv then finds this exact version in the tool cache and makes no
+      # request (were both tries stalled, it is the third, bounded by the job). Same pin and annotation as
+      # action.yml (ci-setup-uv `split`); tests/test_secure_uv_bounded_must_fire.py holds the shape.
+      - name: uv (bounded)
+        id: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+      - name: uv (bounded, a new flow)
+        id: uv-retry
+        if: steps.uv.outcome != 'success'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
+          # renovate: datasource=github-releases depName=astral-sh/uv
+          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - name: Advance
         uses: mjdevaccount/ci-kit@v1
         with:
