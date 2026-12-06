@@ -56,7 +56,8 @@ REQUIRED = (
     "runner_vm_oom_kills_total", "runner_vm_boot_time_seconds", "runner_vm_stray_oldest_seconds",
     "runner_vm_volumes_bytes", "runner_vm_volumes", "runner_vm_volumes_pruned_total",
     "runner_vm_overlay2_bytes", "runner_vm_overlay2_measure_ok", "runner_vm_image_prune_ok",
-    "runner_vm_image_prune_reported_bytes_total", "github_ratelimit_remaining",
+    "runner_vm_image_prune_reported_bytes_total", "runner_vm_superseded_images_removed_total",
+    "github_ratelimit_remaining",
     "runner_mem_budget_bytes", "runner_mem_committed_bytes",
 )
 PER_POOL = ("runner_target", "runner_mem_held", "runner_peak_declared_bytes")
