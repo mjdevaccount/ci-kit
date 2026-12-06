@@ -16,6 +16,41 @@
       "matchManagers": ["github-actions"],
       "matchPackageNames": ["/^mjdevaccount\//i"],
       "pinDigests": false
+    },
+    {
+      "description": [
+        "A Renovate PR that changes the shipped package (ci_kit/npm/**: the pinned CLIs the review gate installs) is a",
+        "release: ci.yml's 'already released' gate refuses it until `version` moves (docs/versioning.md, version-first).",
+        "Before this rule every such PR needed a hand-made chore(release) commit (#261, #278, #286 in two days) and a hand",
+        "merge of main to compute it. bumpVersions patches pyproject.toml + the uv.lock self-entry each time Renovate",
+        "(re)generates the branch from its base, so a bot PR rebased past another release re-computes from the new base.",
+        "ci-version-tag cuts the vX.Y.Z tag at merge (nobody tags by hand)."
+      ],
+      "matchFileNames": [
+        "ci_kit/npm/**"
+      ],
+      "bumpVersions": [
+        {
+          "name": "ci-kit pyproject",
+          "filePatterns": [
+            "pyproject.toml"
+          ],
+          "matchStrings": [
+            "\\nversion = \"(?<version>\\d+\\.\\d+\\.\\d+)\""
+          ],
+          "bumpType": "patch"
+        },
+        {
+          "name": "ci-kit uv.lock self",
+          "filePatterns": [
+            "uv.lock"
+          ],
+          "matchStrings": [
+            "name = \"ci-kit\"\\nversion = \"(?<version>\\d+\\.\\d+\\.\\d+)\""
+          ],
+          "bumpType": "patch"
+        }
+      ]
     }
   ]
 }
