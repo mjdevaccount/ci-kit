@@ -472,6 +472,11 @@ jobs:
         with:
           tool: ci-gate-lint
           args: --callers
+      - name: selftests-run selftest (through the action; pwsh answers the .ps1 half)
+        uses: ./
+        with:
+          tool: ci-selftests-run
+          args: --selftest
       - name: setup-uv selftest (through the action, which installs the workflow extra)
         uses: ./
         with:
