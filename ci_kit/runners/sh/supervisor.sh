@@ -772,6 +772,32 @@ fi
 # shellcheck disable=SC2016  # jq's $x / $now, not the shell's
 STRAY_JQ='[.[] | (.Config.Labels // {}) as $l | select(.Id != $x and ($l["'"${L_REPO}"'"] // "") == "")
   | $now - (.State.StartedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)] | (max // 0) | floor'
+# SUPERSEDED RUNNER IMAGES (2026-12-06). The rebuild above labels its image ${L_KEEP}=1 so the
+# per-tick `image prune --filter label!=<keep>` never takes the image a runner is pinned to. But the
+# label stays on the image after the NEXT rebuild retags the runner tag: the old one goes dangling
+# WITH the keep label, and nothing ever removed it -- a consumer's VM held eight of them, 3.3 GB
+# each, 5 to 21 days old, and its overlay2-size alert fired. So each tick: every DANGLING image
+# carrying the keep label whose ID is not the pinned one goes, by plain `docker rmi` -- never -f,
+# so an image a container still uses (running runners pin the old image until their job ends; a
+# stopped one waits for the 6h container prune) is REFUSED and stays for a later tick. Nothing is
+# tried while the pinned ID is not a sha256 (the pin is what tells superseded from current).
+# The removed count is a COUNTER kept in STATE, like the volume sweep's:
+# increase(<prefix>runner_vm_superseded_images_removed_total[1d]) is the rebuild cadence. The keep
+# label and the pin ride argv, never spliced into the guest's script.
+superseded_sweep() {
+  local sup_f="${STATE}/superseded_images_removed_total" sup_n sup_out
+  sup_n="$(cat "${sup_f}" 2>/dev/null)"; [[ "${sup_n}" =~ ^[0-9]+$ ]] || sup_n=0
+  if [[ "${image_id}" == sha256:* ]]; then
+    # shellcheck disable=SC2016  # expands in the guest's bash, not here
+    if sup_out="$(guest 120 bash -c 'ids=$(docker images -q --no-trunc -f dangling=true -f "label=$1=1") || exit 1; for i in $ids; do [ "$i" = "$2" ] && continue; docker rmi "$i" >/dev/null 2>&1 && echo "removed $i"; done; true' _ "${L_KEEP}" "${image_id}")"; then
+      sup_n=$(( sup_n + $(grep -cE '^removed sha256:[0-9a-f]{64}$' <<<"${sup_out}" || true) ))
+      printf '%s' "${sup_n}" > "${sup_f}.new" && mv -f "${sup_f}.new" "${sup_f}"
+    else
+      echo "ci-runner-supervisor: superseded image sweep failed" >&2
+    fi
+  fi
+  emit "${MP}runner_vm_superseded_images_removed_total ${sup_n}"
+}
 maint_disk() {
   # THE SWEEP'S TRASH (socket only; the sweep above renames dead work folders into it): emptied here,
   # off the decision path. <prefix>runner_vm_workdir_trash_left = entries still there after the
@@ -863,6 +889,7 @@ maint_disk() {
   fi
   emit "${MP}runner_vm_image_prune_ok ${img_ok}"
   emit "${MP}runner_vm_image_prune_reported_bytes_total ${img_total}"
+  superseded_sweep
   # The du is 3s warm / 13s cold (measured), but ONE tick's miss must not blank the
   # gauge or refuse the install: a guest exec that outlives its timeout returns a pid and no exitcode,
   # and the first tick after an install did exactly that once. So the last good value lives

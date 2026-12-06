@@ -126,6 +126,17 @@ the decision. The secure instance runs the disk upkeep in line: a concurrent gue
 as an isolation violation. The three boot facts (OOM kills, boot time, kernel) are one exec.
 `tests/test_runners_supervisor_maint.py` holds the join both ways.
 
+SUPERSEDED RUNNER IMAGES GO (v1.113.3). The supervisor labels the runner image it builds with the
+keep label, so the per-tick `image prune --filter label!=<keep>` never takes the pinned one -- but
+the label outlived the next rebuild's retag, and every superseded image (dangling, still labelled)
+was kept forever: a consumer's VM held eight, 3.3 GB each, and its overlay2-size alert fired. Each
+tick the disk upkeep now removes every dangling keep-labelled image that is not the pinned ID, by
+plain `docker rmi` (never `-f`: one a running runner still uses is refused and goes on a later
+tick), and skips the step while the pin is not a `sha256:` ID.
+`<prefix>runner_vm_superseded_images_removed_total` counts them (persisted in STATE, like the
+volume sweep's counter; `--verify-prom` requires it).
+`tests/test_runners_supervisor_superseded_must_fire.py` holds it both ways.
+
 THE DECISION, TIMED APART FROM WHAT IT SERVES (v1.92.0). `<prefix>runner_decide_seconds` runs from
 the lock to the first publish, so it carries every reclaim and start the plan granted (a mint and a
 guest exec each) -- a busy tick that starts ten runners reads as a slow reader there
