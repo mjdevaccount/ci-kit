@@ -42,7 +42,7 @@ def test_a_step_name_is_not_a_run(new_repo) -> None:
 
 def test_a_kit_action_tool_step_counts_as_running_the_gate(new_repo) -> None:
     wf = _wf("      - run: python g.py --selftest\n",
-             "      - uses: example/kit@v1\n        with:\n          tool: ci-selftests-run\n")
+             "      - uses: example/ci-kit@v1\n        with:\n          tool: ci-selftests-run\n")
     r = _gate(new_repo, {"g.py": DECL, ".github/workflows/ci.yml": wf})
     assert r.returncode == 0, r.stdout + r.stderr
 
@@ -81,3 +81,20 @@ def test_python_tracked_and_no_selftest_declared_is_2(new_repo) -> None:
 def test_the_selftest_passes() -> None:
     from ci_kit.selftests_run import selftest
     assert selftest() == []
+
+
+def test_another_steps_args_never_satisfy_the_main_mode_check(new_repo) -> None:
+    # review of #289, case A: the only gate step is --selftest; a sibling step's args must not leak in
+    wf = _wf("      - run: python g.py --selftest\n",
+             "      - uses: example/ci-kit@v1\n        with:\n          tool: ci-line-cap\n          args: --root x\n",
+             "      - uses: example/ci-kit@v1\n        with:\n          tool: ci-selftests-run\n          args: --selftest\n")
+    r = _gate(new_repo, {"g.py": DECL, ".github/workflows/ci.yml": wf})
+    assert r.returncode == 1 and "no CI step runs this gate in MAIN mode" in r.stdout, r.stdout
+
+
+def test_another_actions_args_are_not_a_run(new_repo) -> None:
+    # review of #289, case F: a foreign action's `args: g.py --selftest` executes nothing of g.py
+    wf = _wf("      - uses: other/lint-action@v1\n        with:\n          args: g.py --selftest\n",
+             "      - uses: other/install-action@v2\n        with:\n          tool: cargo-nextest\n", GATE)
+    r = _gate(new_repo, {"g.py": DECL, ".github/workflows/ci.yml": wf})
+    assert r.returncode == 1 and "g.py declares --selftest and no CI step runs it" in r.stdout, r.stdout

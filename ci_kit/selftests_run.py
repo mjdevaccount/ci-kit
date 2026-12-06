@@ -31,6 +31,11 @@ AND THE GATE CHECKS THAT CI RUNS THE GATE, in MAIN mode: some workflow line must
 `ci-selftests-run` / `ci_kit.selftests_run` (or a name given with `--gate-name`) WITHOUT
 `--selftest`. A gate proven only by its own unit tests checks nothing about the workflow.
 
+LIMIT, stated: with no --workflow every tracked workflow counts as coverage, including ones that
+only run on `workflow_dispatch`, a schedule or a tag -- a selftest wired only there counts as run.
+Pass --workflow for the workflow(s) that gate a merge when that difference matters. A step carrying
+`if:` or `|| true` is credited as the step itself.
+
     ci-selftests-run [--root DIR] [--workflow PATH ...] [--waivers FILE] [--gate-name NAME ...]
     ci-selftests-run --selftest
 
@@ -435,32 +440,47 @@ def ci_runs(ci: str) -> list[str]:
             if not line.lstrip().startswith("#"):
                 out.append(line.strip())
             i += 1
-    return out
+    # A SHELL LINE CONTINUATION IS ONE COMMAND: `ci-selftests-run \` + `--selftest` on the next line
+    # was judged as two lines, and the first read as a main-mode run (review of #289, round 2).
+    joined: list[str] = []
+    for ln in out:
+        if joined and joined[-1].endswith("\\"):
+            joined[-1] = joined[-1][:-1].rstrip() + " " + ln
+        else:
+            joined.append(ln)
+    return joined
+
+
+#: A step runs THIS kit when its `uses:` is the kit action: `./` inside the kit's own repo, or
+#: `<owner>/ci-kit@<ref>` (also `.../ci-kit/<path>@<ref>`) anywhere else. Another action's
+#: `with: {tool: ...}` (an installer's tool name, a linter's args) executes nothing of ours.
+_KIT_USES = re.compile(r"^(?:\./?|[\w.-]+/ci-kit(?:/[^@\s]*)?@\S+)$")
 
 
 def ci_tool_steps(ci: str) -> list[str]:
-    """A ci-kit action step EXECUTES `<tool> <args>`: `with: {tool: X, args: Y}`. Read as one line
-    so `ci-line-cap --selftest` counts as running that tool's selftest and `ci-selftests-run` (no
-    args) as running this gate in main mode. Comments and step names are never read."""
+    """A ci-kit action step EXECUTES `<tool> <args>` (`with: {tool: X, args: Y}`). Read from PARSED
+    YAML, step by step: the text scan this replaced walked out of its own step and took a sibling
+    step's `args:`, read a block-scalar `args: >-` as its first line, counted a `tool:` key under
+    `env:`, and missed a flow mapping (review of ci-kit#289, findings 2-5). Needs PyYAML (the
+    `workflow` extra); without it, or on a file that is not YAML, this is CannotLook."""
+    try:
+        import yaml  # noqa: PLC0415 -- the `workflow` extra; only this reader needs it
+    except ImportError as e:
+        raise CannotLook("PyYAML is not installed (ci-kit[workflow]) -- kit action steps cannot be read") from e
+    try:
+        doc = yaml.safe_load(ci)
+    except yaml.YAMLError as e:
+        raise CannotLook(f"a workflow is not YAML: {str(e).splitlines()[0]}") from e
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
     out: list[str] = []
-    lines = ci.splitlines()
-    for n, line in enumerate(lines):
-        m = re.match(r"^(\s*)tool:\s*['\"]?([\w.-]+)['\"]?\s*(?:#.*)?$", line)
-        if not m:
-            continue
-        indent, args = len(m.group(1)), ""
-        # the sibling keys of the same `with:` mapping, either side of `tool:`
-        for k in (*range(n - 1, -1, -1), *range(n + 1, len(lines))):
-            other = lines[k]
-            if other.strip() and len(other) - len(other.lstrip()) < indent:
-                if k > n:
-                    break
+    for job in (jobs or {}).values() if isinstance(jobs, dict) else ():
+        for step in (job.get("steps") or []) if isinstance(job, dict) else ():
+            if not isinstance(step, dict) or not _KIT_USES.match(str(step.get("uses", "")).strip()):
                 continue
-            a = re.match(r"^\s*args:\s*(.*?)\s*$", other)
-            if a and len(other) - len(other.lstrip()) == indent:
-                args = a.group(1).strip("'\"")
-                break
-        out.append(f"{m.group(2)} {args}".strip())
+            w = step.get("with")
+            if isinstance(w, dict) and isinstance(w.get("tool"), str):
+                args = " ".join(str(w.get("args") or "").split())
+                out.append(f"{w['tool'].strip()} {args}".strip())
     return out
 
 
@@ -474,6 +494,16 @@ def tracked(root: pathlib.Path) -> list[pathlib.Path]:
     blind while printing OK.
     """
     return [p for p in tracked_all(root) if p.suffix in (".ps1", ".py") and p.is_file()]
+
+
+def gate_runs(line: str, gate_names: tuple[str, ...]) -> bool:
+    """True when `line` runs a gate name AS THE COMMAND, in main mode: first word, or after
+    `python[3] [-m]`, `uv run`, `uvx [--opts]`, optionally path-prefixed. A word inside an `echo`
+    or a comment is not a run (review of ci-kit#289, finding 7)."""
+    if re.search(r"(?<!\S)--selftest(?!\S)", line):
+        return False
+    lead = r"^(?:(?:uv\s+run|uvx)(?:\s+--?\S+(?:\s+(?!-)\S+)?)*?\s+)?(?:python3?(?:\.\d+)?\s+(?:-[A-Za-z]+\s+)*)?(?:\S*/)?"
+    return any(re.match(lead + re.escape(g) + r"(?:\s|$)", line.strip()) for g in gate_names)
 
 
 def check(root: pathlib.Path, workflows: list[pathlib.Path], waivers: dict[str, str],
@@ -532,7 +562,7 @@ def check(root: pathlib.Path, workflows: list[pathlib.Path], waivers: dict[str, 
 
     # AND THE GATE CHECKS THAT CI RUNS THE GATE, in MAIN mode: an adjacent `--selftest` step names
     # the gate too, and a gate satisfied by its own unit tests is the shape it exists to find.
-    if not any(g in ln and "--selftest" not in ln for ln in run_lines for g in gate_names):
+    if not any(gate_runs(ln, gate_names) for ln in run_lines):
         findings.append(f"  no CI step runs this gate in MAIN mode ({' / '.join(gate_names)} without --selftest)"
                         " -- a --selftest-only step proves its regexes and checks nothing about the workflow")
 
@@ -570,7 +600,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
-        fails = selftest()
+        try:
+            fails = selftest()
+        except (PowerShellUnavailable, CannotLook) as e:
+            print(f"ci-selftests-run: {e}", file=sys.stderr)
+            return 2
         for f in fails:
             print(f"FAIL {f}")
         print(f"ci-selftests-run selftest: {'FAIL' if fails else 'OK'} ({len(fails)} failed)")
