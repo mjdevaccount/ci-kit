@@ -15,6 +15,12 @@ MODULES = [
     "ci_kit.ghplane.hosted_minutes",
     "ci_kit.ghplane.ci_minutes",
     "ci_kit.ghplane.queue_orphans",
+    "ci_kit.ghplane.archived_refs",
+    "ci_kit.ghplane.branch_acks",
+    "ci_kit.ghplane.branch_landed",
+    "ci_kit.ghplane.mergify_shape",
+    "ci_kit.ghplane.merge_queue",
+    "ci_kit.ghplane.public_leak_tree",
     "ci_kit.merge_train.watch",
 ]
 

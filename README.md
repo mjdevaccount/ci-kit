@@ -236,7 +236,7 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 
 | script | what it checks or does | docs |
 |---|---|---|
-| `ci-gh-minutes` | billed Actions minutes per workflow and per job; the `ci_kit.ghplane` detectors (secret wiring, alerts, hosted minutes and spend, merge-queue orphans) behind the `ghplane` extra | [ghplane](docs/ghplane.md) |
+| `ci-gh-minutes` | billed Actions minutes per workflow and per job; the `ci_kit.ghplane` detectors (secret wiring, alerts, hosted minutes and spend, merge-queue orphans, the Mergify switch and its shape, branch landed/acks, archived refs, the public-leak tree read) behind the `ghplane` extra | [ghplane](docs/ghplane.md) |
 
 </details>
 

@@ -60,8 +60,8 @@
 # a PR whose body and comments name what rode, what was skipped and how it ended. A pass that
 # failed something is a RED run (exit 1; 2 = could not look): a stuck train, a retry on
 # machinery, a rider held for repeated stuck or machinery releases, a green train GitHub would not merge,
-# a `train/` PR this workflow did not compose. From OUTSIDE, mcp scripts/train_watch.py (via
-# pr_reconcile.py) names a RIDER in trains at one head for hours (its `rode` markers, across
+# a `train/` PR this workflow did not compose. From OUTSIDE, ci_kit.merge_train.watch (via the
+# consumer's PR reconciler) names a RIDER in trains at one head for hours (its `rode` markers, across
 # trains), a train merged and never finalized, a constituent closed as landed whose commit is not
 # on main, and a stray `in-train` label; mcp scripts/ci-schedule-audit.py watches the cron. Each
 # pr-autoupdate pass prints its `merge train:` decision (woken / not, and why).

@@ -47,8 +47,8 @@ was skipped and why, and how it ended. Every rider carries machine-readable mark
 comments (`rode`, `released ... why=`, `landed`), which is how a rider's history survives across
 trains. LOUD (exit 1, ::error) rather than logged: a stuck train, a retry on machinery, a
 hold for repeated stuck or machinery releases, a green train GitHub would not merge, a `train/` PR this
-workflow did not compose, a merged train not fully settled. What watches from outside: an
-scripts/train_watch.py via pr_reconcile.py (hourly) names a RIDER in trains at one head for
+workflow did not compose, a merged train not fully settled. What watches from outside:
+ci_kit.merge_train.watch, run by the consumer's hourly PR reconciler, names a RIDER in trains at one head for
 hours (across trains, from its `rode` markers), a constituent closed as landed whose commit is
 not on main, and an `in-train` label with no open train, in its PR report; an outside
 ci-schedule-audit names the merge-train workflow itself going quiet or red.
