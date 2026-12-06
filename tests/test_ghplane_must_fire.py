@@ -21,6 +21,13 @@ MODULES = [
     "ci_kit.ghplane.mergify_shape",
     "ci_kit.ghplane.merge_queue",
     "ci_kit.ghplane.public_leak_tree",
+    "ci_kit.ghplane.gh_net",
+    "ci_kit.ghplane.registry",
+    "ci_kit.ghplane.renovate_liveness",
+    "ci_kit.ghplane.pr_token_records",
+    "ci_kit.ghplane.pr_token_gate",
+    "ci_kit.ghplane.review_gate_auth",
+    "ci_kit.ghplane.required_checks",
     "ci_kit.merge_train.watch",
 ]
 
