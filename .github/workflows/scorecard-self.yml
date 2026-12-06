@@ -1,6 +1,6 @@
 # OpenSSF Scorecard on ci-kit itself: its own reusable (scorecard.yml), called the way the public
 # consumers call it. Each failing check lands as a code-scanning alert under category `scorecard`,
-# counted by the estate's gh-security row (local-mcp scripts/gh_security_alerts.py).
+# counted by the estate's gh-security row (ci_kit.ghplane.security_alerts).
 #
 # WATCHED FROM OUTSIDE: local-mcp scripts/ci-schedule-audit.py's REGISTRY row for this file (the
 # brief's CI-CRON line): red on a failed scheduled run, overdue when no scheduled run lands in two

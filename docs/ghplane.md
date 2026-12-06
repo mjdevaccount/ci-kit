@@ -1,4 +1,4 @@
-# The GitHub plane (`ci_kit.ghplane`, v1.114.0)
+# The GitHub plane (`ci_kit.ghplane`, v1.114.0; merge queue, branches, archive refs v1.115.0)
 
 Detectors for one owner's fleet of repositories, read through `gh`. Each module is a PURE
 classifier plus a thin `gather` that takes the caller's I/O, so every rule is reachable by its
@@ -18,6 +18,12 @@ dependencies = ["ci-kit[ghplane] @ git+https://github.com/mjdevaccount/ci-kit@v1
 | `hosted_spend` | the dollar line: page when a UTC day's private GROSS spend passes a budget | `run(rows, state_path, pager, budget_usd=..., hint=...)`; the pager is `pager(title, body) -> (ok, err)` |
 | `ci_minutes` | `ci-gh-minutes`: billed minutes per workflow and per JOB from job timings | `--repo OWNER/NAME` (repeatable), `--since/--until/--days` |
 | `queue_orphans` | a queued run whose Mergify merge-queue draft branch is gone (cancelled with `act`) | `sweep(slug, read, write, act)` |
+| `merge_queue` | WHO lands a repo (repo variable MERGE_QUEUE: ci-kit's queue or Mergify); `cutover`/`rollback`/`status` CLI with an append-only record; `unserved`: a ready PR green past UNSERVED_MIN that Mergify does not land | `python -m ci_kit.ghplane.merge_queue cutover --repo OWNER/NAME [--apply]`; env `MERGE_QUEUE_RECORD` (the record), `PR_AUTOLAND_QUEUES` (the owners map a PR hook reads) |
+| `mergify_shape` | is a tree SHAPED for the MERGE_QUEUE=mergify switch: seven rules over .mergify.yml (and the base it `extends:`), ci.yml, pr-autoupdate, merge-train, review-gate | `python -m ci_kit.ghplane.mergify_shape shape --root . [--base PATH]` |
+| `branch_landed` | is a pushed, never-PR'd branch's content already on the default branch (landed share per commit; unknown is never PRUNABLE) | `assess(owner, name, default, tip, gh, gql)` |
+| `branch_acks` | a reviewer's 'superseded' verdict on such a branch, pinned to its tip; an invalid file acks nothing | the caller's ack file: `load(path)`, CLI `python -m ci_kit.ghplane.branch_acks ACKS.json` |
+| `archived_refs` | a live repo whose workflows or dependency config name a repo its owner archived | `pattern(archived_slugs)` from the caller's registry, then `check(slug, payload, now, pat)` per repo |
+| `public_leak_tree` | the consumer-words tree read at a public head: one key per (path, finding) and per email address | `read(cmd, mirror, head, deny, left)` |
 | `ci_kit.merge_train.watch` | the merge train's outside watcher: stuck rider, unfinalized train, unlanded constituent, stray rider | the caller does the I/O and passes the PR lists |
 
 ## The contract
