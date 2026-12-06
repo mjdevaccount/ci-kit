@@ -86,29 +86,6 @@ jobs:
           # whole set (create-github-app-token README); this one reads settings and nothing else
           permission-administration: read
           permission-metadata: read
-      # uv, BOUNDED (v1.113.2): the secure pool starts every job with an empty tool cache and a
-      # stalled release-CDN flow outlasts the job (ci-green.yml has the 2026-12-06 measurements).
-      # A stall is abandoned at 1 min and a NEW flow tried; the composite's setup-uv then hits the
-      # tool cache. tests/test_secure_uv_bounded_must_fire.py holds the shape.
-      - name: uv (bounded)
-        id: uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
-          # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
-      - name: uv (bounded, a new flow)
-        id: uv-retry
-        if: steps.uv.outcome != 'success'
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        timeout-minutes: 1
-        continue-on-error: true
-        with:
-          download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
-          # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - name: the declared settings against live
         uses: mjdevaccount/ci-kit@v1
         env:
