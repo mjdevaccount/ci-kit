@@ -250,9 +250,10 @@
     {
       // host-kit's consumer config names the version its vendored copies were rendered by. Same
       // depName as the CI line that installs that version, and its own group (packageRules,
-      // "groundwork host-kit alone"), so both move in ONE PR -- and that PR
-      // stays red on `host-kit vendor --check` until a session runs `host-kit vendor --write`:
-      // deliberate, like a sha256 table, no copy moves on text nobody re-rendered.
+      // "groundwork host-kit alone"), so both move in ONE PR. The copies are NOT re-rendered here
+      // (hosted Renovate runs no postUpgradeTasks): a consumer's relock.yml caller (the `regen`
+      // input) renders them on the PR and pushes one commit; without that caller the PR stays red
+      // on `host-kit vendor --check`, deliberately -- no copy moves on text nobody re-rendered.
       description: "host-kit pin in host-kit.toml",
       customType: "regex",
       managerFilePatterns: ["/(^|/)host-kit\\.toml$/"],
