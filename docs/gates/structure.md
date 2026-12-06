@@ -9,6 +9,7 @@ small CLI, with the same 0/1/2 contract and a `--selftest`.
 | `ci-quarantine` | `ci_kit/quarantine.py` | a quarantined test with no reason, issue, or unexpired date |
 | `ci-gate-lint` | `ci_kit/ci_gate.py` | a workflow whose skippable jobs do not funnel into one always-running aggregate; a reusable caller whose `permissions:` lack a read it needs |
 | `ci-setup-uv` | `ci_kit/setup_uv.py` | a setup-uv step that resolves `latest`, has no Renovate annotation, uses the mirror, or disagrees with another step's uv |
+| `ci-selftests-run` | `ci_kit/selftests_run.py` | a script that declares a selftest no workflow step runs, a step passing the flag to a script that never branches on it, a stale waiver |
 | `ci-api-diff` | `ci_kit/api_diff.py` | a breaking change to a committed OpenAPI contract (oasdiff) |
 | `ci-mcp-contract` | `ci_kit/mcp_contract.py` | an MCP server whose `tools/list` differs from its committed snapshot, or a tool with no description or annotations (pinned Inspector CLI) |
 | `ci-image-pr-filter` | `ci_kit/image_pr_filter.py` | a Dockerfile COPY that the PR build's paths-filter does not list |
@@ -222,4 +223,33 @@ repo that runs this gate has one, so zero means it looked in the wrong place).
 
 ```
 ci-setup-uv            # from the repo root, or --root DIR
+```
+
+## `ci-selftests-run`
+
+A script that declares a selftest and is never run by CI is a guard nothing invokes, and a
+passing check and an unrun one look the same from outside. Over every tracked `.py` and `.ps1`
+(`git ls-files`, never a walk):
+
+- **declared**: python, a module-level `def selftest(` (a declaration, never prose); PowerShell,
+  the script's own param block has a `[switch] $SelfTest`, answered by PowerShell's parser.
+- **run**: some workflow line EXECUTES the file (by basename) with its flag. Executed means a
+  `run:` value (block scalars included, shell comments not) or a kit action step's `tool:` +
+  `args:`; a step `name:` quoting the command is never read as running it. Case follows the
+  language: python's `"--selftest" in argv` is case-sensitive, PowerShell's binding is not.
+- **reached**: the flag reaches the selftest. A step passing `--selftest` to a module that never
+  branches on it runs the normal mode and passes forever.
+- A callee whose selftest is called from a run caller's `selftest()` is covered (closed forward
+  from what CI runs directly; a waiver never propagates).
+- `--waivers FILE`: JSON `{"script.py": "why CI cannot run it"}`. A waiver for a file that is
+  gone, or that CI now runs, is a finding.
+- The gate itself must run in MAIN mode somewhere (`ci-selftests-run` / `ci_kit.selftests_run`,
+  or `--gate-name` for a consumer wrapper).
+
+Exit 2 when git cannot list the tree, no workflow exists, the waiver file is malformed,
+PowerShell is missing while `.ps1` files are tracked, or a tracked language declares no selftest
+at all (a blind run in that language, not a clean one).
+
+```
+ci-selftests-run --waivers ci/selftest-waivers.json      # from the repo root, or --root DIR
 ```
