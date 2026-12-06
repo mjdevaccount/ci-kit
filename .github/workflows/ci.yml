@@ -59,7 +59,12 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$TITLE" | grep -qE '^(feat|fix)(\([^)]*\))?!?:' || { echo "not a feat/fix title: skip"; exit 0; }
-          changed=$(git diff --name-only "$BASE"...HEAD -- ci_kit/ action.yml) || { echo "::error::could not diff against base $BASE"; exit 2; }
+          # HEAD is the test merge (refs/pull/N/merge): diff it against its FIRST parent, the base it
+          # was built on. `$BASE...HEAD` used the push-time base.sha, so once main moved, main's own
+          # package commits counted as this PR's (ci-kit#279, 12-06: a preset-only fix went red on
+          # #278's bump). A non-merge HEAD (another checkout ref) keeps the old diff.
+          if git rev-parse -q --verify HEAD^2 >/dev/null; then range=HEAD^1..HEAD; else range="$BASE...HEAD"; fi
+          changed=$(git diff --name-only "$range" -- ci_kit/ action.yml) || { echo "::error::could not diff $range"; exit 2; }
           [ -n "$changed" ] || { echo "feat/fix touches no shipped file: skip"; exit 0; }
           have=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
           [ -n "$have" ] || { echo "::error::could not read version"; exit 2; }
