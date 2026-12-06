@@ -403,6 +403,13 @@ def _case_dash_run(fails: list[str]) -> None:
                    "      - name: x\n        run: echo after\n")
     if runs != ["python g.py --selftest", "pwsh ./h.ps1 -SelfTest", "echo after"]:
         fails.append(f"`- run:` steps read as {runs}")
+    # A `\` CONTINUATION IS ONE COMMAND: split, `--selftest` on the second line hid from gate_runs.
+    bs = chr(92)
+    cont = ci_runs(f"jobs:\n  a:\n    steps:\n      - run: |\n          ci-selftests-run {bs}\n            --selftest\n")
+    if cont != ["ci-selftests-run --selftest"]:
+        fails.append(f"a backslash continuation read as {cont}")
+    if gate_runs(cont[0] if cont else "", ("ci-selftests-run",)):
+        fails.append("a continued `--selftest` run was read as the gate in main mode")
 
 
 def _case_waivers(fails: list[str]) -> None:

@@ -251,7 +251,12 @@ Kit action steps are read from parsed YAML (the `workflow` extra): a step counts
 no `--workflow`, every tracked workflow counts as coverage, dispatch- and schedule-only ones too;
 pass `--workflow` for the merge-gating workflow(s) when that matters.
 
-Exit 2 when git cannot list the tree, no workflow exists, the waiver file is malformed,
+The main-mode check reads the gate as the COMMAND: first word, or after `python[3] [-flags] -m`,
+`uv run`, `uvx --from <unquoted spec>`, optionally path-prefixed. An env prefix (`VAR=1 ...`),
+`cd x && ...`, `timeout N ...` or a quoted `--from` spec is not read and reports a missing
+main-mode run (a false red, never a false pass): write the step plainly.
+
+Exit 2 when PyYAML is missing (install `ci-kit[workflow]`), git cannot list the tree, no workflow exists, the waiver file is malformed,
 PowerShell is missing while `.ps1` files are tracked, or a tracked language declares no selftest
 at all (a blind run in that language, not a clean one).
 

@@ -440,7 +440,15 @@ def ci_runs(ci: str) -> list[str]:
             if not line.lstrip().startswith("#"):
                 out.append(line.strip())
             i += 1
-    return out
+    # A SHELL LINE CONTINUATION IS ONE COMMAND: `ci-selftests-run \` + `--selftest` on the next line
+    # was judged as two lines, and the first read as a main-mode run (review of #289, round 2).
+    joined: list[str] = []
+    for ln in out:
+        if joined and joined[-1].endswith("\\"):
+            joined[-1] = joined[-1][:-1].rstrip() + " " + ln
+        else:
+            joined.append(ln)
+    return joined
 
 
 #: A step runs THIS kit when its `uses:` is the kit action: `./` inside the kit's own repo, or
