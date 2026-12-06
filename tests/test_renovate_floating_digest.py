@@ -112,7 +112,7 @@ def test_other_compose_digests_keep_the_age_gate() -> None:
 
 
 # A HELD update must never share a group with updates that merge on green: Renovate opens ONE PR
-# per group, and one held member makes the whole PR "Automerge: Disabled" (edge-host#895,
+# per group, and one held member makes the whole PR "Automerge: Disabled" (a consumer's #895,
 # 2026-12-06: dozzle, blackbox-exporter and argus minors sat green behind the litellm digest).
 HELD = [
     {"manager": "docker-compose", "datasource": "docker", "updateType": "digest",
