@@ -120,6 +120,15 @@ token job onto another pool); else `ubuntu-latest`. The secure pool runs in the 
 exactly the pools it ran on before. Secret-holding jobs never run on the shared `CI_RUNNER` pool
 ([reusable-workflows.md](../reusable-workflows.md#runs-on)).
 
+**The composite installs uv stall-bounded (v1.113.2).** A secure-pool runner starts every job with
+an empty tool cache, so each job downloads uv, and setup-uv has no stall timeout: a stalled CDN
+flow (one in ~5 on 2026-12-06) outlasted ci-green's job, the advance was cancelled, and nothing
+re-fires a `workflow_run` job. `action.yml` now runs `ci_kit/uv_prefetch.sh` before setup-uv: curl
+abandons a flow under 512 KB/s for 10 s and retries on a new connection, checks the release sha256,
+and writes the tool-cache entry setup-uv then hits. Every path exits 0 (setup-uv stays the
+fallback) and a stall is a `uv-prefetch` warning annotation. `tests/test_uv_prefetch_must_fire.py`
+runs the script against a trickling server.
+
 `sealed-runner` needs `kit-ref` at v1.40.0 or later: an older pinned kit's `pr_admit` reads the
 JSON list as ONE label, which names no pool, so the review never parks, silently.
 

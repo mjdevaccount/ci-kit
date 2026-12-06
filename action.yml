@@ -43,6 +43,15 @@ runs:
     # (setup-uv src/version/resolve.ts ExactVersionResolver) and a tool-cache hit then skips the
     # download (src/setup-uv.ts tryGetFromToolCache): no request at all. Every setup-uv step in
     # this repo pins the same version under the annotation; Renovate moves them together.
+    # THE STALL BOUND (v1.113.2). setup-uv has no stall timeout and a composite step takes no
+    # timeout-minutes, so a stalled release-CDN flow held one consumer's ci-green advance in this
+    # step until the JOB timeout cancelled it (2026-12-06). This step puts the pin below into the
+    # tool cache first: curl abandons a flow under 512 KB/s for 10 s, each try a new connection, the
+    # release's sha256 checked; then setup-uv is a cache hit. It exits 0 on every path (setup-uv
+    # stays the fallback) and annotates a stall. ci_kit/uv_prefetch.sh has the measurements.
+    - name: uv into the tool cache, stall-bounded
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ci_kit/uv_prefetch.sh"
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         download-from-astral-mirror: false
