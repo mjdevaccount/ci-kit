@@ -232,6 +232,15 @@ Every console script, grouped by concern. Each links to its page in [docs/](docs
 </details>
 
 <details>
+<summary><b>GitHub plane</b> (1)</summary>
+
+| script | what it checks or does | docs |
+|---|---|---|
+| `ci-gh-minutes` | billed Actions minutes per workflow and per job; the `ci_kit.ghplane` detectors (secret wiring, alerts, hosted minutes and spend, merge-queue orphans) behind the `ghplane` extra | [ghplane](docs/ghplane.md) |
+
+</details>
+
+<details>
 <summary><b>GitHub Apps and repository settings</b> (3)</summary>
 
 | script | what it checks or does | docs |
