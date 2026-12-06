@@ -24,7 +24,10 @@ review = ["pydantic-ai-slim[anthropic]>=2.57,<3", "mcp>=2.3,<3"]
 # ci-app-audit signs the App JWT (RS256) with PyJWT and reads a YAML manifest; ci-repo-settings-audit reads one
 apps = ["pyjwt[crypto]>=2.10", "pyyaml>=6.0.2"]
 # the GitHub-plane detectors (ci_kit.ghplane): secret_wiring reads workflow YAML
-ghplane = ["pyyaml>=6.0.2"]
+ghplane = [
+    "pyyaml>=6.0.2",
+    "tenacity>=9",
+]
 
 [project.scripts]
 ci-doc-lint = "ci_kit.doc_lint:main"

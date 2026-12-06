@@ -24,6 +24,7 @@ dependencies = ["ci-kit[ghplane] @ git+https://github.com/mjdevaccount/ci-kit@v1
 | `branch_acks` | a reviewer's 'superseded' verdict on such a branch, pinned to its tip; an invalid file acks nothing | the caller's ack file: `load(path)`, CLI `python -m ci_kit.ghplane.branch_acks ACKS.json` |
 | `archived_refs` | a live repo whose workflows or dependency config name a repo its owner archived | `pattern(archived_slugs)` from the caller's registry, then `check(slug, payload, now, pat)` per repo |
 | `public_leak_tree` | the consumer-words tree read at a public head: one key per (path, finding) and per email address | `read(cmd, mirror, head, deny, left)` |
+| `gh_net` | `gh` over a network that blinks: the ONE retried read (`read`, `whoami`, `ride`), bounded per run, and the ONE namer of why `gh` failed (`classify`, `why`); needs `tenacity` (the `ghplane` extra) | `read(call, argv)` where `call(argv) -> (rc, out[, err])` is the caller's own gh runner; `reset(budget_s=...)` starts a run |
 | `ci_kit.merge_train.watch` | the merge train's outside watcher: stuck rider, unfinalized train, unlanded constituent, stray rider | the caller does the I/O and passes the PR lists |
 
 ## The contract

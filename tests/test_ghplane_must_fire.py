@@ -21,6 +21,7 @@ MODULES = [
     "ci_kit.ghplane.mergify_shape",
     "ci_kit.ghplane.merge_queue",
     "ci_kit.ghplane.public_leak_tree",
+    "ci_kit.ghplane.gh_net",
     "ci_kit.merge_train.watch",
 ]
 
