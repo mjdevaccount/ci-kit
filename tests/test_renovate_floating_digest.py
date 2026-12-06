@@ -109,3 +109,31 @@ def test_other_compose_digests_keep_the_age_gate() -> None:
     cfg = _resolve(dict(MINIO, packageName="prom/alertmanager"))
     assert cfg["minimumReleaseAge"] == "3 days"
     assert cfg["automerge"] is True
+
+
+# A HELD update must never share a group with updates that merge on green: Renovate opens ONE PR
+# per group, and one held member makes the whole PR "Automerge: Disabled" (a consumer's #895,
+# 2026-12-06: dozzle, blackbox-exporter and argus minors sat green behind the litellm digest).
+HELD = [
+    {"manager": "docker-compose", "datasource": "docker", "updateType": "digest",
+     "packageName": "ghcr.io/berriai/litellm"},
+    {"manager": "github-actions", "datasource": "github-tags", "updateType": "minor",
+     "packageName": "anthropics/claude-code-action"},
+]
+SHARED = {
+    "docker-compose": {"manager": "docker-compose", "datasource": "docker", "updateType": "minor",
+                       "packageName": "amir20/dozzle"},
+    "github-actions": {"manager": "github-actions", "datasource": "github-tags", "updateType": "minor",
+                       "packageName": "actions/checkout"},
+}
+
+
+def test_a_held_update_never_rides_an_automerging_group() -> None:
+    for dep in HELD:
+        held = _resolve(dep)
+        assert held.get("automerge") is False, dep["packageName"]
+        mate = _resolve(SHARED[dep["manager"]])
+        assert mate.get("automerge") is True, mate
+        assert held.get("groupName") != mate.get("groupName"), (
+            f"{dep['packageName']} is held but grouped with {mate.get('groupName')!r}: "
+            "its hold would hold the whole group -- give its rule groupName: null")

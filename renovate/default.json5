@@ -538,6 +538,9 @@
       matchPackageNames: ["ghcr.io/berriai/litellm"],
       matchUpdateTypes: ["digest"],
       automerge: false,
+      // its OWN PR: left in "compose images" its hold held the whole group (a consumer's #895,
+      // 2026-12-06: three green compose minors waited behind an unread litellm digest)
+      groupName: null,
       labels: ["deps", "deploys-on-merge", "floating-tag"],
     },
 
@@ -550,6 +553,7 @@
     {
       matchPackageNames: ["anthropics/claude-code-action"],
       automerge: false,
+      groupName: null, // its own PR: in "github actions" its hold would hold every actions bump
       labels: ["deps", "review-gate"],
     },
 
