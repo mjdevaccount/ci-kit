@@ -94,9 +94,9 @@ def _selftest_stuck(now: dt.datetime) -> list[str]:
             or any("meh" in k for k in err["kinds"]):
         f.append(f"a Repository Problems ERROR was missed, or a WARN reported: {err['kinds']}")
     # A skipped lock is the one WARN that is reported; the dashboard's real rendering, emoji and all.
-    skip = R.evaluate("o/s", _dash(extra="## Repository Problems\n\n - ⚠️ WARN: pip-compile error\n"
-                                      " - ⚠️ WARN: Some release(s) did not have a releaseTimestamp\n"
-                                      " - ⚠️ WARN: pip-compile: Source file path outside of repository\n"),
+    skip = R.evaluate("o/s", _dash(extra="## Repository Problems\n\n - ⚠\ufe0f WARN: pip-compile error\n"
+                                      " - ⚠\ufe0f WARN: Some release(s) did not have a releaseTimestamp\n"
+                                      " - ⚠\ufe0f WARN: pip-compile: Source file path outside of repository\n"),
                     [], _ago(now, 1), True, _ago(now, 9), now)
     if not any("pip-compile error" in k for k in skip["kinds"]) \
             or not any("outside of repository" in k for k in skip["kinds"]) \
