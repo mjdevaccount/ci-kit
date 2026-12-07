@@ -3,7 +3,6 @@ Every case builds its own input; none reads the caller's checkout."""
 from __future__ import annotations
 
 import pathlib
-import sys
 import tempfile
 
 from ci_kit.selftests_run import (
@@ -16,6 +15,7 @@ from ci_kit.selftests_run import (
     close_forward,
     declared,
     flag_reaches_selftest,
+    gate_runs,
     load_waivers,
     parse_probe,
     ps_facts,
@@ -165,8 +165,9 @@ def _case_3(fails: list[str]) -> None:
             ps = ps_facts([t / name for name in ps_cases])
         except PowerShellUnavailable as e:
             # A selftest that cannot run its own cases has not passed them.
-            print(f"ci-selftests-run: SELFTEST CANNOT RUN — {e}", file=sys.stderr)
-            return 2
+            # It RAISES: a case function's return value is discarded, and a `return 2` here once
+            # skipped every PowerShell case and printed OK (review of ci-kit#289, finding 1).
+            raise PowerShellUnavailable(f"SELFTEST CANNOT RUN -- {e}") from e
         # THE DEGRADED PATHS, as cases rather than a command someone typed once. Each of these
         # rules survived mutation in review round 2 -- deleting the parse-error branch made an
         # unreadable file answer `declared=True`, and deleting the missing-answer check turned
@@ -329,30 +330,69 @@ def _case_9(fails: list[str]) -> None:
 
 _CI_TOOL_STEPS = """jobs:
   a:
+    env:
+      tool: ci-not-a-step
     steps:
       - name: line-cap selftest (ci-line-cap --selftest)
-        uses: example/kit@v1
+        uses: example/ci-kit@v1
         with:
           tool: ci-line-cap
           args: --selftest
-      - uses: example/kit@v1
+      - uses: example/ci-kit@v1.2.3
         with:
           args: "--root scripts"
           tool: "ci-selftests-run"
-      # - uses: example/kit@v1
+      - uses: ./
+        with:
+          tool: ci-blind
+          args: >-
+            --selftest
+            --strict
+      - uses: example/ci-kit@v1
+        with: {tool: ci-flow, args: --x}
+      - uses: example/ci-kit@v1
+        with:
+          tool: ci-no-args
+      - uses: other/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: other/lint-action@v1
+        with:
+          args: g.py --selftest
+      # - uses: example/ci-kit@v1
       #   with:
       #     tool: ci-disabled
 """
 
 
 def _case_tool_steps(fails: list[str]) -> None:
-    # A KIT ACTION STEP EXECUTES `<tool> <args>`, args on either side of `tool:`; a step NAME and a
-    # commented-out step are never read as running anything.
+    # A KIT ACTION STEP EXECUTES `<tool> <args>`. Each case here is a false pass the text scan had:
+    # args stolen from a sibling step, a block-scalar args read as `>-`, a `tool:` under `env:`, a
+    # flow mapping missed, another action's `tool:`/`args:` read as ours, a commented-out step.
     got = ci_tool_steps(_CI_TOOL_STEPS)
-    if got != ["ci-line-cap --selftest", "ci-selftests-run --root scripts"]:
-        fails.append(f"tool steps read as {got}, want the two live steps with their args")
-    if any("disabled" in g for g in got):
-        fails.append("a commented-out tool step was read as executed")
+    want = ["ci-line-cap --selftest", "ci-selftests-run --root scripts", "ci-blind --selftest --strict",
+            "ci-flow --x", "ci-no-args"]
+    if got != want:
+        fails.append(f"tool steps read as {got}, want {want}")
+    try:
+        ci_tool_steps("jobs: [unclosed")
+        fails.append("a workflow that is not YAML was read")
+    except CannotLook:
+        pass
+
+
+def _case_gate_runs(fails: list[str]) -> None:
+    # THE GATE MUST BE THE COMMAND, in main mode.
+    names = ("ci-selftests-run", "ci_kit.selftests_run")
+    for line in ("ci-selftests-run", "ci-selftests-run --waivers w.json", "python -m ci_kit.selftests_run",
+                 "python3 -m ci_kit.selftests_run --root .", "uvx --from ci-kit ci-selftests-run",
+                 "uv run --locked python -m ci_kit.selftests_run", "/opt/v/bin/ci-selftests-run"):
+        if not gate_runs(line, names):
+            fails.append(f"{line!r} was not read as running the gate")
+    for line in ('echo "TODO wire ci-selftests-run later"', "ci-selftests-run --selftest",
+                 "python -m ci_kit.selftests_run --selftest", "ci-selftests-runner", "# ci-selftests-run"):
+        if gate_runs(line, names):
+            fails.append(f"{line!r} was read as running the gate in main mode")
 
 
 def _case_dash_run(fails: list[str]) -> None:
@@ -363,6 +403,13 @@ def _case_dash_run(fails: list[str]) -> None:
                    "      - name: x\n        run: echo after\n")
     if runs != ["python g.py --selftest", "pwsh ./h.ps1 -SelfTest", "echo after"]:
         fails.append(f"`- run:` steps read as {runs}")
+    # A `\` CONTINUATION IS ONE COMMAND: split, `--selftest` on the second line hid from gate_runs.
+    bs = chr(92)
+    cont = ci_runs(f"jobs:\n  a:\n    steps:\n      - run: |\n          ci-selftests-run {bs}\n            --selftest\n")
+    if cont != ["ci-selftests-run --selftest"]:
+        fails.append(f"a backslash continuation read as {cont}")
+    if gate_runs(cont[0] if cont else "", ("ci-selftests-run",)):
+        fails.append("a continued `--selftest` run was read as the gate in main mode")
 
 
 def _case_waivers(fails: list[str]) -> None:
@@ -391,7 +438,21 @@ def _case_waivers(fails: list[str]) -> None:
             pass
 
 
-CASES = (_case_dash_run, _case_tool_steps, _case_waivers, _case_1, _case_2, _case_3, _case_4, _case_5, _case_6, _case_7, _case_8, _case_9,)
+CASES = (
+    _case_dash_run,
+    _case_tool_steps,
+    _case_gate_runs,
+    _case_waivers,
+    _case_1,
+    _case_2,
+    _case_3,
+    _case_4,
+    _case_5,
+    _case_6,
+    _case_7,
+    _case_8,
+    _case_9,
+)
 
 
 def selftest() -> list[str]:
