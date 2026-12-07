@@ -521,12 +521,12 @@ def selftest() -> int:  # noqa: PLR0915 -- a selftest: one fixture sequence
           and owed_kind(heal_email, "", "heal(regen): regenerate") == ""
           and owed_kind("99+other[bot]@users.noreply.github.com", "github-actions[bot]", "heal(regen): r") == ""
           and owed_kind(BOT_EMAIL, "renovate[bot]", "heal(regen): regenerate") == ""
-          and owed_kind("matt@example.com", "zer0bscured", "heal(regen): regenerate") == "hand")
+          and owed_kind("person@example.com", "zer0bscured", "heal(regen): regenerate") == "hand")
     global gh
     # the gh shapes measured 11-27: a person's commit; Renovate's; a DRIFTED Renovate email (any
     # App noreply), an App login with a personal-looking email; a gone sha is HTTP 422, not 404.
     # 11-29: the heal ladder's commit (td b26f5878, measured), and the same identity on another subject
-    answers = {"f1f2f445": "matt@example.com\tzer0bscured\tchore: refreeze\n",
+    answers = {"f1f2f445": "person@example.com\tzer0bscured\tchore: refreeze\n",
                "11111111": BOT_EMAIL + "\trenovate[bot]\tchore(deps): update x\n",
                "44444444": "99+renovate[bot]@users.noreply.github.com\t\t\n", "55555555": "bot@example.com\tx[bot]\t\n",
                "33333333": "\t\t\n", "66666666": None,
