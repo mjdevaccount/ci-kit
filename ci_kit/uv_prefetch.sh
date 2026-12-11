@@ -22,8 +22,9 @@
 # tryGetFromToolCache reads: <RUNNER_TOOL_CACHE>/uv/<ver>/<arch>/{uv,uvx} plus the sibling marker
 # <arch>.complete (tc.find needs both; tc.cacheDir writes the same).
 #
-# FAIL-OPEN, LOUDLY. Every outcome exits 0: setup-uv runs next either way and is the fallback, exactly
-# as before this step. A skip prints a plain line; a stalled or failed attempt, a checksum mismatch,
+# FAIL-OPEN, LOUDLY -- unless STRICT. Every outcome exits 0: setup-uv runs next either way and is the
+# fallback, exactly as before this step. CI_KIT_PREFETCH_STRICT=1 (the sealed review job, v1.117.2)
+# turns giving up into exit 1 there, so setup-uv never gets the unbounded fetch (ci_kit/stall_fetch.sh). A skip prints a plain line; a stalled or failed attempt, a checksum mismatch,
 # or giving up prints a `::warning title=uv-prefetch::` annotation -- the run's record that the WAN
 # path stalled. Skips: not Linux, an arch setup-uv would not call x86_64/aarch64, a musl libc (setup-uv
 # would fetch the musl build, and the cache key does not carry libc), no RUNNER_TOOL_CACHE, or the
@@ -33,9 +34,14 @@
 # CI_KIT_UV_SPEED_LIMIT (bytes/s), CI_KIT_UV_SPEED_TIME / CI_KIT_UV_MAX_TIME (s), CI_KIT_UV_ATTEMPTS.
 set -uo pipefail
 
-warn() { echo "::warning title=uv-prefetch::$*"; }
-
 kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=stall_fetch.sh
+. "$kit/ci_kit/stall_fetch.sh"
+SF_LIMIT="${CI_KIT_UV_SPEED_LIMIT:-524288}"   # 512 KB/s: a healthy flow ran 30-45 MB/s, a stalled one 10-50 KB/s
+SF_STIME="${CI_KIT_UV_SPEED_TIME:-10}"
+SF_MAXT="${CI_KIT_UV_MAX_TIME:-60}"           # a flow over the floor moves 17 MB in under 35 s
+sf_init uv-prefetch
+warn() { sf_warn "$@"; }
 # THE ONE PIN: the `version:` under the Renovate annotation in action.yml (ci-setup-uv keeps every
 # setup-uv step on one version, so this is the one setup-uv will look up)
 ver=$(sed -n '/# renovate: datasource=github-releases depName=astral-sh\/uv/{n;s/^ *version: *"\([0-9][0-9.]*\)".*/\1/p;q;}' "$kit/action.yml")
@@ -62,18 +68,14 @@ fi
 
 name="uv-$arch-unknown-linux-gnu"
 url="${CI_KIT_UV_RELEASES:-https://github.com/astral-sh/uv/releases/download}/$ver/$name.tar.gz"
-limit="${CI_KIT_UV_SPEED_LIMIT:-524288}"   # 512 KB/s: a healthy flow ran 30-45 MB/s, a stalled one 10-50 KB/s
-stime="${CI_KIT_UV_SPEED_TIME:-10}"
-maxt="${CI_KIT_UV_MAX_TIME:-60}"           # a flow over the floor moves 17 MB in under 35 s
+limit=$SF_LIMIT stime=$SF_STIME maxt=$SF_MAXT
 tries="${CI_KIT_UV_ATTEMPTS:-3}"
 tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/uv-prefetch.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
-fetch() {  # fetch URL OUT: one attempt, one fresh connection, bounded
-  curl -fsSL --connect-timeout 10 --speed-limit "$limit" --speed-time "$stime" --max-time "$maxt" -o "$2" "$1"
-}
+fetch() { sf_get "$@"; }  # one attempt, one fresh connection, bounded
 
-ok=""
+ok="" kind=network
 for i in $(seq 1 "$tries"); do
   start=$SECONDS
   if fetch "$url" "$tmp/uv.tar.gz"; then
@@ -81,24 +83,25 @@ for i in $(seq 1 "$tries"); do
       want=$(cut -d' ' -f1 < "$tmp/uv.sha256")
       got=$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)
       if [[ "$want" =~ ^[0-9a-f]{64}$ ]] && [ "$want" = "$got" ]; then ok=1; break; fi
+      kind=integrity
       warn "attempt $i: $name.tar.gz sha256 $got is not the release's '$want'"
     else
       warn "attempt $i: the release's $name.tar.gz.sha256 did not download (curl $?)"
+      kind=network
     fi
   else
     rc=$?
+    kind=network
     warn "attempt $i of $tries: $name.tar.gz stalled or failed after $((SECONDS - start))s (curl $rc; 28 = under ${limit} B/s for ${stime}s or past ${maxt}s); a new connection next"
   fi
 done
 if [ -z "$ok" ]; then
-  warn "gave up after $tries attempt(s); setup-uv fetches uv $ver unbounded"
-  exit 0
+  sf_giveup "$kind" "gave up after $tries attempt(s) on uv $ver; setup-uv fetches it unbounded unless strict"
 fi
 
 mkdir -p "$tmp/x"
 if ! tar -xzf - -C "$tmp/x" < "$tmp/uv.tar.gz" || [ ! -x "$tmp/x/$name/uv" ]; then
-  warn "$name.tar.gz did not unpack to $name/uv; setup-uv fetches uv $ver"
-  exit 0
+  sf_giveup integrity "$name.tar.gz did not unpack to $name/uv; setup-uv fetches uv $ver unless strict"
 fi
 rm -rf "$dest" "$dest.complete"
 mkdir -p "$dest"
