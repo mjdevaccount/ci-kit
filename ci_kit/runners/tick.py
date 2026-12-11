@@ -117,25 +117,26 @@ def young_charge(table: Mapping, young_max: int, repo: str) -> int:
 
 def young_of(listing: str, table: Mapping, young_max: int, now: int, waived_names: Iterable[str] = (),
              waived: bool = False, young_s: int = YOUNG_S, largest: bool = False) -> int:
-    """`listing` = "<repo> <name> [<working-set bytes>]" lines. -> the MB still to come from runners
-    younger than `young_s` (a name <...>-<epoch>-<suffix>, epoch a plain decimal with no leading 0),
-    each charged its young charge less its working set, only when that leaves more than 0; with
+    """`listing` = "<repo> <name> [<working-set bytes> [<held bytes>]]" lines. -> the MB still to come
+    from runners younger than `young_s` (a name <...>-<epoch>-<suffix>, epoch a plain decimal with no
+    leading 0), each charged its young charge less its UNRECLAIMABLE memory (4th field; the working set's page
+    cache is already in MemAvailable), only when that leaves more than 0; with
     `waived`, the MB of the runners in `waived_names` (the YOUNG WAIVER) instead of the rest; with
     `largest`, the largest single charge among the rest (`young of ... max`)."""
     skip = set(waived_names)
     total = wtotal = big = 0
     for line in listing.split("\n"):
-        fields = _IFS.split(line.strip(" \t"), maxsplit=2)
+        fields = _IFS.split(line.strip(" \t"), maxsplit=3)
         if len(fields) < 2 or not fields[1]:
             continue
         repo, name = fields[0], fields[1]
-        ws = fields[2].rstrip(" \t") if len(fields) > 2 else ""
+        held = fields[3].rstrip(" \t") if len(fields) > 3 else ""
         epoch = name.rsplit("-", 1)[0].rsplit("-", 1)[-1]
         if _EPOCH.fullmatch(epoch) is None or now - int(epoch) >= young_s:
             continue
         charge = young_charge(table, young_max, repo)
-        if _isnum(ws):
-            charge -= int(ws) // 1048576
+        if _isnum(held):
+            charge -= int(held) // 1048576
         if charge <= 0:
             continue
         if name in skip:
