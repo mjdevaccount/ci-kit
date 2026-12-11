@@ -133,7 +133,9 @@ jobs:
       # -q .required_status_checks.contexts), matched by name against the PR's statusCheckRollup.
       # A context added to protection but not here is ignored by the queue: keep them in step.
       required-checks: "test,gitleaks (secret scan) / scan,dependency-review / review"
-    secrets:
+    # `&push`: the `heal` job below maps the SAME three secrets through the alias, so the push token
+    # and the App key are named once in this file and the two jobs cannot drift apart.
+    secrets: &push
       token: ${{ secrets.PR_UPDATE_TOKEN }}
       ntfy-url: ${{ secrets.NTFY_URL }}
       # THE APP CANARY (v1.37.0): with the key passed and no PR_TOKEN_SOURCE variable (mode pat) the
@@ -201,7 +203,5 @@ jobs:
       runs: ${{ matrix.runs }}
       # No `regen` map and no `install`: this repo's tier-1/2 work is built in (uv.lock; a
       # release-binary pin's sha256 table, ci_kit/pin_rehash.py), and both are stdlib-only.
-    secrets:
-      token: ${{ secrets.PR_UPDATE_TOKEN }}
-      EDGE_BOT_PRIVATE_KEY: ${{ secrets.EDGE_BOT_PRIVATE_KEY }}
-      ntfy-url: ${{ secrets.NTFY_URL }}
+    # the pass's own mapping (the `&push` anchor on `update`): push token, App key, page topic
+    secrets: *push
