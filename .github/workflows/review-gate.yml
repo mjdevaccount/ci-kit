@@ -613,6 +613,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      # THE TOOLCHAIN, STALL-BOUNDED (v1.117.2). VM 112 rolls back to a clean disk before every job,
+      # so setup-uv and setup-node DOWNLOADED in every review, with no deadline: setup-node hung on
+      # a stalled GitHub release-CDN flow until the 45-min job timeout, twice on 2026-12-11 (a
+      # consumer's runs 48729542032 and 48760002608), holding the one sealed runner each time, and the
+      # cancel read as the PR's own hang (ci_kit/redclass: timeout while running = JUDGMENT), so
+      # nothing re-ran it. Now this step fills the tool cache FIRST -- a cached version (the sealed
+      # image bakes node) is no request at all; a miss is fetched by a new curl per try under a
+      # speed floor, sha256-checked -- and STRICT: a stall ends this step red in minutes, its log
+      # naming the network, so redclass reads MACHINERY (the `setup: ` name + ci_kit/stall_fetch.sh's
+      # words) and pr_heal reruns it. setup-uv / setup-node below are then tool-cache hits: no fetch.
+      # timeout-minutes is the backstop only; the scripts' own bounds end a stall well inside it.
+      - name: "setup: uv + node into the tool cache, stall-bounded"
+        if: steps.admit.outputs.defer != 'true'
+        timeout-minutes: 12
+        env:
+          KIT: ${{ steps.kit.outputs.dir }}
+          CI_KIT_PREFETCH_STRICT: "1"
+          CI_KIT_NODE_MAJOR: "26"   # == setup-node's node-version below (tests/test_node_prefetch_must_fire.py)
+        run: |
+          bash "$KIT/ci_kit/uv_prefetch.sh"
+          bash "$KIT/ci_kit/node_prefetch.sh"
       # the reviewer's first move is proving a guard's red path, which needs the real toolchain
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.admit.outputs.defer != 'true'
@@ -622,11 +643,16 @@ jobs:
           version: "0.13.14"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
           enable-cache: true
+        env:
+          # the uv CACHE restore is the one fetch left in this step (@actions/cache, Azure blob): its
+          # segment deadline is 10 min by default; a miss only means `uv sync` reads PyPI (v1.117.2)
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       # node for the caller's `install` and the CLI below: the hosted image ships it, the SEALED
       # pool's does not (2026-11-09: `npm: command not found`, exit 127, the gate BLIND on its first
       # sealed run). Gated as Install, so a caller's `install: npm ci` finds node too. A failed
       # setup-node must still reach Review (as a failed install does), which names the BLIND's
-      # cause. No package-manager cache: the caller's lockfile is not this CLI's.
+      # cause. No package-manager cache: the caller's lockfile is not this CLI's. A tool-cache hit since
+      # v1.117.2 (the `setup:` step above put node there or failed the job), so it makes no request.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.admit.outputs.defer != 'true'
         continue-on-error: true
@@ -681,11 +707,14 @@ jobs:
           KIT: ${{ steps.kit.outputs.dir }}
           AGENT_PID: ${{ steps.gitssh.outputs.pid }}
         run: bash "$KIT/ci_kit/git_ssh.sh" kill "$AGENT_PID"
-      - name: Install Claude Code
-        # the subscription transport's CLI, pinned. A failed install must still reach Review, which
-        # names it as the BLIND's cause (claude not found) instead of skipping the verdict.
+      - name: "setup: Claude Code CLI, stall-bounded"
+        # the subscription transport's CLI, pinned. FAIL-CLOSED since v1.117.2: a stalled `npm ci`
+        # used to reach Review as a BLIND (claude not found) -- a red that reads as a VERDICT and is
+        # never re-run. Now the install retries a stall in a new npm process and, giving up, fails
+        # THIS `setup:` step with ci_kit/stall_fetch.sh's words: MACHINERY to redclass, rerun by
+        # pr_heal. A non-network failure (a lockfile error) still fails here, loudly, at once.
         if: steps.admit.outputs.defer != 'true' && needs.decide.outputs.credential == 'oauth'
-        continue-on-error: true
+        timeout-minutes: 12
         env:
           KIT: ${{ steps.kit.outputs.dir }}
           CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}

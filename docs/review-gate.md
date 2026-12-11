@@ -124,6 +124,20 @@ via setup-node since v1.22.2, the sealed image has none; since v1.22.3 before th
 verdict record runs on the caller's secure pool when `CI_SECURE_RUNNER` is set (v1.17.1), never
 the socket pool: later runs trust its artifact ([pr-ops/push-token.md](pr-ops/push-token.md#pools)).
 
+**The toolchain cannot hang the sealed runner** (v1.117.2). The sealed VM starts every job on a
+clean disk, so setup-uv and setup-node downloaded in every review with no deadline; on 2026-12-11
+setup-node hung on a stalled GitHub release-CDN flow until the 45-min job timeout, twice, holding the
+one sealed runner each time, and the cancel read as the PR's own hang. Now a STRICT step,
+`setup: uv + node into the tool cache, stall-bounded`, fills the tool cache first
+(`ci_kit/uv_prefetch.sh`, `ci_kit/node_prefetch.sh`, both on `ci_kit/stall_fetch.sh`): a cached
+version is no request at all (the sealed image bakes Node), a miss is fetched by a new curl per try
+under a speed floor and sha256-checked, and setup-uv / setup-node are then tool-cache hits. The
+Claude Code CLI install (`setup: Claude Code CLI, stall-bounded`) retries a stalled `npm ci` in a new
+process under a hard per-attempt cap and is no longer `continue-on-error`. A stall in either ends the
+job red in minutes, in a step named `setup: ...` whose log says `setup stalled on the network`:
+`ci_kit/redclass.py` reads that as MACHINERY (not a verdict), so pr_heal reruns it. A checksum or
+lockfile failure carries no such words and stays a red for a person.
+
 **The PR queue** (`queue-priority`, v1.29.0). The sealed pool is ONE runner. A PR numbered after
 the queue head (the lowest-numbered armed PR, `ci_kit/pr_queue.head`) does not start a full review
 while the head needs that pool; labelled `queue:parked`, its run WAITS PENDING in job `queue
