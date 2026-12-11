@@ -32,7 +32,8 @@ CACHE_HEAVY = {"anon": 3182, "kernel": 308, "slab": 292, "shmem": 45, "file_mapp
                "active_file": 986, "inactive_file": 1300}
 ANON_HEAVY = {"anon": 4100, "kernel": 300, "slab": 280, "shmem": 45, "file_mapped": 270, "sock": 0,
               "active_file": 0, "inactive_file": 0}
-OLD_KERNEL = {"anon": 100, "slab": 10, "kernel_stack": 2, "pagetables": 3, "percpu": 1, "vmalloc": 4,
+OLD_KERNEL = {"anon": 100, "shmem": 7, "file_mapped": 11, "sock": 5,  # distinct: dropping any one shows
+              "slab": 10, "kernel_stack": 2, "pagetables": 3, "percpu": 1, "vmalloc": 4,
               "active_file": 50, "inactive_file": 20}
 CONTAINERS = [
     ("c1", "big", "r-big-1-a", 5824, CACHE_HEAVY),
@@ -99,7 +100,7 @@ def test_list_runners_prints_working_set_and_held_per_runner(tmp_path: Path) -> 
     assert listing == [
         f"big r-big-1-a {4524 * MIB} {3804 * MIB}",  # 3182 + 45 + 269 + 308 (kernel holds slab)
         f"app r-app-1-b {4715 * MIB} {4715 * MIB}",
-        f"old r-old-1-c {170 * MIB} {120 * MIB}",  # no 'kernel' line: slab + stack + pagetables + percpu + vmalloc
+        f"old r-old-1-c {170 * MIB} {143 * MIB}",  # no kernel line: 100 + 7 + 11 + 5 (sock) + parts 20
         "gone r-gone-1-d - -",  # no cgroup: unmeasured, never 0
         f"@sib {500 * MIB}",  # siblings still sum their working set
     ]

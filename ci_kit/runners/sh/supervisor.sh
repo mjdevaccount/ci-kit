@@ -512,7 +512,8 @@ list_runners() {
 }
 # UNRECLAIMABLE (2026-12-11) is each runner row's 4th field: anon + shmem + file_mapped + kernel + sock from the
 # same memory.stat read ('kernel' on 5.18+, else slab + kernel_stack + pagetables + percpu + vmalloc)
-# -- the memory the kernel cannot take back without killing a process. The working set (3rd field)
+# -- memory a job HOLDS: page cache it maps and reclaimable slab are in it, so it errs high, never
+# low (it can read above the working set when mapped files sit inactive). The working set (3rd field)
 # still counts active_file: page cache the kernel drops before any OOM kill and MemAvailable counts as
 # free, which swings with a job's I/O, not its code (a consumer unit job 2026-12-11: working set 4524
 # MiB, unreclaimable 3804, active_file 986 -- a red on cache). peak_mb is judged on it

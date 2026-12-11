@@ -81,7 +81,8 @@ WHICH script wrote it is provable with `--scripts-sha256 <pin>`: `supervisor.sh`
 `<prefix>runner_impl_info{scripts_sha256}` hashed from the directory it runs from (the same value
 `scripts_sha256` computes; every entry, hidden ones included, and `unknown` when any entry cannot be
 hashed, never a hash of the readable part, v1.60.0), and the flag requires it at the pin; without
-the flag, the script being replaced passes too, since it publishes the same series. A file the textfile
+the flag, the script being replaced passes too when it publishes the same series (one older than
+1.118.0 does not: it lacks `runner_mem_unreclaimable_max_bytes`, so verify after a fresh tick). A file the textfile
 collector would reject (an unparsable line or label block, a series twice) is a finding.
 Only samples labelled `supervisor="<instance>"` count. Required: `runner_collect_ok 1`, the
 render's `source_sha256` in `runner_config_info`, its `max_total`, every gauge an alert or a

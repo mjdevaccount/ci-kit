@@ -22,7 +22,7 @@ Requirements:
   * every per-tick sweep gauge and every gauge an alert reads (``REQUIRED``), as a non-negative
     integer;
   * per pool of the render: its target, its memory hold and its declared peak; the working-set
-    maximum only for a pool the render keeps a floor in (``min >= 1``: only a LIVE runner is
+    and unreclaimable maxima only for a pool the render keeps a floor in (``min >= 1``: only a LIVE runner is
     sampled -- no floor pool at all is said, not silently passed);
   * a ``secure`` render: the isolation conditions, exactly (``SECURE``), and at least one container
     inspected (zero violations over zero containers is a pass on nothing);
