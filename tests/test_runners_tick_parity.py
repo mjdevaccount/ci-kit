@@ -141,8 +141,10 @@ def _young_listing(rng: random.Random) -> tuple[str, list[str]]:
         epoch = rng.choice((str(NOW - rng.randint(-50, 400)), str(NOW - 300), str(NOW - 299), "0" + str(NOW - 10),
                             "abc", "", "1" * 13, "1"))
         name = rng.choice((f"r-{repo}-{epoch}-x{rng.randint(0, 99)}", f"{epoch}-y", "plain"))
-        ws = rng.choice(("", " 0", f" {rng.randint(1, 900) * 1048576}", " 5000000000", " 12x", " 1048575"))
-        lines.append(f"{repo} {name}{ws}")
+        ws = rng.choice(("", " -", f" {rng.randint(1, 900) * 1048576}"))
+        held = rng.choice(("", " 0", " -", f" {rng.randint(1, 900) * 1048576}", " 5000000000", " 12x", " 1048575",
+                           f" {rng.randint(1, 9) * 1048576} x"))
+        lines.append(f"{repo} {name}{ws}{held if ws else ''}")
         if rng.random() < 0.3:
             waived.append(name)
     return "\n".join(lines), waived
@@ -153,7 +155,8 @@ def test_young_of(tmp_path):
     cfg.write_text(json.dumps(RENDERS[0]), encoding="utf-8")
     table, ymax = tick.young_table(RENDERS[0])
     rng = random.Random(7)
-    cases = [(f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-x {300 * 1048576}\nzz r-zz-{NOW - 300}-x", [f"r-b-{NOW - 10}-x"]),
+    cases = [(f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-x {900 * 1048576} {300 * 1048576}\nzz r-zz-{NOW - 300}-x",
+              [f"r-b-{NOW - 10}-x"]),
              ("", [])] + [_young_listing(rng) for _ in range(80)]
     body = f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_VARS}\ndate() {{ echo {NOW}; }}\n"
     for listing, waived in cases:
@@ -164,7 +167,8 @@ def test_young_of(tmp_path):
         want += [str(tick.young_of(listing, table, ymax, NOW, waived)),
                  str(tick.young_of(listing, table, ymax, NOW, waived, waived=True))]
     assert got == want
-    assert want[:2] == ["400", "900"]  # a young charged 400; b's 1200 less its 300 working set, waived
+    # a young charged 400; b's 1200 less its 300 UNRECLAIMABLE (not its 900 working set: that counts page cache), waived
+    assert want[:2] == ["400", "900"]
 
 
 def test_young_of_splits_as_bash_read_does(tmp_path):
@@ -175,8 +179,10 @@ def test_young_of_splits_as_bash_read_does(tmp_path):
     cfg.write_text(json.dumps(RENDERS[0]), encoding="utf-8")
     table, ymax = tick.young_table(RENDERS[0])
     young = f"r-a-{NOW - 10}-x"
-    listings = [f"a\x0cq {young}", f"a {young}\xa0{300 * 1048576}", f"a\r {young}", f"\ta\t{young}\t{300 * 1048576}\t",
-                f"  a   {young}   {100 * 1048576}  x", f"a {young} {300 * 1048576}\r", f"a\v{young}"]
+    w = 7 * 1048576  # the working-set field: never subtracted, only the 4th (unreclaimable) is
+    listings = [f"a\x0cq {young}", f"a {young} {w}\xa0{300 * 1048576}", f"a\r {young}",
+                f"\ta\t{young}\t{w}\t{300 * 1048576}\t", f"  a   {young}  {w}  {100 * 1048576}  x",
+                f"a {young} {w} {300 * 1048576}\r", f"a\v{young}", f"a {young} {300 * 1048576}"]
     body = f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_VARS}\ndate() {{ echo {NOW}; }}\ndeclare -A YWAIVE=()\n"
     for k, listing in enumerate(listings):
         f = tmp_path / f"l{k}"
@@ -185,6 +191,7 @@ def test_young_of_splits_as_bash_read_does(tmp_path):
     got = _run(body, "isnum", "young_charge", "young_of").splitlines()
     assert got == [str(tick.young_of(s, table, ymax, NOW)) for s in listings]
     assert got[0] == str(ymax) and got[3] == "100"  # "a\fq" is no pool's name; tabs do separate
+    assert got[7] == "400"  # a working set alone (no held field) subtracts nothing
 
 
 # ---- YOUNG COINCIDENCE: young_of max / young_pct / young_live ------------------------------------
@@ -197,7 +204,7 @@ def test_young_of_largest(tmp_path):
     cfg.write_text(json.dumps(RENDERS[0]), encoding="utf-8")
     table, ymax = tick.young_table(RENDERS[0])
     rng = random.Random(11)
-    cases = [(f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-y {300 * 1048576}", []),
+    cases = [(f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-y {800 * 1048576} {300 * 1048576}", []),
              (f"a r-a-{NOW - 10}-x\nb r-b-{NOW - 10}-y", [f"r-b-{NOW - 10}-y"]), ("", [])]
     cases += [_young_listing(rng) for _ in range(80)]
     body = f"CONFIG={_q(cfg.as_posix())}\n{YOUNG_VARS}\ndate() {{ echo {NOW}; }}\n"

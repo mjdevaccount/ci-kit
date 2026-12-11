@@ -183,6 +183,9 @@ fi
 isnum() { [[ "$1" =~ ^[0-9]+$ ]]; }
 # MEMPEAK[repo] = the largest runner working set (list_runners) sampled for that repo this run.
 declare -A MEMPEAK=()
+# UNRECPEAK[repo] = the largest runner UNRECLAIMABLE memory (list_runners' 4th field) sampled this run: what
+# CIRunnerPeakOverDeclared judges against peak_mb (see list_runners).
+declare -A UNRECPEAK=()
 # SIBPEAK = the largest sibling-container working-set SUM sampled this run (list_runners' "@sib").
 SIBPEAK=""
 # secure only: runners run_secure started and then removed because their own inspect was off shape.
@@ -241,6 +244,7 @@ publish() {
     echo "${MP}runner_collect_ok ${ok}"
     printf '%s\n' "${metrics[@]}"
     for r in "${!MEMPEAK[@]}"; do echo "${MP}runner_mem_working_set_max_bytes{repo=\"${r}\"} ${MEMPEAK[${r}]}"; done
+    for r in "${!UNRECPEAK[@]}"; do echo "${MP}runner_mem_unreclaimable_max_bytes{repo=\"${r}\"} ${UNRECPEAK[${r}]}"; done
     if [ -n "${SIBPEAK}" ]; then echo "${MP}runner_vm_sibling_working_set_max_bytes ${SIBPEAK}"; fi
     # this tick's conditional GETs (gh_get): charged (200/other) vs free (304), and the LOWEST
     # remaining any response reported -- absent when no response carried one. An if, not `&&`:
@@ -504,8 +508,15 @@ docker_bytes() {
 list_runners() {
   # pipefail: without it the pipeline's status is the while-loop's (0), so a failed `docker ps`
   # read as "no runners anywhere" and every pool was refilled on top of its live runners.
-  guest 15 bash -c 'set -o pipefail; docker ps --no-trunc --format "{{.ID}} x{{.Label \"'"${L_REPO}"'\"}} {{.Names}}" | { s=0; while read -r id repo name; do repo=${repo#x}; d="/sys/fs/cgroup/system.slice/docker-${id}.scope"; ws=-; if cur=$(cat "${d}/memory.current" 2>/dev/null); then ia=; while read -r k v; do [ "${k}" = inactive_file ] && ia=${v}; done 2>/dev/null <"${d}/memory.stat"; [ -n "${ia}" ] && ws=$((cur - ia)); fi; if [ -n "${repo}" ]; then echo "${repo} ${name} ${ws}"; elif [ "${ws}" != - ]; then s=$((s + ws)); fi; done; echo "@sib ${s}"; }'
+  guest 15 bash -c 'set -o pipefail; docker ps --no-trunc --format "{{.ID}} x{{.Label \"'"${L_REPO}"'\"}} {{.Names}}" | { s=0; while read -r id repo name; do repo=${repo#x}; d="/sys/fs/cgroup/system.slice/docker-${id}.scope"; ws=-; hd=-; if cur=$(cat "${d}/memory.current" 2>/dev/null); then ia=; h=0; kn=; kp=0; while read -r k v; do case "${k}" in inactive_file) ia=${v} ;; anon|shmem|file_mapped|sock) h=$((h + v)) ;; kernel) kn=${v} ;; slab|kernel_stack|pagetables|percpu|vmalloc) kp=$((kp + v)) ;; esac; done 2>/dev/null <"${d}/memory.stat"; [ -n "${ia}" ] && ws=$((cur - ia)) && hd=$((h + ${kn:-${kp}})); fi; if [ -n "${repo}" ]; then echo "${repo} ${name} ${ws} ${hd}"; elif [ "${ws}" != - ]; then s=$((s + ws)); fi; done; echo "@sib ${s}"; }'
 }
+# UNRECLAIMABLE (2026-12-11) is each runner row's 4th field: anon + shmem + file_mapped + kernel + sock from the
+# same memory.stat read ('kernel' on 5.18+, else slab + kernel_stack + pagetables + percpu + vmalloc)
+# -- the memory the kernel cannot take back without killing a process. The working set (3rd field)
+# still counts active_file: page cache the kernel drops before any OOM kill and MemAvailable counts as
+# free, which swings with a job's I/O, not its code (a consumer unit job 2026-12-11: working set 4524
+# MiB, unreclaimable 3804, active_file 986 -- a red on cache). peak_mb is judged on it
+# (<prefix>runner_mem_unreclaimable_max_bytes, CIRunnerPeakOverDeclared); the working set stays published.
 # The trailer is found by POSITION (the last line), never by content: a job is root in the VM and
 # writes container labels, so a runner row reading "@sib 0" could otherwise fake the sum and drop
 # itself out of the runner count.
@@ -532,12 +543,13 @@ young_waivable() { # runners_json prefix job_runner_names -> the online, idle ru
 # Only repos in this config: the repo label is written by whoever starts the container, and
 # a job is root in the VM, so a label is untrusted text headed for a .prom label value.
 note_peaks() {
-  local repo _n pk
-  while read -r repo _n pk; do
-    [[ "${pk}" =~ ^[0-9]+$ ]] || continue
+  local repo _n pk hk
+  while read -r repo _n pk hk; do
     case " ${REPOS} " in *" ${repo} "*) ;; *) continue ;; esac
-    [ "${pk}" -gt "${MEMPEAK[${repo}]:-0}" ] && MEMPEAK[${repo}]=${pk}
+    if [[ "${pk}" =~ ^[0-9]+$ ]] && [ "${pk}" -gt "${MEMPEAK[${repo}]:-0}" ]; then MEMPEAK[${repo}]=${pk}; fi
+    if [[ "${hk}" =~ ^[0-9]+$ ]] && [ "${hk}" -gt "${UNRECPEAK[${repo}]:-0}" ]; then UNRECPEAK[${repo}]=${hk}; fi
   done <<<"$1"
+  return 0
 }
 
 # No config is a failed look, never a default: a guessed pool size is how two copies drift.
@@ -1484,7 +1496,7 @@ LIVE_FLOOR_MB="$(jq -r '.live_floor_mb // empty' "${CONFIG}" 2>/dev/null)"
 # YOUNG RUNNERS: a runner started in the last YOUNG_S is still registering or
 # setting up, so MemAvailable does not show it yet; without this the live room re-admits the same
 # memory next tick and a burst reaches the full booking in two ticks. Each young runner is charged
-# its pool's YOUNG CHARGE less its measured working set (unmeasured = the whole charge). Name =
+# its pool's YOUNG CHARGE less its measured UNRECLAIMABLE memory (unmeasured = the whole charge). Name =
 # ${PREFIX}<repo>-<epoch>-<rand>; an unparseable name is not young. A job is root in the VM and can
 # plant a container with a forged future epoch: that shrinks the GLOBAL live room (every pool's
 # admission) until it is reaped -- a self-DoS of CI, never an over-admission. The epoch must be a
@@ -1526,15 +1538,17 @@ young_charge() { # pool -> the MiB a not-yet-visible runner of it is charged
 # inside live_floor_mb, and the near-OOM and OOM alerts page the cost. What was waived is
 # <prefix>runner_live_young_waived_bytes and the trace's young_waived_mb.
 young_of() { # listing [waived|both] -> MB still to come from runners younger than YOUNG_S (the refill re-decide too); "waived" = the MB the YOUNG WAIVER skipped instead; "both" = "<that MB> <the largest single charge in it>"
-  local now_s yrepo yname yws yt ypk sum=0 wsum=0 big=0
+  local now_s yrepo yname _yws yheld yt ypk sum=0 wsum=0 big=0
   now_s=$(date +%s)
-  while read -r yrepo yname yws; do
+  # less its UNRECLAIMABLE memory (4th field), not its working set: MemAvailable already counts the page
+  # cache a working set includes, so subtracting it under-charged the young runner by that cache
+  while read -r yrepo yname _yws yheld; do
     [ -n "${yname}" ] || continue
     yt="${yname%-*}"; yt="${yt##*-}"
     [[ "${yt}" =~ ^[1-9][0-9]{0,11}$ ]] && [ $(( now_s - yt )) -lt "${YOUNG_S}" ] || continue
     ypk="$(young_charge "${yrepo}")"
     isnum "${ypk}" || continue
-    isnum "${yws}" && ypk=$(( ypk - yws / 1048576 ))
+    isnum "${yheld}" && ypk=$(( ypk - yheld / 1048576 ))
     [ "${ypk}" -gt 0 ] || continue
     if [ -n "${YWAIVE[${yname}]:-}" ]; then wsum=$(( wsum + ypk )); else sum=$(( sum + ypk )); big=$(( ypk > big ? ypk : big )); fi
   done <<<"$1"

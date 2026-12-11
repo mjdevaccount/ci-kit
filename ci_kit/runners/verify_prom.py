@@ -165,9 +165,11 @@ def verify(text: str, render: dict, scripts_sha256: str | None = None) -> tuple[
         for name in PER_POOL:
             want(name, repo=repo)
         if floor >= 1:
-            want("runner_mem_working_set_max_bytes", repo=repo)
+            # unreclaimable is what CIRunnerPeakOverDeclared judges peak_mb by; the working set is reported beside it
+            for name in ("runner_mem_working_set_max_bytes", "runner_mem_unreclaimable_max_bytes"):
+                want(name, repo=repo)
     if not any(floor >= 1 for _, floor in pools):
-        notes.append("no pool keeps a floor: the working-set gauge is not checked (only a live runner is sampled)")
+        notes.append("no pool keeps a floor: the working-set and unreclaimable gauges are not checked (only a live runner is sampled)")
     if iso == "secure":
         for name, expect in SECURE:
             want(name, expect)
