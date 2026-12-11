@@ -11,20 +11,16 @@ speed floor and a NEW connection installs uv in the tool-cache layout setup-uv r
 """
 from __future__ import annotations
 
-import hashlib
-import io
 import os
 import pathlib
 import re
 import subprocess
-import tarfile
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yaml
 from _supervisor_sh import bash_path
+from _trickle_server import TrickleServer, tarball
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "ci_kit" / "uv_prefetch.sh"
@@ -38,66 +34,11 @@ def _pin() -> str:
     return str(step["with"]["version"])
 
 
-def _tarball() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        # `pad`: random, so the archive stays large compressed and a trickle cannot finish in a window
-        for member, data in (("uv", b"#!/bin/sh\necho fake uv\n"), ("uvx", b"#!/bin/sh\necho fake uvx\n"),
-                             ("pad", os.urandom(256 * 1024))):
-            info = tarfile.TarInfo(f"{NAME}/{member}")
-            info.size, info.mode = len(data), 0o755
-            tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
-
-
-class _Release:
+def _Release(stall: int, sha: str | None = None) -> TrickleServer:  # noqa: N802 -- reads as the server it builds
     """A release server: `stall` connections (in order) trickle the archive, the rest are fast."""
-
-    def __init__(self, stall: int, sha: str | None = None) -> None:
-        self.body = _tarball()
-        self.sha = sha or hashlib.sha256(self.body).hexdigest()
-        self.stall, self.archive_hits, self.requests = stall, 0, 0
-        outer = self
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a: object) -> None:
-                pass
-
-            def do_GET(self) -> None:  # noqa: N802
-                outer.requests += 1
-                if self.path.endswith(".tar.gz.sha256"):
-                    payload = f"{outer.sha}  {NAME}.tar.gz\n".encode()
-                    self.send_response(200)
-                    self.send_header("Content-Length", str(len(payload)))
-                    self.end_headers()
-                    self.wfile.write(payload)
-                    return
-                if not self.path.endswith(f"/{NAME}.tar.gz"):
-                    self.send_error(404)
-                    return
-                outer.archive_hits += 1
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(outer.body)))
-                self.end_headers()
-                try:
-                    if outer.archive_hits <= outer.stall:
-                        for i in range(0, len(outer.body), 64):  # ~640 B/s: far under any floor
-                            self.wfile.write(outer.body[i:i + 64])
-                            self.wfile.flush()
-                            time.sleep(0.1)
-                    else:
-                        self.wfile.write(outer.body)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                    pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+    body = tarball(NAME, (("uv", b"#!/bin/sh\necho fake uv\n"), ("uvx", b"#!/bin/sh\necho fake uvx\n")))
+    return TrickleServer(body, stall, sha, lambda p: p.endswith(f"/{NAME}.tar.gz"),
+                         lambda srv, p: f"{srv.sha}  {NAME}.tar.gz\n".encode() if p.endswith(".tar.gz.sha256") else None)
 
 
 def _run(tmp: pathlib.Path, rel: _Release | None, **env: str) -> subprocess.CompletedProcess:

@@ -16,20 +16,16 @@ the workflow wires all of it before setup-uv / setup-node; and redclass calls th
 """
 from __future__ import annotations
 
-import hashlib
-import io
 import os
 import pathlib
 import re
 import subprocess
-import tarfile
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yaml
 from _supervisor_sh import bash_path
+from _trickle_server import TrickleServer, tarball
 
 from ci_kit import redclass
 
@@ -43,71 +39,20 @@ STALL_WORDS = re.search(r'^STALL_WORDS="([^"]+)"', (ROOT / "ci_kit" / "stall_fet
                         re.M).group(1)
 
 
-def _tarball() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for member, data in (("bin/node", b"#!/bin/sh\necho v" + VER.encode() + b"\n"),
-                             ("bin/npm", b"#!/bin/sh\necho 11\n"),
-                             ("pad", os.urandom(256 * 1024))):  # random: a trickle cannot finish in a window
-            info = tarfile.TarInfo(f"node-v{VER}-linux-x64/{member}")
-            info.size, info.mode = len(data), 0o755
-            tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
+def _shasums(srv: TrickleServer, path: str) -> bytes | None:
+    if path != "/latest-v26.x/SHASUMS256.txt":
+        return None
+    # the real file lists every platform; only linux-x64 .tar.gz is ours here
+    return (f"{'1' * 64}  node-v{VER}-darwin-arm64.tar.gz\n"
+            f"{srv.sha}  {FILE}\n"
+            f"{'2' * 64}  node-v{VER}-win-x64.zip\n").encode()
 
 
-class _Dist:
+def _Dist(stall: int, sha: str | None = None) -> TrickleServer:  # noqa: N802 -- reads as the server it builds
     """nodejs.org/dist: `stall` archive connections (in order) trickle, the rest are fast."""
-
-    def __init__(self, stall: int, sha: str | None = None) -> None:
-        self.body = _tarball()
-        self.sha = sha or hashlib.sha256(self.body).hexdigest()
-        self.stall, self.archive_hits, self.requests = stall, 0, 0
-        outer = self
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a: object) -> None:
-                pass
-
-            def _send(self, payload: bytes) -> None:
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def do_GET(self) -> None:  # noqa: N802
-                outer.requests += 1
-                if self.path == "/latest-v26.x/SHASUMS256.txt":
-                    # the real file lists every platform; only linux-x64 .tar.gz is ours here
-                    self._send((f"{'1' * 64}  node-v{VER}-darwin-arm64.tar.gz\n"
-                                f"{outer.sha}  {FILE}\n"
-                                f"{'2' * 64}  node-v{VER}-win-x64.zip\n").encode())
-                    return
-                if self.path != f"/v{VER}/{FILE}":
-                    self.send_error(404)
-                    return
-                outer.archive_hits += 1
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(outer.body)))
-                self.end_headers()
-                try:
-                    if outer.archive_hits <= outer.stall:
-                        for i in range(0, len(outer.body), 64):  # ~640 B/s: far under any floor
-                            self.wfile.write(outer.body[i:i + 64])
-                            self.wfile.flush()
-                            time.sleep(0.1)
-                    else:
-                        self.wfile.write(outer.body)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                    pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+    body = tarball(f"node-v{VER}-linux-x64", (("bin/node", b"#!/bin/sh\necho v" + VER.encode() + b"\n"),
+                                              ("bin/npm", b"#!/bin/sh\necho 11\n")))
+    return TrickleServer(body, stall, sha, lambda p: p == f"/v{VER}/{FILE}", _shasums)
 
 
 @pytest.fixture
