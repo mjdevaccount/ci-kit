@@ -49,7 +49,7 @@ from ci_kit import discover, release_bin, site_lint
 
 GATE = "api-diff"
 # renovate: datasource=github-releases depName=oasdiff/oasdiff
-OASDIFF_VERSION = "1.42.0"
+OASDIFF_VERSION = "1.43.0"
 #: sha256 of each release tarball, from the release's checksums.txt (v1.42.0, 2026-12-04). A bump
 #: moves the version AND every hash in one edit; a tarball that does not match is exit 2.
 OASDIFF = release_bin.Pin(
@@ -58,12 +58,12 @@ OASDIFF = release_bin.Pin(
     assets={"darwin-arm64": "darwin_all", "darwin-x64": "darwin_all", "linux-arm64": "linux_arm64",
             "linux-x64": "linux_amd64", "windows-arm64": "windows_arm64", "windows-x64": "windows_amd64"},
     sha256={
-        "darwin-arm64": "3c07a587a766a391bbf13cae77458ae41d139280f226ea9df02ec49138e644f8",
-        "darwin-x64": "3c07a587a766a391bbf13cae77458ae41d139280f226ea9df02ec49138e644f8",
-        "linux-arm64": "6a61b7ae41de86fd9b2dcf3ef082ac8394fc1a34e26e6ad9f047578f944d0987",
-        "linux-x64": "38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462",
-        "windows-arm64": "5363763cf74782dd95bf5e725e3f4f9374176e681031cc5f061bca38288c3983",
-        "windows-x64": "c21ac4963a53db2429740608df996ee97a29db91664b5b5fedccbe06ba8560ac",
+        "darwin-arm64": "fa712c8034ed9acef1c38c14210369e1e5713ba7d9baadc2a94bf95a99973455",
+        "darwin-x64": "fa712c8034ed9acef1c38c14210369e1e5713ba7d9baadc2a94bf95a99973455",
+        "linux-arm64": "486ec62e9bbd2c8e4f4223c873f5bac8348440bfb25e8c0b3cb8046e25745817",
+        "linux-x64": "bbea2c3c731e5f68fca65d459a239cc8cd55b2e9a0b67322c001c0c2d1ffb4c5",
+        "windows-arm64": "30f5c6834c45e48a92431b0f4b54a02a5780be7402ab4d1d20467bd0e32f366c",
+        "windows-x64": "f838d85b6619f8e2d057381520ae5d68c601300467d957231d91818b9f971360",
     },
 )
 LEVEL = {3: "ERR", 2: "WARN", 1: "INFO"}
