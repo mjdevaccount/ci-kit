@@ -220,7 +220,7 @@ jobs:
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.13"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.14"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
           python-version: ${{ inputs.python-version }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.prepare.outputs.node == 'true'
