@@ -14,8 +14,8 @@
 # the cancelled job read as the PR's own hang (ci_kit/redclass: a timeout while running steps =
 # JUDGMENT), so nothing re-ran it.
 #
-# WHAT. A cached Node of that major makes NO request (the sealed image bakes one: home-host
-# runner/Dockerfile). Otherwise ONE source: nodejs.org/dist (a different CDN from the GitHub release
+# WHAT. A cached Node of that major makes NO request (a self-hosted image may bake one:
+# its runner image). Otherwise ONE source: nodejs.org/dist (a different CDN from the GitHub release
 # CDN whose flows stalled; setup-node falls back to the same tarballs). `latest-v<major>.x/
 # SHASUMS256.txt` names the version AND its sha256 in one small read; the tarball is checked against
 # it, unpacked, and installed in @actions/tool-cache's layout, which setup-node's tc.find reads for a
