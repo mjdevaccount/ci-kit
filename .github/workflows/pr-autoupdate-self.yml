@@ -15,6 +15,14 @@
 # UNCONFIGURED IS RED: without the PR_UPDATE_TOKEN repository secret the job fails and names it.
 # GITHUB_TOKEN is not a fallback: a push made with it fires no workflow, so every updated PR
 # would wait on checks that never start.
+#
+# THE HEAL LADDER RUNS HERE TOO (2026-12-11). Until this date the caller passed no `heal: true` and
+# had no `heal` job, so the ladder could not fire in the repo that owns it: a bot PR that moved a
+# release-binary pin's version line stayed red on `test` (the sha256 table no longer matched) with no
+# pr-heal run at all, while a consumer wired the same way was healed by tier 2. Tiers 1-2 only
+# (a lockfile relock, the built-in pin rehash): tier 3 needs a Claude credential this repo does not
+# hold, so `heal-claude-per-pass: 0` and no Claude secret is mapped. Tier 4 pages through NTFY_URL
+# when set. Pinned both ways by tests/test_heal_workflow_must_fire.py (`self_faults`).
 name: pr-autoupdate-self
 
 on:
@@ -38,7 +46,20 @@ on:
   # GITHUB_TOKEN DOES start a run (GitHub's one exception, with repository_dispatch).
   pull_request:
     types: [auto_merge_enabled]
+  # A plain dispatch (and the kick's) is one more pass. With `heal-pr` it is a HAND HEAL of that one
+  # PR instead (the `target` job): tiers 1-2, and pr-heal's own plan job re-checks the PR (open,
+  # armed, same repo, head unchanged) before anything is pushed.
   workflow_dispatch:
+    inputs:
+      heal-pr:
+        description: "heal ONE PR (its number) instead of running a pass: tiers 1-2, no Claude"
+        type: string
+        default: ""
+      heal-mode:
+        description: what to heal (conflict = merge main and regenerate; red = regenerate at the head)
+        type: choice
+        options: [conflict, red]
+        default: conflict
 
 # pull-requests/checks/statuses read: ci-kit reads the open-PR list (with check results)
 # with GITHUB_TOKEN -- GitHub refuses a fine-grained PAT the check runs (2026-10-24); actions read:
@@ -50,11 +71,8 @@ permissions:
   statuses: read
   actions: read
 
-concurrency:
-  # one updater at a time, queued, never cancelled. An arm's kick has its own group: it runs no
-  # pass, so it never waits behind one (or is replaced as the group's one pending run).
-  group: ${{ github.event_name == 'pull_request' && format('pr-autoupdate-self-kick-{0}', github.event.pull_request.number) || 'pr-autoupdate-self' }}
-  cancel-in-progress: false
+# Concurrency is on the JOBS (and pr-heal.yml's per-PR push group), not the workflow: a heal runs
+# outside the update group, so the next pass never waits on one.
 
 jobs:
   # THE ARM'S KICK (v1.92.1): dispatch a pass on main and nothing else. GITHUB_TOKEN only, scoped
@@ -66,6 +84,10 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # an arm's kick has its own group: it runs no pass, so it never waits behind one
+    concurrency:
+      group: pr-autoupdate-self-kick-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       actions: write
     steps:
@@ -82,13 +104,25 @@ jobs:
     # A skipped job takes no runner: main's own CI finishing (the push trigger already ran for that
     # sha) and a cancelled (superseded) PR run can change nothing in the queue. An arm (`pull_request`)
     # never runs the pass: that copy of this file is the PR's (the `kick` job above hands it to main).
+    # A hand heal (`heal-pr` set) runs no pass either: the `target` job feeds `heal` instead.
     if: >-
-      (github.event_name != 'workflow_run' && github.event_name != 'pull_request')
+      (github.event_name != 'workflow_run' && github.event_name != 'pull_request'
+       && (github.event_name != 'workflow_dispatch' || inputs.heal-pr == ''))
       || (github.event_name == 'workflow_run'
           && github.event.workflow_run.event == 'pull_request'
           && github.event.workflow_run.conclusion != 'cancelled')
+    # one updater at a time, queued, never cancelled in progress (a pending one is replaced by the
+    # newer, which reads the newer state)
+    concurrency:
+      group: pr-autoupdate-self
+      cancel-in-progress: false
     uses: ./.github/workflows/pr-autoupdate.yml
     with:
+      # THE HEAL LADDER (v1.33.0): conflicts and judgment reds on armed PRs go to output `heal` (the
+      # `heal` job below) instead of the one comment / one page. Tier 3 off (0): no Claude credential
+      # is configured on this repo; a red tiers 1-2 cannot fix goes straight to tier 4.
+      heal: true
+      heal-claude-per-pass: 0
       # SERIAL QUEUE (operator, 2026-11-14: one PR at a time per repo; a consumer's shape since
       # 2026-10-24): one armed PR tested against current main at a time, lowest PR number first; a
       # PR whose own required checks are red or running is held. Updating every armed PR on every
@@ -107,3 +141,67 @@ jobs:
       # `pr-token: source=pat mode=pat reason=mode-pat app=minted ...` -- the key is proven before
       # any flip. Cut over: set the repo variable PR_TOKEN_SOURCE=app (docs/pr-ops/push-token.md).
       EDGE_BOT_PRIVATE_KEY: ${{ secrets.EDGE_BOT_PRIVATE_KEY }}
+
+  target:
+    # A HAND HEAL (workflow_dispatch with heal-pr): one row in the update pass's `heal` shape, so the
+    # SAME heal job below runs it. Reads the PR's head with the job token; runs no PR code and holds
+    # no secret. Inputs reach the shell through env only, and a non-number is refused.
+    if: github.event_name == 'workflow_dispatch' && inputs.heal-pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      rows: ${{ steps.row.outputs.rows }}
+    steps:
+      - id: row
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.heal-pr }}
+          MODE: ${{ inputs.heal-mode }}
+        run: |
+          set -euo pipefail
+          case "$PR" in ''|*[!0-9]*) echo "::error::heal-pr must be a PR number, got '$PR'"; exit 1 ;; esac
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          rows=$(jq -nc --argjson pr "$PR" --arg head "$head" --arg mode "$MODE" \
+            '[{pr: $pr, head: $head, mode: $mode, claude: false, checks: "", runs: ""}]')
+          echo "hand heal: PR #$PR at ${head:0:12}, mode $MODE, tiers 1-2" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+
+  heal:
+    # ONE heal per row of the update pass's `heal` output, or of `target` on a hand heal (then
+    # `update` is skipped). pr-heal.yml: plan / regen / claim / fix / push / report, one trust
+    # boundary each -- the push token never sits beside PR code. `always()`: an error on one PR must
+    # not strand another's heal. Never on an arm (`pull_request` runs the PR's copy of this file;
+    # both feeders are skipped there, and the clause says so outright).
+    name: heal
+    needs: [update, target]
+    if: >-
+      always()
+      && github.event_name != 'pull_request'
+      && (needs.target.outputs.rows || needs.update.outputs.heal) != ''
+      && (needs.target.outputs.rows || needs.update.outputs.heal) != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.target.outputs.rows || needs.update.outputs.heal) }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    uses: ./.github/workflows/pr-heal.yml
+    with:
+      pr: ${{ matrix.pr }}
+      head: ${{ matrix.head }}
+      mode: ${{ matrix.mode }}
+      claude: ${{ matrix.claude }}
+      checks: ${{ matrix.checks }}
+      runs: ${{ matrix.runs }}
+      # No `regen` map and no `install`: this repo's tier-1/2 work is built in (uv.lock; a
+      # release-binary pin's sha256 table, ci_kit/pin_rehash.py), and both are stdlib-only.
+    secrets:
+      token: ${{ secrets.PR_UPDATE_TOKEN }}
+      EDGE_BOT_PRIVATE_KEY: ${{ secrets.EDGE_BOT_PRIVATE_KEY }}
+      ntfy-url: ${{ secrets.NTFY_URL }}

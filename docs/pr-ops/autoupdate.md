@@ -373,3 +373,10 @@ summary names every held PR it skipped and why, and ends
 `pr-autoupdate.yml` from this checkout on push to main and `ci` completing, serial
 (`max-in-flight: 1`, required `test`, `gitleaks (secret scan) / scan`). Before it, ci-kit's armed
 PRs were updated by nothing.
+
+Since 2026-12-11 it also runs the [heal ladder](heal-ladder.md) on itself: `heal: true`, a `heal` job
+calling `pr-heal.yml` from this checkout once per row, and a hand heal
+(`gh workflow run pr-autoupdate-self.yml -f heal-pr=N -f heal-mode=red`). Tiers 1-2 only
+(`heal-claude-per-pass: 0`: the repo holds no Claude credential). Before that date the ladder could
+not fire in the repo that owns it; `tests/test_heal_workflow_must_fire.py` now fails on a caller
+without the wiring.
