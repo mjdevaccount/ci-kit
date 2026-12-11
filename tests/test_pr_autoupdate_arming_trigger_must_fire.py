@@ -49,13 +49,14 @@ def evaluate(expr: str, ctx: dict[str, str]) -> bool:
             raise AssertionError(f"guard reads {m.group(0)}, which this test does not model")
         return repr(ctx[m.group(0)])
 
-    py = re.sub(r"'[^']*'|[A-Za-z_][\w.]*", lambda m: m.group(0) if m.group(0).startswith("'")
+    py = re.sub(r"'[^']*'|[A-Za-z_][\w.-]*", lambda m: m.group(0) if m.group(0).startswith("'")
                 else path(m), py)
     return bool(eval(py, {"__builtins__": {}}))  # noqa: S307 -- the guard text, pinned in-repo
 
 
-def ctx(event: str, *, run_event: str = "", conclusion: str = "", head_repo: str = "") -> dict:
+def ctx(event: str, *, run_event: str = "", conclusion: str = "", head_repo: str = "", heal_pr: str = "") -> dict:
     return {
+        "inputs.heal-pr": heal_pr,
         "github.event_name": event,
         "github.repository": REPO,
         "github.event.workflow_run.event": run_event,
@@ -77,6 +78,7 @@ SKIPS = [
     ("an arm on a FORK's PR", FORK_ARM),
     ("main's own CI finished", ctx("workflow_run", run_event="push", conclusion="success")),
     ("a superseded PR run", ctx("workflow_run", run_event="pull_request", conclusion="cancelled")),
+    ("a hand heal of one PR (the `target` job feeds `heal`)", ctx("workflow_dispatch", heal_pr="7")),
 ]
 KICK_SKIPS = [("an arm on a FORK's PR", FORK_ARM), ("a push to main", ctx("push")),
               ("a dispatch (the kick's own pass)", ctx("workflow_dispatch")),

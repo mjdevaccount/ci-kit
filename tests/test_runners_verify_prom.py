@@ -35,6 +35,7 @@ def tick(render: dict) -> list[str]:
         lines += [f'{MP}{n}{{{s},repo="{p["repo"]}"}} 3' for n in PER_POOL]
         if p["min"] >= 1:
             lines.append(f'{MP}runner_mem_working_set_max_bytes{{{s},repo="{p["repo"]}"}} 1048576')
+            lines.append(f'{MP}runner_mem_unreclaimable_max_bytes{{{s},repo="{p["repo"]}"}} 524288')
     if render["isolation"] == "secure":
         lines += [f"{MP}{n}{{{s}}} {v}" for n, v in SECURE] + [f"{MP}runner_isolation_checked{{{s}}} 2"]
     else:
@@ -123,15 +124,22 @@ def test_no_registry_cache_requires_none_of_its_gauges():
     assert verify(text([ln for ln in tick(r) if f"{MP}registry_" not in ln]), r) == ([], [])
 
 
-def test_the_working_set_is_required_only_of_a_floor_pool():
+def test_the_working_set_and_held_are_required_only_of_a_floor_pool():
     r = copy.deepcopy(SOCKET)
     r["pools"][0]["min"] = 0
-    lines = [ln for ln in tick(SOCKET) if "mem_working_set_max_bytes" not in ln]
+    lines = [ln for ln in tick(SOCKET) if "mem_working_set_max_bytes" not in ln and "mem_unreclaimable_max_bytes" not in ln]
     findings, notes = verify(text(lines), r)
-    assert findings == [] and notes == ["no pool keeps a floor: the working-set gauge is not checked"
+    assert findings == [] and notes == ["no pool keeps a floor: the working-set and unreclaimable gauges are not checked"
                                         " (only a live runner is sampled)"]
     assert [f.split(":")[0] for f in verify(text(lines), SOCKET)[0]] == [
-        f'{MP}runner_mem_working_set_max_bytes{{repo="app"}}']
+        f'{MP}runner_mem_working_set_max_bytes{{repo="app"}}', f'{MP}runner_mem_unreclaimable_max_bytes{{repo="app"}}']
+
+
+def test_a_floor_pool_without_held_is_a_finding():
+    """held is the number CIRunnerPeakOverDeclared judges: a tick that publishes only the working set
+    would leave that alert reading an absent series (silence), so verify names it."""
+    lines = [ln for ln in tick(SOCKET) if "mem_unreclaimable_max_bytes" not in ln]
+    assert [f.split(":")[0] for f in verify(text(lines), SOCKET)[0]] == [f'{MP}runner_mem_unreclaimable_max_bytes{{repo="app"}}']
 
 
 @pytest.mark.parametrize("edit", [

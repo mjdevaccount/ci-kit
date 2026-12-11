@@ -116,8 +116,11 @@ BEST_EFFORT_STEP = re.compile(r"^upload the verdict record$", re.I)
 
 # A step that prepares the job and runs none of the PR's code. Its failure is the runner's or the
 # network's, never the change's -- but only with the log's word for it (below).
+# `setup: ` is ci-kit's OWN name prefix for such a step (v1.117.2: the review gate's stall-bounded
+# tool-cache prefetch and Claude Code CLI install, ci_kit/stall_fetch.sh). RESERVED: a step under it
+# fetches and installs a pinned tool and runs nothing from the PR checkout.
 SETUP_STEP = re.compile(
-    r"^(set up job|set up runner|initialize containers|complete runner|download action repository"
+    r"^(set up job|set up runner|initialize containers|complete runner|download action repository|setup: "
     r"|(post )?run (actions/(checkout|setup-[\w-]+|cache|download-artifact|upload-artifact)"
     r"|astral-sh/setup-uv|docker/(login|setup-[\w-]+)-action"
     # paths-filter only lists the PR's changed files (the API, or git): it runs none of the change
@@ -132,6 +135,8 @@ NETWORK = re.compile(
     r"|\b(502|503|504)\b.{0,40}(bad gateway|service unavailable|gateway time-?out)"
     r"|received unexpected http status: 5\d\d|http (error )?5\d\d|api rate limit exceeded"
     r"|failed to download action|tar: unexpected eof"
+    # ci_kit/stall_fetch.sh's STALL_WORDS: a stall-bounded download that gave up (v1.117.2)
+    r"|setup stalled on the network"
     # undici's (node fetch: paths-filter, github-script) and GitHub's own GraphQL 5xx wording
     r"|connect timeout error|und_err_connect_timeout|something went wrong while executing your query"
     # GitHub's REST diff endpoint under load (paths-filter on a PR, 2026-11-28 infra-repo#988/#989).

@@ -81,11 +81,12 @@ WHICH script wrote it is provable with `--scripts-sha256 <pin>`: `supervisor.sh`
 `<prefix>runner_impl_info{scripts_sha256}` hashed from the directory it runs from (the same value
 `scripts_sha256` computes; every entry, hidden ones included, and `unknown` when any entry cannot be
 hashed, never a hash of the readable part, v1.60.0), and the flag requires it at the pin; without
-the flag, the script being replaced passes too, since it publishes the same series. A file the textfile
+the flag, the script being replaced passes too when it publishes the same series (one older than
+1.118.0 does not: it lacks `runner_mem_unreclaimable_max_bytes`, so verify after a fresh tick). A file the textfile
 collector would reject (an unparsable line or label block, a series twice) is a finding.
 Only samples labelled `supervisor="<instance>"` count. Required: `runner_collect_ok 1`, the
 render's `source_sha256` in `runner_config_info`, its `max_total`, every gauge an alert or a
-per-tick sweep reads, each pool's target / hold / declared peak, the working-set maximum of each pool
+per-tick sweep reads, each pool's target / hold / declared peak, the working-set and unreclaimable maxima of each pool
 with a floor (`min >= 1`; none is a NOTE), the secure conditions exactly on a `secure` render (and
 at least one container inspected), and the registry cache's gauges plus the daemon's mirror on a
 `socket` render that declares one (the cache off or not answering is a NOTE). Exit 0 / 1 / 2 as
@@ -198,7 +199,7 @@ after every pool at zero. For a big pool whose `max_runners` is a sized promise 
 would otherwise keep out of reach; the supervisor publishes it as `runner_drain_next_seconds`.
 
 Runners younger than 300s are charged inside that live room for growth MemAvailable cannot see yet:
-each its pool's `young_mb` (else `peak_mb`) less its measured working set. `young_coincidence_pct`
+each its pool's `young_mb` (else `peak_mb`) less its measured UNRECLAIMABLE memory (anon + shmem + file_mapped + kernel + sock: MemAvailable already counts page cache as free, so subtracting the working set double-credited it). `runner_mem_unreclaimable_max_bytes` is what `peak_mb` is judged on; `runner_mem_working_set_max_bytes` (incl. active_file) stays published. `young_coincidence_pct`
 (1..100, needs `live_floor_mb`, absent = 100 = off) charges that SUM at pct% -- young runners rarely
 reach their p95 together -- but never below the largest single runner's charge, and never at all
 unless MemAvailable less `live_floor_mb` still covers the whole sum (the hard guard: the young
