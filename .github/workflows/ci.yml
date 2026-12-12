@@ -563,7 +563,7 @@ jobs:
       - name: renovate-config-validator --strict on the preset and this repo's renovate.json
         env:
           # renovate: datasource=npm depName=renovate
-          RENOVATE_VERSION: 45.28.5
+          RENOVATE_VERSION: 45.30.2
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict --no-global renovate/default.json5 renovate.json
 
   # ci-kit's own dependency-review reusable, called the way the public consumers call it: a PR
