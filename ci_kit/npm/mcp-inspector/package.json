@@ -4,6 +4,6 @@
   "description": "The MCP Inspector CLI that ci-mcp-contract runs, pinned with this lockfile (npm ci, integrity-checked).",
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/inspector": "2.17.0"
+    "@modelcontextprotocol/inspector": "2.18.0"
   }
 }
