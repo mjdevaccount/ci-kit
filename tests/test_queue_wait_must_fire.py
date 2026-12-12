@@ -52,6 +52,41 @@ def _main(*extra: str) -> int:
     return qw.main(["--repo", "o/r", "--workflow", "ci.yml", *extra])
 
 
+TLS = (1, "", 'Get "https://api.github.com/x": net/http: TLS handshake timeout')
+
+
+def _script(monkeypatch: pytest.MonkeyPatch, *answers: tuple[int, str, str]) -> tuple[list[list[str]], list[float]]:
+    """`gh` answers in this order; -> (the calls made, the waits slept)."""
+    calls: list[list[str]] = []
+    slept: list[float] = []
+    left = list(answers)
+    monkeypatch.setattr(qw, "_gh", lambda argv: calls.append(argv) or left.pop(0))
+    monkeypatch.setattr(qw.gh_net, "SLEEP", slept.append)
+    qw.gh_net.reset()
+    return calls, slept
+
+
+def test_a_network_blink_is_retried_and_the_read_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a consumer's run 48744013247: one TLS handshake timeout in hundreds of reads lost the day's number
+    calls, slept = _script(monkeypatch, TLS, TLS, (0, '{"jobs": []}', ""))
+    assert qw._api("x") == {"jobs": []}
+    assert calls == [["api", "x"]] * 3 and slept == list(qw.READ_WAITS)
+
+
+def test_the_retry_is_bounded_and_names_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls, _ = _script(monkeypatch, *[TLS] * 9)
+    with pytest.raises(RuntimeError, match="TLS handshake timeout.*on 3 attempt"):
+        qw._api("x")
+    assert len(calls) == 3
+
+
+def test_an_answer_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls, slept = _script(monkeypatch, (1, "", "gh: Not Found (HTTP 404)"))
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        qw._api("x")
+    assert len(calls) == 1 and not slept
+
+
 def test_wait_is_the_first_real_job_start() -> None:
     assert qw.wait_s(RUN, _jobs(_at(240), _at(90))) == (90, False)
     # a skipped job's (instant) start is not a runner picking the run up

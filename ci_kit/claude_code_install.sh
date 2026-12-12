@@ -26,16 +26,24 @@ fi
 dst="${RUNNER_TEMP:?RUNNER_TEMP is unset}/ci-kit-claude-code"
 mkdir -p "$dst"
 cp "$src/package.json" "$src/package-lock.json" "$dst/"
-# STALL-BOUNDED (v1.117.2). `npm ci` has no speed floor and its default fetch-timeout is 5 min PER
-# REQUEST, retried twice -- a stalled registry flow on a degraded WAN outlives the review job's own
-# deadline, as setup-node's did (ci_kit/node_prefetch.sh). Each attempt is a NEW npm process (new
-# connections, so new flows) under a hard `timeout`, npm's own retries off; a failure that is not the
-# network (a lockfile error) ends at once. Giving up prints ci_kit/stall_fetch.sh's STALL_WORDS, so
-# the failed `setup:` step reads as MACHINERY to ci_kit/redclass, never a verdict on the PR.
+# STALL-BOUNDED (v1.117.2; the fetch itself since v1.118.1). The CLI is ONE ~196 MB platform tarball,
+# and a killed `npm ci` throws its bytes away: on 2026-12-12 two attempts in a row rode out the cap on
+# a stalled flow and the third took 5 s (a consumer's run 48921711376: 385 s). So
+# ci_kit/npm_prefetch.sh first fetches the locked tarballs into npm's own cache -- a speed floor, a new
+# connection per stall, bytes resumed -- and `npm ci` finds them there by the lock's integrity hash and
+# makes no request. `npm ci` stays the only installer and the only judge of the lock.
+# The cap and the retry below are the backstop: each attempt is a NEW npm process under a hard
+# `timeout`, npm's own retries off; a failure that is not the network (a lockfile error) ends at once.
+# A prefetch that gave up leaves ONE short attempt, so the step ends inside 5 min either way. Giving up
+# prints ci_kit/stall_fetch.sh's STALL_WORDS, so the failed `setup:` step reads as MACHINERY to
+# ci_kit/redclass, never a verdict on the PR.
+here="$(dirname "${BASH_SOURCE[0]}")"
 # shellcheck source=stall_fetch.sh
-. "$(dirname "${BASH_SOURCE[0]}")/stall_fetch.sh"
-tries="${CI_KIT_NPM_ATTEMPTS:-3}"
-cap="${CI_KIT_NPM_ATTEMPT_SECONDS:-180}"   # a healthy install of the locked tree took under 30 s
+. "$here/stall_fetch.sh"
+tries=3 cap=60   # from the cache: 4-12 s, all of it unpacking
+bash "$here/npm_prefetch.sh" "$dst/package-lock.json" || { tries=1; cap=90; }
+tries="${CI_KIT_NPM_ATTEMPTS:-$tries}"
+cap="${CI_KIT_NPM_ATTEMPT_SECONDS:-$cap}"
 net='ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ERR_SOCKET_TIMEOUT|socket hang up|network|timed out'
 log="${RUNNER_TEMP}/ci-kit-claude-code-npm.log"
 for i in $(seq 1 "$tries"); do

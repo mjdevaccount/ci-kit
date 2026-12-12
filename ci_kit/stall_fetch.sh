@@ -2,7 +2,8 @@
 #
 #   . "$kit/ci_kit/stall_fetch.sh"; sf_init <tag>
 #
-# Used by ci_kit/uv_prefetch.sh and ci_kit/node_prefetch.sh (and its words by claude_code_install.sh).
+# Used by ci_kit/uv_prefetch.sh, ci_kit/node_prefetch.sh and ci_kit/npm_prefetch.sh (and its words by
+# claude_code_install.sh).
 # One definition of three things they would otherwise each re-roll:
 #
 #   sf_get URL OUT     ONE attempt, ONE new curl process: a stalled flow on the house's WAN path
@@ -10,6 +11,7 @@
 #                      while a NEW flow ran at 30-45 MB/s) is abandoned under SF_LIMIT B/s for
 #                      SF_STIME s, and no attempt outlives SF_MAXT s. The caller loops; each try is a
 #                      new connection, so a new flow. Returns curl's exit code (28 = the floor/cap).
+#   sf_resume URL OUT  the same attempt, resuming the bytes already in OUT (ci_kit/npm_prefetch.sh).
 #   sf_warn MSG        a `::warning title=<tag>::` annotation: the run's record of a stalled try.
 #   sf_giveup KIND MSG the end of a prefetch that could not fill the cache. FAIL-OPEN by default
 #                      (warn, exit 0: the action behind it is the fallback, as before this existed).
@@ -37,6 +39,14 @@ sf_init() {
 sf_get() {
   curl -fsSL --connect-timeout "$SF_CONNECT" --speed-limit "$SF_LIMIT" --speed-time "$SF_STIME" \
     --max-time "$SF_MAXT" -o "$2" "$1"
+}
+
+# the same one attempt, RESUMING the bytes an earlier attempt left in OUT (an HTTP Range request): the
+# floor can then be high, because a cut flow costs its connection and never its bytes. The caller
+# checks a digest after every try.
+sf_resume() {
+  curl -fsSL --connect-timeout "$SF_CONNECT" --speed-limit "$SF_LIMIT" --speed-time "$SF_STIME" \
+    --max-time "$SF_MAXT" -C - -o "$2" "$1"
 }
 
 sf_warn() { echo "::warning title=${SF_TAG}::$*"; }

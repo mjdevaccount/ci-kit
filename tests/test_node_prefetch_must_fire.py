@@ -175,7 +175,7 @@ def test_a_platform_it_does_not_serve_is_skipped(tmp_path, os_, arch) -> None:
 
 # ---- the Claude Code CLI install ------------------------------------------------------------------
 
-def _npm_shim(tmp: pathlib.Path, body: str) -> dict:
+def _npm_shim(tmp: pathlib.Path, body: str, **env: str) -> dict:
     shim = tmp / "bin"
     shim.mkdir(exist_ok=True)
     (shim / "npm").write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8", newline="\n")
@@ -183,7 +183,9 @@ def _npm_shim(tmp: pathlib.Path, body: str) -> dict:
     temp = tmp / "temp"
     temp.mkdir(exist_ok=True)
     return {**os.environ, "SHIM": shim.as_posix(), "RUNNER_TEMP": temp.as_posix(),
-            "GITHUB_PATH": (tmp / "ghpath").as_posix(), "CI_KIT_NPM_ATTEMPTS": "2", "CI_KIT_NPM_ATTEMPT_SECONDS": "2"}
+            "GITHUB_PATH": (tmp / "ghpath").as_posix(), "CI_KIT_NPM_ATTEMPTS": "2", "CI_KIT_NPM_ATTEMPT_SECONDS": "2",
+            # the prefetch finds no registry: these tests are npm ci's own backstop
+            "CI_KIT_NPM_REGISTRY": "http://127.0.0.1:9", "CI_KIT_NPM_PREFETCH_SECONDS": "1", **env}
 
 
 def _install(env: dict) -> subprocess.CompletedProcess:
@@ -203,6 +205,17 @@ def test_a_stalled_npm_is_retried_in_a_new_process_then_fails_with_the_stall_wor
     assert "attempt 1 of 2: npm ci stalled" in r.stdout and STALL_WORDS in r.stdout, r.stdout + r.stderr
     assert redclass.NETWORK.search(r.stdout)
     assert took < 40, took  # 2 x the 2 s cap, + kill-after; the 30 s sleep is never ridden out
+
+
+def test_a_prefetch_that_gave_up_leaves_one_npm_attempt(tmp_path) -> None:
+    """The step's whole bound is prefetch + npm ci: three more full attempts behind a dead network would
+    run past the 5 min a slow setup is paged at."""
+    count = tmp_path / "count"
+    env = _npm_shim(tmp_path, f'echo x >> "{count.as_posix()}"; sleep 30')
+    del env["CI_KIT_NPM_ATTEMPTS"]
+    r = _install(env)
+    assert r.returncode == 1 and STALL_WORDS in r.stdout, r.stdout + r.stderr
+    assert len(count.read_text().splitlines()) == 1, r.stdout
 
 
 def test_a_lockfile_error_fails_at_once_without_the_stall_words(tmp_path) -> None:

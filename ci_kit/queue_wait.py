@@ -55,7 +55,11 @@ import os
 import subprocess
 import sys
 
+from ci_kit.ghplane import gh_net
 from ci_kit.pr_parkwait import WAIT_LABEL
+
+CALL_S = 60                  # one gh call; a jobs page answers in about a second
+READ_WAITS = (5.0, 15.0)     # seconds before the 2nd and 3rd attempt of a read that blinked
 
 Wait = tuple[int, float, bool]  # (run id, seconds, censored)
 
@@ -64,11 +68,22 @@ def _ts(s: str) -> dt.datetime:
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
+def _gh(argv: list[str]) -> tuple[int, str, str]:
+    try:
+        r = subprocess.run(["gh", *argv], capture_output=True, text=True, timeout=CALL_S, check=False)
+    except subprocess.TimeoutExpired as e:
+        return 1, "", str(e)
+    return r.returncode, r.stdout, r.stderr or (r.stdout if r.returncode else "")
+
+
 def _api(path: str) -> dict:
-    r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=120, check=False)
-    if r.returncode:
-        raise RuntimeError(f"gh api {path}: {(r.stderr or r.stdout).strip()[:300]}")
-    return json.loads(r.stdout)
+    """One GET, retried while the NETWORK blinks (ghplane/gh_net.read: transport errors and gateway
+    statuses; a 401 or 404 is an answer, asked once). A measurement is hundreds of reads, so one
+    unretried TLS handshake timeout lost a whole day's number (a consumer's run 48744013247)."""
+    rc, out, err = gh_net.read(_gh, ["api", path], waits=READ_WAITS)
+    if rc:
+        raise RuntimeError(f"gh api {path}: {err.strip()[:300]}")
+    return json.loads(out)
 
 
 def _parked(j: dict) -> bool:
@@ -222,8 +237,12 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"--{name.replace('_', '-')} must be a finite number > 0")
     if a.max_runs < 1:
         ap.error("--max-runs must be >= 1")
+    gh_net.reset()           # this run's own retry counts and outage streak
     try:
-        return _judge(a)
+        rc = _judge(a)
+        if gh_net.STATS["retries"]:
+            print(f"ci-queue-wait: note: {gh_net.STATS['retries']} GitHub read(s) were retried through a network blink")
+        return rc
     except Exception as e:  # noqa: BLE001 -- ANY crash is "did not look" (2), never 0, never a 1 read as OVER LIMIT
         print(f"ci-queue-wait: DID NOT FINISH: {a.repo} {a.workflow}: {type(e).__name__}: {e}")
         return 2

@@ -401,6 +401,9 @@ jobs:
         env:
           KIT: ${{ steps.kit.outputs.dir }}
           CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+          # inside this step's 2 min: the defaults (150 + 90 s) are the review job's
+          CI_KIT_NPM_PREFETCH_SECONDS: "60"
+          CI_KIT_NPM_ATTEMPT_SECONDS: "40"
         run: bash "$KIT/ci_kit/claude_code_install.sh" "$CLAUDE_CODE_VERSION"
       - name: Choose the credential
         id: cred

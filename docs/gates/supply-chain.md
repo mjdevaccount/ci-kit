@@ -98,6 +98,8 @@ The p90 time one workflow's runs waited for a runner over the last N hours; exit
   `completed_at - created_at` (a lower bound), not as 0 and not dropped.
 - `--unit run` (earliest picked-up job vs the run attempt's start) or `--unit job` (every job's own
   wait).
+- A read that fails on the network (TLS, DNS, a reset, a gateway 5xx) is retried twice, 5 and 15 s
+  apart; a 4xx is an answer and is not (v1.118.1, needs the `ghplane` extra, which the action installs).
 - Too few waits in `--hours` doubles the window up to `--widen-to-hours` (default 168) and gates
   the widened sample. NO completed run at the cap is `IDLE`, exit 0, only while the filter's
   newest completed run is under `--stale-days` (30) old. A filter that never matched or went
