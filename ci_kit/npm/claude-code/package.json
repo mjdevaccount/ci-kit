@@ -4,6 +4,6 @@
   "description": "The Claude Code CLI that review-gate and pr-heal run on the subscription transport, pinned with this lockfile (npm ci, integrity-checked). Renovate moves the version.",
   "license": "MIT",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.336"
+    "@anthropic-ai/claude-code": "2.1.340"
   }
 }
