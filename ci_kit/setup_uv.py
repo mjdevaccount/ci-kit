@@ -18,7 +18,7 @@ annotation manager reads (renovate/default.json5, "third-party version pinned un
       with:
         download-from-astral-mirror: false
         # renovate: datasource=github-releases depName=astral-sh/uv
-        version: "0.13.14"
+        version: "0.13.15"
 
 RULES, per setup-uv step in every tracked workflow / composite action (`.github/**.yml|yaml` and a
 root `action.yml|yaml`):
