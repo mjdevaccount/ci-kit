@@ -129,6 +129,12 @@ and writes the tool-cache entry setup-uv then hits. Every path exits 0 (setup-uv
 fallback) and a stall is a `uv-prefetch` warning annotation. `tests/test_uv_prefetch_must_fire.py`
 runs the script against a trickling server.
 
+**A caller's own jobs get the same bound from `.github/actions/setup-tools` (v1.119.0).** It replaces
+the caller's setup-uv and setup-node steps: prefetch, then both actions as tool-cache hits, with the
+kit's uv pin. Input `node-major` adds Node. Strict by default: a download that stalls on every try
+fails the step in minutes, and `ci_kit/redclass.py` reads it as MACHINERY. `ci-setup-uv` counts such
+a step as pinned. It offers no npm cache; a caller that needs one adds `actions/cache`.
+
 `sealed-runner` needs `kit-ref` at v1.40.0 or later: an older pinned kit's `pr_admit` reads the
 JSON list as ONE label, which names no pool, so the review never parks, silently.
 
