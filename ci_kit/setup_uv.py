@@ -30,10 +30,13 @@ root `action.yml|yaml`):
   split        the repo's steps pin more than one uv version (Renovate moves one depName in one
                PR; two values mean a step it cannot see)
 
+A step using the kit's own `.github/actions/setup-tools` needs no pin here: the kit pins that uv. It
+counts as a setup-uv step SEEN, so a repo whose every step moved there passes.
+
   ci-setup-uv [--root DIR] [--selftest]
 
 Exit 0 clean, 1 findings, 2 could not look (git cannot list the tree, a file is not YAML, or NO
-setup-uv step was found: a repo that runs this gate has one, so zero means it looked elsewhere).
+setup-uv or setup-tools step was found: a repo that runs this gate has one, so zero means it looked elsewhere).
 """
 from __future__ import annotations
 
@@ -47,6 +50,7 @@ GATE = "ci-setup-uv"
 ANNOTATION = "# renovate: datasource=github-releases depName=astral-sh/uv"
 EXACT = re.compile(r"^\d+\.\d+\.\d+$")
 USES = "astral-sh/setup-uv@"
+KIT_ACTION = re.compile(r"^[\w.-]+/ci-kit/\.github/actions/setup-tools@\S+$")
 
 
 def _steps(doc: object) -> list[dict]:
@@ -62,6 +66,11 @@ def _steps(doc: object) -> list[dict]:
 
 def uv_steps(doc: object) -> list[dict]:
     return [s for s in _steps(doc) if str(s.get("uses", "")).startswith(USES)]
+
+
+def kit_steps(doc: object) -> list[dict]:
+    """Steps that take uv from the kit's setup-tools action: pinned there, nothing to check here."""
+    return [s for s in _steps(doc) if KIT_ACTION.match(str(s.get("uses", "")))]
 
 
 _USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?" + re.escape(USES))
@@ -80,13 +89,13 @@ def _annotated(text: str) -> int:
 
 
 def faults(docs: Mapping[str, tuple[str, object]]) -> tuple[list[str], int]:
-    """(findings, setup-uv steps seen) over {rel: (text, parsed)}."""
+    """(findings, setup-uv + setup-tools steps seen) over {rel: (text, parsed)}."""
     out: list[str] = []
     versions: dict[str, list[str]] = {}
     n = 0
     for rel, (text, doc) in sorted(docs.items()):
         steps = uv_steps(doc)
-        n += len(steps)
+        n += len(steps) + len(kit_steps(doc))
         for s in steps:
             w = s.get("with") or {}
             v = str(w.get("version", ""))
@@ -179,7 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         docs = load(root)
         out, n = faults(docs)
         if n == 0:
-            print(f"{GATE}: could not look: no {USES} step in {len(docs)} tracked workflow/action "
+            print(f"{GATE}: could not look: no {USES} or setup-tools step in {len(docs)} tracked workflow/action "
                   f"file(s) under {root} -- a repo that runs this gate has one")
             raise SystemExit(2)
         seen.update(files=len(docs), steps=n)

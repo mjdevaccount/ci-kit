@@ -122,7 +122,7 @@ BEST_EFFORT_STEP = re.compile(r"^upload the verdict record$", re.I)
 SETUP_STEP = re.compile(
     r"^(set up job|set up runner|initialize containers|complete runner|download action repository|setup: "
     r"|(post )?run (actions/(checkout|setup-[\w-]+|cache|download-artifact|upload-artifact)"
-    r"|astral-sh/setup-uv|docker/(login|setup-[\w-]+)-action"
+    r"|mjdevaccount/ci-kit/\.github/actions/setup-tools|astral-sh/setup-uv|docker/(login|setup-[\w-]+)-action"
     # paths-filter only lists the PR's changed files (the API, or git): it runs none of the change
     r"|dorny/paths-filter)@)", re.I)
 AGGREGATOR_STEP = re.compile(r"re-actors/alls-green", re.I)

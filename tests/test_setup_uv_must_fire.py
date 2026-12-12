@@ -106,7 +106,7 @@ def test_two_versions_are_a_split(new_repo) -> None:
 
 def test_no_step_cannot_look(new_repo) -> None:
     r = _gate(new_repo, {".github/workflows/ci.yml": "on: push\njobs: {}\n"})
-    assert r.returncode == 2 and "no astral-sh/setup-uv@ step" in r.stdout, r.stdout
+    assert r.returncode == 2 and "no astral-sh/setup-uv@ or setup-tools step" in r.stdout, r.stdout
 
 
 def test_a_file_that_is_not_yaml_cannot_look(new_repo) -> None:

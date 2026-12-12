@@ -1,0 +1,67 @@
+# setup-tools -- uv (and optionally Node) for a job, with a deadline on the download. It REPLACES a
+# caller's own astral-sh/setup-uv and actions/setup-node steps:
+#
+#   - name: "setup: uv + node, stall-bounded"
+#     uses: mjdevaccount/ci-kit/.github/actions/setup-tools@v1
+#     with: { node-major: "26" }        # omit for uv alone
+#
+# WHY. Neither action has a stall timeout: a stalled CDN flow is slow, not an error, so it holds the
+# runner until the JOB timeout cancels it (2026-12-12: a consumer's setup-uv took 11 m 50 s, then its
+# setup-node rode to the 20 min job cap, on a runner with an empty tool cache). The prefetch scripts
+# put the same version in the tool cache first: a cached version makes no request, a miss is fetched
+# by a new curl per try under a speed floor and sha256-checked; the setup actions are then cache hits.
+#
+# THE uv PIN IS THE KIT'S (ci_kit/uv_prefetch.sh reads the root action.yml's; the copy below is held
+# equal by ci-setup-uv's split rule). A caller's own setup-uv step behind a prefetch would miss the
+# cache the day its pin differed, silently: hence one action holding both halves.
+#
+# NAME THE STEP `setup: ...`: strict (the default) ends a stall red in minutes, and ci_kit/redclass
+# reads that step's log as MACHINERY, so pr-heal reruns it. Unnamed, the runner's `Run mjdevaccount/
+# ci-kit/.github/actions/setup-tools@v1` is read the same way. strict: "false" = the setup action
+# fetches it unbounded after the prefetch gives up, as a bare step would.
+name: setup-tools
+description: install uv, and optionally Node, with a stall bound on the download
+inputs:
+  node-major:
+    description: the Node major to install ('' = uv only)
+    required: false
+    default: ""
+  python-version:
+    description: passed to setup-uv ('' = its default)
+    required: false
+    default: ""
+  enable-cache:
+    description: passed to setup-uv (auto | true | false)
+    required: false
+    default: "auto"
+  strict:
+    description: a download that stalls on every try fails the step ("true") or falls through to the unbounded setup action ("false")
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: "setup: tool cache, stall-bounded"
+      shell: bash
+      env:
+        CI_KIT_PREFETCH_STRICT: ${{ inputs.strict == 'true' && '1' || '' }}
+        CI_KIT_NODE_MAJOR: ${{ inputs.node-major }}
+      run: |
+        set -euo pipefail
+        kit="$GITHUB_ACTION_PATH/../../.."
+        bash "$kit/ci_kit/uv_prefetch.sh"
+        if [ -n "$CI_KIT_NODE_MAJOR" ]; then bash "$kit/ci_kit/node_prefetch.sh"; fi
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        download-from-astral-mirror: false
+        # renovate: datasource=github-releases depName=astral-sh/uv
+        version: "0.13.14"   # exact: a tool-cache hit = no network (root action.yml)
+        python-version: ${{ inputs.python-version }}
+        enable-cache: ${{ inputs.enable-cache }}
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"   # the uv cache restore's own deadline (review-gate.yml)
+    - if: inputs.node-major != ''
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: ${{ inputs.node-major }}
+        package-manager-cache: false
