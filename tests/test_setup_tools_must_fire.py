@@ -35,7 +35,9 @@ def test_the_prefetch_runs_before_both_actions_with_the_kits_pins() -> None:
     assert NODE["if"] == "inputs.node-major != ''"
     # the major the prefetch caches is the one setup-node looks up
     assert PRE["env"]["CI_KIT_NODE_MAJOR"] == NODE["with"]["node-version"] == "${{ inputs.node-major }}"
+    # the healthy path looks the same strict or not, so the link from input to script is pinned here
     assert DOC["inputs"]["strict"]["default"] == "true"
+    assert PRE["env"]["CI_KIT_PREFETCH_STRICT"] == "${{ inputs.strict == 'true' && '1' || '' }}"
 
 
 def _run(tmp: pathlib.Path, **env: str) -> subprocess.CompletedProcess:
@@ -75,7 +77,7 @@ def test_the_scripts_it_names_exist() -> None:
         assert (ROOT / "ci_kit" / f"{n}_prefetch.sh").is_file() and f"ci_kit/{n}_prefetch.sh" in PRE["run"]
 
 
-@pytest.mark.parametrize("step", ["setup: uv + node, stall-bounded",
+@pytest.mark.parametrize("step", ["setup: uv + node, stall-bounded", "Post setup: uv + node, stall-bounded",
                                   "Run mjdevaccount/ci-kit/.github/actions/setup-tools@v1"])
 def test_a_stall_in_it_is_machinery_and_a_bad_checksum_is_not(step) -> None:
     job = {"name": "build", "conclusion": "failure",

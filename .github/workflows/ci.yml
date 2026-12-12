@@ -65,7 +65,7 @@ jobs:
           # package commits counted as this PR's (ci-kit#279, 12-06: a preset-only fix went red on
           # #278's bump). A non-merge HEAD (another checkout ref) keeps the old diff.
           if git rev-parse -q --verify HEAD^2 >/dev/null; then range=HEAD^1..HEAD; else range="$BASE...HEAD"; fi
-          changed=$(git diff --name-only "$range" -- ci_kit/ action.yml) || { echo "::error::could not diff $range"; exit 2; }
+          changed=$(git diff --name-only "$range" -- ci_kit/ action.yml .github/actions/) || { echo "::error::could not diff $range"; exit 2; }
           [ -n "$changed" ] || { echo "feat/fix touches no shipped file: skip"; exit 0; }
           have=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
           [ -n "$have" ] || { echo "::error::could not read version"; exit 2; }
