@@ -218,7 +218,7 @@ download. The rule set, per setup-uv step in every tracked `.github/**.yml|yaml`
 - `mirror`: `download-from-astral-mirror` is not `false`
 - `split`: two steps pin different versions (Renovate moves one depName in one PR)
 
-Exit 2 when git cannot list the tree, a file is not YAML, or no setup-uv step exists at all (a
+Exit 2 when git cannot list the tree, a file is not YAML, or no setup-uv or setup-tools step exists at all (a
 repo that runs this gate has one, so zero means it looked in the wrong place).
 
 ```
