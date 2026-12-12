@@ -10,6 +10,9 @@ import pathlib
 import re
 
 SETUP_NODE = "actions/setup-node@"
+# the kit's own setup action (v1.119.0), by path or by ref: it runs setup-node only when the caller
+# names a `node-major`; without one it installs uv alone
+SETUP_TOOLS = re.compile(r"^(\./|mjdevaccount/ci-kit/)\.github/actions/setup-tools(@|$)")
 
 # a node tool as a command word: start of line or after a shell separator / quote / path slash,
 # ending at a separator -- so `npm`, `&& npx`, `/usr/bin/node`, `$(node -v)`, never `node-version`
@@ -38,7 +41,10 @@ def runs_node(script: str, _seen: frozenset[str] = frozenset()) -> bool:
 
 
 def is_setup_node(step: dict) -> bool:
-    return str(step.get("uses", "")).startswith(SETUP_NODE)
+    uses = str(step.get("uses", ""))
+    if SETUP_TOOLS.match(uses):
+        return bool(str((step.get("with") or {}).get("node-major") or "").strip())
+    return uses.startswith(SETUP_NODE)
 
 
 def node_faults(workflow: dict) -> list[str]:
