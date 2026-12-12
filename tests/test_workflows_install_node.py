@@ -65,3 +65,18 @@ def test_setup_node_covers_only_its_own_job() -> None:
     wf = {"jobs": {"a": {"steps": [{"uses": SETUP_NODE + "v7"}]},
                    "b": {"steps": [{"name": "install", "run": "npm install -g x"}]}}}
     assert node_faults(wf) == ["b: step 0 (install)"]
+
+
+@pytest.mark.parametrize("uses", ["./.github/actions/setup-tools", "mjdevaccount/ci-kit/.github/actions/setup-tools@v1"])
+def test_setup_tools_counts_only_when_it_is_asked_for_node(uses: str) -> None:
+    def wf(**step: object) -> dict:
+        return {"jobs": {"j": {"steps": [{"uses": uses, **step}, {"name": "install", "run": "npm ci"}]}}}
+    assert node_faults(wf(**{"with": {"node-major": "26"}})) == []
+    for uv_only in ({}, {"with": {"python-version": "3.14"}}, {"with": {"node-major": ""}}):
+        assert node_faults(wf(**uv_only)) == ["j: step 1 (install)"], uv_only
+
+
+def test_another_owners_setup_tools_is_not_ours() -> None:
+    wf = {"jobs": {"j": {"steps": [{"uses": "x/y/.github/actions/setup-tools@v1", "with": {"node-major": "26"}},
+                                   {"name": "install", "run": "npm ci"}]}}}
+    assert node_faults(wf) == ["j: step 1 (install)"]

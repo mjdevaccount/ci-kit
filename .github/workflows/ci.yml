@@ -313,6 +313,31 @@ jobs:
         with:
           tool: ci-mcp-contract
           args: --selftest
+      # 2026-12-12: a Renovate bump (#305) left one platform package out of ci_kit/npm/claude-code's
+      # lockfile. Nothing here installed that lock, so it merged green, shipped as v1.119.1, and
+      # `npm ci` refused it in every consumer's review gate until the next lock refresh. npm itself
+      # judges every shipped lock (a dry run: resolved and compared, nothing installed); the same
+      # lock with one optional package dropped -- the shape that shipped -- must be refused.
+      - name: every lockfile ci-kit ships installs with `npm ci`, and one with an entry missing is refused
+        shell: bash
+        run: |
+          set -euo pipefail
+          judge() { npm ci --dry-run --ignore-scripts --no-fund --no-audit --prefix "$1"; }
+          n=0
+          for lock in ci_kit/npm/*/package-lock.json; do
+            src="$(dirname "$lock")"
+            judge "$src" || { echo "::error file=$lock::npm ci refuses this lockfile: regenerate it with 'npm install --package-lock-only'"; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" -ge 2 ] || { echo "::error::judged $n lockfile(s), want at least 2: the glob no longer finds them"; exit 1; }
+          d="$(mktemp -d)"
+          cp ci_kit/npm/claude-code/package.json "$d/"
+          jq 'del(.packages["node_modules/@anthropic-ai/claude-code-win32-arm64"])' \
+            ci_kit/npm/claude-code/package-lock.json > "$d/package-lock.json"
+          judge "$d" > "$RUNNER_TEMP/npmlock.out" 2>&1 && rc=0 || rc=$?
+          if [ "$rc" = 0 ] || ! grep -q 'Missing: @anthropic-ai/claude-code-win32-arm64' "$RUNNER_TEMP/npmlock.out"; then
+            cat "$RUNNER_TEMP/npmlock.out"; echo "::error::a lock with a package missing gave rc=$rc (want a refusal naming it)"; exit 1
+          fi
       - name: write a sample pr-token record
         shell: bash
         run: |
