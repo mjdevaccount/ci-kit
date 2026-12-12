@@ -335,8 +335,9 @@ jobs:
           jq 'del(.packages["node_modules/@anthropic-ai/claude-code-win32-arm64"])' \
             ci_kit/npm/claude-code/package-lock.json > "$d/package-lock.json"
           judge "$d" > "$RUNNER_TEMP/npmlock.out" 2>&1 && rc=0 || rc=$?
-          [ "$rc" != 0 ] && grep -q 'Missing: @anthropic-ai/claude-code-win32-arm64' "$RUNNER_TEMP/npmlock.out" \
-            || { cat "$RUNNER_TEMP/npmlock.out"; echo "::error::a lock with a package missing gave rc=$rc (want a refusal naming it)"; exit 1; }
+          if [ "$rc" = 0 ] || ! grep -q 'Missing: @anthropic-ai/claude-code-win32-arm64' "$RUNNER_TEMP/npmlock.out"; then
+            cat "$RUNNER_TEMP/npmlock.out"; echo "::error::a lock with a package missing gave rc=$rc (want a refusal naming it)"; exit 1
+          fi
       - name: write a sample pr-token record
         shell: bash
         run: |
