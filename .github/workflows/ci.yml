@@ -567,7 +567,7 @@ jobs:
         with:
           download-from-astral-mirror: false   # the mirror hung 6 min (action.yml, v1.70.0)
           # renovate: datasource=github-releases depName=astral-sh/uv
-          version: "0.13.14"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
+          version: "0.13.15"   # exact = no manifest fetch; a tool-cache hit = no network (action.yml)
       - run: uv sync --frozen --all-extras
       - run: uv run pytest -q -p no:cacheprovider -rs tests/test_merge_train_live_github.py
 
