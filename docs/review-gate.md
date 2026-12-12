@@ -132,8 +132,10 @@ one sealed runner each time, and the cancel read as the PR's own hang. Now a STR
 (`ci_kit/uv_prefetch.sh`, `ci_kit/node_prefetch.sh`, both on `ci_kit/stall_fetch.sh`): a cached
 version is no request at all (the sealed image bakes Node), a miss is fetched by a new curl per try
 under a speed floor and sha256-checked, and setup-uv / setup-node are then tool-cache hits. The
-Claude Code CLI install (`setup: Claude Code CLI, stall-bounded`) retries a stalled `npm ci` in a new
-process under a hard per-attempt cap and is no longer `continue-on-error`. A stall in either ends the
+Claude Code CLI install (`setup: Claude Code CLI, stall-bounded`) is no longer `continue-on-error`;
+since v1.118.1 `ci_kit/npm_prefetch.sh` fetches its one ~196 MB tarball into npm's cache first, dropping
+a connection under 4 MB/s and resuming the bytes on a new one, and `npm ci` installs from that cache
+(a killed `npm ci` restarted from byte 0: 385 s on 2026-12-12). A stall in either ends the
 job red in minutes, in a step named `setup: ...` whose log says `setup stalled on the network`:
 `ci_kit/redclass.py` reads that as MACHINERY (not a verdict), so pr_heal reruns it. A checksum or
 lockfile failure carries no such words and stays a red for a person.
